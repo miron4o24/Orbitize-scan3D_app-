@@ -974,5 +974,5 @@ def health_info() -> dict:
     # пощенска кутия за кодовете при регистрация (само да/не, без адреса).
     status = db.status()  # подробността на грешката (адрес, потребител на базата) е само за администратора
     return {"accounts": ok, "database": "error" if status.startswith("error") else status, "google_client_id": ids[0] if ids else None,
-            "version": "2026-11-25-mail", "stress": True, "progress": True, "pro": True,
+            "version": "2026-12-02", "stress": True, "progress": True, "pro": True,
             "mail": mail.configured()}  # fmt: skip
