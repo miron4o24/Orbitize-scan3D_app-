@@ -14,6 +14,7 @@ import os
 import gc
 import re
 import threading
+import time
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -48,7 +49,11 @@ HOLE_PART = 0.2
 # се четат с едно зареждане).
 IDLE = 120
 
+# Неуспешно зареждане (обикновено няма памет): толкова секунди не се опитва отново, снимките се четат с IS-Net.
+LOAD_PAUSE = 300
+
 _models = None
+_load_failed: float | None = None
 _users = 0
 _timer: threading.Timer | None = None
 _lock = threading.Lock()
@@ -60,9 +65,10 @@ def available() -> bool:
 
 def models(threads: int):
     """(Florence-2, процесорът му, SAM 2.1, процесорът му), заредени веднъж; None без файловете."""
-    global _models
+    global _models, _load_failed
     with _lock:
-        if _models is None and available():
+        if _models is None and available() and (_load_failed is None or time.monotonic() - _load_failed > LOAD_PAUSE):
+            _load_failed = time.monotonic()  # остава, ако зареждането не завърши
             import torch
             from transformers import AutoProcessor, Florence2ForConditionalGeneration, Sam2Model, Sam2Processor
 
@@ -72,6 +78,7 @@ def models(threads: int):
             _models = (Florence2ForConditionalGeneration.from_pretrained(FLORENCE, **local).eval(),
                        AutoProcessor.from_pretrained(FLORENCE, **local),
                        Sam2Model.from_pretrained(SAM2, **local).eval(), Sam2Processor.from_pretrained(SAM2, **local))  # fmt: skip
+            _load_failed = None
         return _models
 
 

@@ -104,12 +104,12 @@ export const failureText = (error: string | undefined) =>
 const RETRY_DELAYS_MS = [1000, 2000, 4000, 8000, 15_000, 30_000];
 const final = (e: unknown) => e instanceof ApiError && e.status < 500 && e.status !== 408 && e.status !== 429;
 
-export async function retrying<T>(work: (attempt: number) => Promise<T>): Promise<T> {
+export async function retrying<T>(work: (attempt: number) => Promise<T>, isFinal = final): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     try {
       return await work(attempt);
     } catch (e) {
-      if (final(e) || attempt === RETRY_DELAYS_MS.length) throw e;
+      if (isFinal(e) || attempt === RETRY_DELAYS_MS.length) throw e;
       await new Promise((resolve) => setTimeout(resolve, RETRY_DELAYS_MS[attempt]));
     }
   }
@@ -577,14 +577,22 @@ export type CadReport = {
 };
 export type CadFile = 'part.step' | 'part.py' | 'part.stl' | 'part.glb' | 'drawing.png';
 
+// Четенето на снимките след престой на сървъра е дълга заявка (моделите се зареждат наново): прекъсната връзка или
+// временно недостъпен сървър (502-504, докато се рестартира) не бива да проваля детайла, а заявката се повтаря. Всички
+// заявки на инженерния режим могат да се повторят: сървърът чете от кеша и строи същото. Грешка 500 е окончателна (би
+// се повторила същата).
+const cadFinal = (e: unknown) => e instanceof ApiError && ![408, 429, 502, 503, 504].includes(e.status);
+const cadCall = <T>(method: string, path: string, body?: unknown) => retrying(() => call<T>(method, path, body), cadFinal);
+
 export const cadPrepare = (jobId: string) => call<{ ready: CadPhoto[] }>('POST', `/jobs/${jobId}/cad/prepare`);
 // flat: плосък детайл (кука, пластина) само със снимки отгоре и отдолу: една дебелина навсякъде.
-export const cadRead = (jobId: string, flat = false) => call<CadPlan>('POST', `/jobs/${jobId}/cad/read`, { flat });
+export const cadRead = (jobId: string, flat = false) => cadCall<CadPlan>('POST', `/jobs/${jobId}/cad/read`, { flat });
 export const cadAssemble = (jobId: string, sizes: Partial<Record<CadOverallId, number>>, flat = false) =>
-  call<CadState>('POST', `/jobs/${jobId}/cad/read`, { ...sizes, flat });
+  cadCall<CadState>('POST', `/jobs/${jobId}/cad/read`, { ...sizes, flat });
 export const cadEdit = (jobId: string, design: CadDesign, op: CadOp) =>
-  call<CadState>('POST', `/jobs/${jobId}/cad/edit`, { design, op });
-export const cadBuild = (jobId: string, design: CadDesign) => call<Job>('POST', `/jobs/${jobId}/cad/build`, { design });
+  cadCall<CadState>('POST', `/jobs/${jobId}/cad/edit`, { design, op });
+export const cadBuild = (jobId: string, design: CadDesign) =>
+  cadCall<Job>('POST', `/jobs/${jobId}/cad/build`, { design });
 export const cadQuestionUrl = (jobId: string, dim: string, stamp: string) => `${API_URL}/jobs/${jobId}/cad/question/${dim}.png?s=${stamp}`;
 export const cadPhotoUrl = (jobId: string, photo: CadPhoto, stamp: string) => `${API_URL}/jobs/${jobId}/cad/photo/${photo}.jpg?s=${stamp}`;
 // Снимката с очертанието, изрязано от нея (за проверка преди мерките), и поправката му с докосване: точки x, y от 0 до 1
@@ -592,7 +600,7 @@ export const cadPhotoUrl = (jobId: string, photo: CadPhoto, stamp: string) => `$
 export type CadPoint = [number, number] | [number, number, 0];
 export const cadOutlineUrl = (jobId: string, photo: CadPhoto, stamp: string) => `${API_URL}/jobs/${jobId}/cad/outline/${photo}.jpg?s=${stamp}`;
 export const cadRetrace = (jobId: string, photo: CadPhoto, points: CadPoint[]) =>
-  call<{ ok: boolean }>('POST', `/jobs/${jobId}/cad/outline/${photo}`, { points });
+  cadCall<{ ok: boolean }>('POST', `/jobs/${jobId}/cad/outline/${photo}`, { points });
 // Кой отвор (джоб, канал) е докоснат на снимката с очертанието (x, y от 0 до 1): за махане на лъжлив отвор.
 export const cadTap = (jobId: string, photo: CadPhoto, x: number, y: number) =>
   call<{ id: string | null; text?: string }>('POST', `/jobs/${jobId}/cad/tap/${photo}`, { x, y });

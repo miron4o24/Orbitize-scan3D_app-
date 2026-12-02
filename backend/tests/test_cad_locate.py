@@ -56,3 +56,54 @@ def test_the_paper_from_the_first_search_counts_in_the_second():
     first = {"bboxes": [[45, 680, 1662, 1894]], "labels": ["paper"]}
     again = {"bboxes": [[44, 675, 1664, 1894]], "labels": ["A mouse"]}
     assert L.candidates(again, 1800, 2400, L.scene_boxes(first, 1800, 2400)) == []
+
+
+def test_a_failing_model_does_not_fail_the_reading(monkeypatch):
+    """Първото четене след престой зарежда Florence-2 и SAM 2.1 наново (около 4 GB): ако не успее (няма памет) или
+    моделът сгреши, снимката се изрязва с IS-Net, вместо цялото четене да се провали."""
+    from contextlib import contextmanager
+
+    from PIL import Image
+
+    from app.cad import vision as V
+
+    @contextmanager
+    def broken(threads):
+        raise MemoryError("not enough memory")
+        yield
+
+    monkeypatch.setattr(L, "available", lambda: True)
+    monkeypatch.setattr(L, "held", broken)
+    assert V.located(Image.new("RGB", (64, 48))) is None
+
+
+def test_after_a_failed_load_the_models_wait_before_loading_again(monkeypatch):
+    """Неуспешното зареждане не се повтаря за всяка снимка: следващите LOAD_PAUSE секунди без моделите (IS-Net)."""
+    import sys
+
+    tries = []
+
+    class Fails:
+        @staticmethod
+        def from_pretrained(*a, **k):
+            tries.append(1)
+            raise MemoryError
+
+    fake = type(sys)("transformers")
+    fake.AutoProcessor = fake.Florence2ForConditionalGeneration = fake.Sam2Model = fake.Sam2Processor = Fails
+    monkeypatch.setitem(sys.modules, "transformers", fake)
+    monkeypatch.setattr(L, "available", lambda: True)
+    monkeypatch.setattr(L, "_models", None)
+    monkeypatch.setattr(L, "_load_failed", None)
+    try:
+        L.models(1)
+    except MemoryError:
+        pass
+    assert tries == [1]
+    assert L.models(1) is None and tries == [1]  # в паузата: без нов опит
+    monkeypatch.setattr(L, "_load_failed", L._load_failed - L.LOAD_PAUSE - 1)
+    try:
+        L.models(1)
+    except MemoryError:
+        pass
+    assert tries == [1, 1]  # след паузата: отново

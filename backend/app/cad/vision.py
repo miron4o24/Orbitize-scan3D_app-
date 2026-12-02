@@ -13,6 +13,7 @@ SAM 2.1 го изрязва (app/cad/locate.py, located: и двата на съ
 Отворите през детайла: мрежата понякога ги запълва, затова се търсят и по цвят: петно вътре в детайла с цвета на
 фона около него, с компактна форма (виждаме масата през отвора)."""
 
+import logging
 import math
 import os
 import threading
@@ -24,6 +25,8 @@ from shapely.geometry import Polygon
 from skimage import measure
 
 from .. import segment as S
+
+log = logging.getLogger(__name__)
 
 SIDE = 2400  # дългата страна, до която се смалява снимката
 # Нишки за моделите тук (изрязване и MobileSAM): до две снимки се четат наведнъж (service._busy), затова по половината
@@ -476,11 +479,21 @@ def through_holes(im: Image.Image, solid: np.ndarray, off: np.ndarray, holes: li
 def located(im: Image.Image):
     """Детайлът, намерен от Florence-2 и изрязан от SAM 2.1 (app/cad/locate.py), като cutout: (поле, твърда маска,
     изрязване). Отворите остават само тези, през които SAM 2.1 вижда нещо отделно от детайла (L.through). None:
-    моделите липсват, в описанието няма детайл или SAM 2.1 не е сигурен; тогава IS-Net."""
+    моделите липсват, в описанието няма детайл или SAM 2.1 не е сигурен; тогава IS-Net. Също и когато моделите не
+    успеят (няма памет при зареждането им след престой, грешка при изчисляването): тогава четенето не се проваля, а
+    снимката се изрязва с IS-Net както без тях."""
     from . import locate as L
 
     if not L.available():
         return None
+    try:
+        return _located(L, im)
+    except Exception:
+        log.exception("Florence-2 / SAM 2.1 failed, falling back to IS-Net")
+        return None
+
+
+def _located(L, im: Image.Image):
     with L.held(THREADS) as m:
         if m is None:
             return None
