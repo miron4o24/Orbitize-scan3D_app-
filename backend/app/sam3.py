@@ -1,0 +1,118 @@
+"""SAM 3 в облака на Roboflow (третият режим, „ИИ модел (SAM 3)“): изрязва предмета от кадър по кутия и точки от 3D,
+вместо MobileSAM на процесора на сървъра (app/refine.py). Подсказките са същите като за MobileSAM: кутията на
+обвивката, точки дълбоко в нея (предмет) и измерени точки извън нея (маса, стая). С текст („figurine“) SAM 3 отделяше
+фигурката от основата ѝ, а с кутия и точки върху основата взимаше и двете, с тревата (проба 2026-12-06, ~0,7 с на
+кадър). Ключът е ROBOFLOW_API_KEY от средата на процеса или от backend/.env, никога в git; без ключ режимът е изключен.
+Всяка грешка (няма мрежа, свършили безплатни кредити, бавен отговор) връща None и refine.py използва MobileSAM."""
+
+import base64
+import io
+import os
+import re
+import time
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+URL = "https://serverless.roboflow.com/sam3/visual_segment"
+KEY_NAME = "ROBOFLOW_API_KEY"
+ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
+SEND_SIDE = 1024  # изрязването се смалява до толкова преди изпращане: по-бързо качване, SAM 3 вижда 1008 px
+TIMEOUT_S = 30
+TRIES = 3  # при 429 / 5xx / прекъсната връзка
+
+
+def key() -> str:
+    """Ключът от средата на процеса, иначе от backend/.env; "" без ключ."""
+    if v := os.environ.get(KEY_NAME, "").strip():
+        return v
+    try:
+        for line in ENV_FILE.read_text(encoding="utf-8-sig").splitlines():
+            m = re.match(rf"^\s*{KEY_NAME}\s*=\s*(.*?)\s*$", line)
+            if m:
+                return m.group(1).strip().strip('"').strip("'")
+    except OSError:
+        pass
+    return ""
+
+
+def ready() -> bool:
+    return bool(key())
+
+
+def decode_rle(m: dict) -> np.ndarray:
+    """Компресиран COCO RLE ({"size": [h, w], "counts": низ}) -> bool маска (h, w)."""
+    h, w = m["size"]
+    s, counts, p = m["counts"], [], 0
+    while p < len(s):
+        x, k, more = 0, 0, True
+        while more:
+            c = ord(s[p]) - 48
+            x |= (c & 0x1F) << 5 * k
+            more = bool(c & 0x20)
+            p += 1
+            k += 1
+            if not more and c & 0x10:
+                x |= -1 << 5 * k
+        if len(counts) > 2:
+            x += counts[-2]
+        counts.append(x)
+    flat = np.zeros(h * w, bool)
+    i, on = 0, False
+    for c in counts:
+        flat[i : i + c] = on
+        i += c
+        on = not on
+    return flat.reshape(w, h).T  # COCO брои по колони
+
+
+def body(crop: Image.Image, box, points, labels) -> tuple[dict, float]:
+    """Заявката за изрязването (кутия x0, y0, x1, y1 и точки в пиксели на изрязването) и мащабът на изпращане."""
+    W, H = crop.size
+    s = min(1.0, SEND_SIDE / max(W, H))
+    small = crop.convert("RGB")
+    if s < 1:
+        small = small.resize((max(1, round(W * s)), max(1, round(H * s))), Image.BILINEAR)
+    buf = io.BytesIO()
+    small.save(buf, "JPEG", quality=90)
+    x0, y0, x1, y1 = (float(v) * s for v in box)
+    prompt = {
+        "box": {"x": (x0 + x1) / 2, "y": (y0 + y1) / 2, "width": x1 - x0, "height": y1 - y0},  # x, y: средата
+        "points": [{"x": float(u) * s, "y": float(v) * s, "positive": bool(lab)} for (u, v), lab in zip(points, labels)],
+    }
+    if not prompt["points"]:
+        del prompt["points"]
+    return {"image": {"type": "base64", "value": base64.b64encode(buf.getvalue()).decode()}, "format": "rle",
+            "multimask_output": False, "prompts": {"prompts": [prompt]}}, s  # fmt: skip
+
+
+def mask(crop: Image.Image, box, points, labels, post=None) -> np.ndarray | None:
+    """Маската на SAM 3 (bool, размер на изрязването) или None при каквато и да е грешка. post: за тестовете."""
+    k = key()
+    if not k:
+        return None
+    import requests
+
+    post = post or requests.post
+    req, _ = body(crop, box, points, labels)
+    for attempt in range(TRIES):
+        try:
+            r = post(URL, headers={"Authorization": f"Bearer {k}"}, json=req, timeout=TIMEOUT_S)
+        except Exception:  # noqa: BLE001  (мрежа, изтекло време)
+            r = None
+        if r is not None and r.status_code == 200:
+            try:
+                preds = r.json().get("predictions") or []
+                if not preds:
+                    return None
+                m = decode_rle(preds[0]["masks"])
+            except (ValueError, KeyError, TypeError, IndexError):
+                return None
+            if not m.any():
+                return None
+            return np.asarray(Image.fromarray(m).resize(crop.size, Image.NEAREST), bool)
+        if r is not None and r.status_code not in (408, 429, 500, 502, 503, 504):
+            return None  # грешен ключ, свършили кредити (402/403) и т.н.: няма смисъл от повторение
+        time.sleep(1.5 * (attempt + 1))
+    return None

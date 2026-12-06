@@ -10,6 +10,7 @@ import sqlite3
 import struct
 import subprocess
 import sys
+import threading
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -540,6 +541,10 @@ def carved_hull(work: Path, dense: Path, views: M.Views, masks: list, cloud: M.C
 
 CROPS = "depth_crops.npz"  # в work/: изрязванията с дълбочина от app/depth.py, за app/fuse.py
 LOOSE_AGREE = 0.5  # по-свободната обвивка за app/refine.py: маските на половината кадри са съгласни
+# Кой изрязва предмета наново в sharpened_masks за задачата в тази нишка: "sam3" (третият режим, SAM 3 в облака,
+# app/sam3.py) или нищо (MobileSAM на сървъра). Задава го app/ai.py за времето на задачата; AI задачите вървят една
+# по една в своята нишка (app/jobs.py), а сканиранията в друга не го виждат.
+OUTLINES = threading.local()
 PROMPT_MARGIN = 0.04  # от размера: колко извън по-свободната обвивка измерена точка казва "не е предмет" и колко дълбоко
 # в обвивката точка казва "предмет" (app/refine.py)
 
@@ -577,16 +582,20 @@ def sharpened_masks(work: Path, dense: Path, views: M.Views, masks: list, cloud:
     np.savez(inputs, names=np.array(views.names), R=views.R, t=views.t, K=views.K, step=step,
              tight=grid[tight] @ cloud.to_up, loose=grid[loose] @ cloud.to_up, deep=grid[deep] @ cloud.to_up,
              outside=pts[outside], **{f"masks_{i}": m for i, m in enumerate(masks)})  # fmt: skip
+    cloud = getattr(OUTLINES, "model", None) == "sam3"
     try:
-        sh("sharpening the outlines", [sys.executable, RF.__file__, dense / "images", inputs, out, work / "sam_cache"])
+        sh("sharpening the outlines", [sys.executable, RF.__file__, dense / "images", inputs, out, work / "sam_cache",
+                                       *(["--sam3"] if cloud else [])])  # fmt: skip
         with np.load(out) as z:
             used = z["used"]
+            by_cloud = int(z["cloud"].sum()) if "cloud" in z.files else 0
             sharp = [z[f"masks_{i}"] for i in range(len(views.names))]
     except (Failed, OSError, ValueError, KeyError) as e:
         note(work.parent, f"sharpening the outlines: failed ({e}); keeping the first masks")
         return None
     use = used.sum() >= len(views.names) / 2
-    note(work.parent, f"sharpening the outlines: MobileSAM fitted {used.sum()} of {len(views.names)} frames: "
+    who = f"SAM 3 (cloud) {by_cloud}, MobileSAM {int(used.sum()) - by_cloud}" if cloud else "MobileSAM"
+    note(work.parent, f"sharpening the outlines: {who}; fitted {used.sum()} of {len(views.names)} frames: "
          + ("using them" if use else "keeping the first masks"))  # fmt: skip
     return sharp if use else None
 

@@ -293,7 +293,7 @@ class StartParams(BaseModel):
     # single: AI моделът (claude, photo: AI моделите, изискващи платени ключове; app/ai.py). scan: стандартното
     # сканиране, премахнато от приложението: само с API ключа на сървъра (тестове, сравнения). quick или express от
     # по-старо приложение е scan (start_job).
-    method: Literal["scan", "express", "single", "claude", "photo"] = "scan"
+    method: Literal["scan", "express", "single", "sam3", "claude", "photo"] = "scan"
     tune: Tune | None = None
     extend: str | None = Field(None, pattern=r"^[0-9a-f]{32}$")  # това видео добавя липсваща страна към този модел
 
@@ -343,6 +343,8 @@ def start_job(job_id: str, params: StartParams, p: Principal = Depends(A.heavy))
         params.method = "scan"
     if params.method == "scan" and not p.admin:
         raise HTTPException(400, NO_SCAN)
+    if params.method == "sam3" and not p.admin:  # тестов режим: кадрите отиват в облака, кредитите са ограничени
+        raise HTTPException(403, "Този режим е само за тестове от администратор.")
     pro = params.method != "scan"  # AI модел: собствена опашка (jobs.is_pro); всеки профил може да го прави
     if pro and not AI.available()[params.method]:
         raise HTTPException(503, "Тази AI услуга още не е включена.")

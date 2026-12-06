@@ -27,10 +27,12 @@ from scipy import ndimage
 
 if __package__:
     from . import parallel as PAR
+    from . import sam3 as SAM3
     from . import segment as S
 else:  # изпълнение като скрипт: импортира пакета по пътя му
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
     from app import parallel as PAR
+    from app import sam3 as SAM3
     from app import segment as S
 
 MODEL_DIR = Path(os.environ.get("SAM_MODEL_DIR", Path(__file__).resolve().parent.parent / "tools" / "sam"))
@@ -141,9 +143,11 @@ def cached_crop(saved: Path | None, bx: tuple, x0, y0, x1, y1):
 
 
 def refine_frame(enc, dec, image: Image.Image, R, t, K, z: dict, step: float, old: np.ndarray,
-                 saved: Path | None = None) -> np.ndarray | None:  # fmt: skip
+                 saved: Path | None = None, cloud: bool = False, used: list | None = None) -> np.ndarray | None:  # fmt: skip
     """Маската на кадъра (bool, пълен размер) или None, ако обвивката не е в изгледа или MobileSAM не намери нищо
-    подходящо. old: първата маска на кадъра (uint8, малка). saved: къде се пази вграждането на кадъра между кръговете."""
+    подходящо. old: първата маска на кадъра (uint8, малка). saved: къде се пази вграждането на кадъра между кръговете.
+    cloud: първо SAM 3 в облака (app/sam3.py) със същите подсказки, MobileSAM само ако той не върне нищо; used получава
+    "sam3" или "mobilesam"."""
     W, H = image.size
     uvl, zl = project(z["loose"], R, t, K)
     front = zl > 0
@@ -156,13 +160,9 @@ def refine_frame(enc, dec, image: Image.Image, R, t, K, z: dict, step: float, ol
     cx, cy, half = (x0 + x1) / 2, (y0 + y1) / 2, CROP * side / 2
     bx = (max(0, int(cx - half)), max(0, int(cy - half)), min(W, int(np.ceil(cx + half))), min(H, int(np.ceil(cy + half))))
     pad = 0.03 * side
-    kept = cached_crop(saved, bx, x0 - pad, y0 - pad, x1 + pad, y1 + pad)
+    kept = None if cloud else cached_crop(saved, bx, x0 - pad, y0 - pad, x1 + pad, y1 + pad)
     if kept is not None:
         bx, emb = kept
-    else:
-        emb = embedding(enc, image.crop(bx))
-        if saved is not None:
-            np.savez(saved, box=np.array(bx), emb=emb)
     off = np.array(bx[:2], float)
     shape = (bx[3] - bx[1], bx[2] - bx[0])
     box = np.clip([x0 - pad - off[0], y0 - pad - off[1], x1 + pad - off[0], y1 + pad - off[1]], 0,
@@ -177,7 +177,18 @@ def refine_frame(enc, dec, image: Image.Image, R, t, K, z: dict, step: float, ol
     uvo, zo = project(z["outside"], R, t, K)
     uvo -= off
     neg = spread(uvo[in_box(uvo, zo)], NEGATIVE)
-    cands = candidates(dec, emb, (shape[1], shape[0]), box, [*pos, *neg], [1] * len(pos) + [0] * len(neg))
+    points, labels = [*pos, *neg], [1] * len(pos) + [0] * len(neg)
+    got = SAM3.mask(image.crop(bx), box, points, labels) if cloud else None
+    if got is not None:
+        cands = [got]
+    else:
+        if kept is None:
+            emb = embedding(enc, image.crop(bx))
+            if saved is not None:
+                np.savez(saved, box=np.array(bx), emb=emb)
+        cands = candidates(dec, emb, (shape[1], shape[0]), box, points, labels)
+    if used is not None:
+        used.append("sam3" if got is not None else "mobilesam")
 
     zmed = float(np.median(zl[front]))
     radius = 0.5 * step * K[0] / zmed + 1  # половин ширина на клетка от обвивката в пиксели
@@ -201,7 +212,7 @@ def refine_frame(enc, dec, image: Image.Image, R, t, K, z: dict, step: float, ol
     return out
 
 
-def main(images: Path, inputs: Path, out: Path, cache: Path | None = None):
+def main(images: Path, inputs: Path, out: Path, cache: Path | None = None, cloud: bool = False):
     z = dict(np.load(inputs))
     names = [str(n) for n in z["names"]]
     step = float(z["step"])
@@ -212,21 +223,25 @@ def main(images: Path, inputs: Path, out: Path, cache: Path | None = None):
     def one(models, i):
         name, old = names[i], z[f"masks_{i}"]
         saved = cache / f"{Path(name).stem}.npz" if cache is not None else None
+        by: list[str] = []
         with Image.open(images / name) as im:
-            m = refine_frame(*models, im, z["R"][i], z["t"][i], z["K"][i], z, step, old, saved)
+            m = refine_frame(*models, im, z["R"][i], z["t"][i], z["K"][i], z, step, old, saved, cloud, by)
         if m is None:
             print(f"{i + 1}/{len(names)} {name}: kept the first mask", flush=True)
-            return old, False
+            return old, False, False
         small = Image.fromarray(m.astype(np.uint8) * 255).resize((old.shape[1], old.shape[0]), Image.BILINEAR)
-        print(f"{i + 1}/{len(names)} {name}: sharpened", flush=True)
-        return np.asarray(small), True
+        print(f"{i + 1}/{len(names)} {name}: sharpened ({by[-1] if by else 'mobilesam'})", flush=True)
+        return np.asarray(small), True, by[-1:] == ["sam3"]
 
     done = PAR.each_model(sessions, one, range(len(names)))
-    masks = {f"masks_{i}": m for i, (m, _) in enumerate(done)}
-    used = np.array([u for _, u in done], bool)
-    np.savez_compressed(out, used=used, **masks)
-    print(f"sharpened {used.sum()} of {len(names)} frames in {time.time() - t0:.0f}s", flush=True)
+    masks = {f"masks_{i}": m for i, (m, _, _) in enumerate(done)}
+    used = np.array([u for _, u, _ in done], bool)
+    by_cloud = np.array([c for _, _, c in done], bool)
+    np.savez_compressed(out, used=used, cloud=by_cloud, **masks)
+    print(f"sharpened {used.sum()} of {len(names)} frames ({by_cloud.sum()} by SAM 3) in {time.time() - t0:.0f}s",
+          flush=True)  # fmt: skip
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3]), Path(sys.argv[4]) if len(sys.argv) > 4 else None)
+    args = [a for a in sys.argv[1:] if a != "--sam3"]
+    main(Path(args[0]), Path(args[1]), Path(args[2]), Path(args[3]) if len(args) > 3 else None, "--sam3" in sys.argv)

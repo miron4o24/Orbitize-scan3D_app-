@@ -83,7 +83,7 @@ def finished_scan(client, h, frames=8):
 def test_google_client_id_set_remotely_by_admin(client):
     # accounts: входът с имейл работи (базата данни е достатъчна); за Google първо е нужен идентификатор на клиента.
     assert client.get("/health").json() == {"ok": True, "accounts": True, "database": "ok", "google_client_id": None,
-                                         "version": "2026-12-02", "stress": True, "progress": True, "pro": True,
+                                         "version": "2026-12-06", "stress": True, "progress": True, "pro": True,
                                          "mail": False}
     assert client.post("/auth/google", json={"id_token": "g1:a@example.com"}).status_code == 503
     assert client.put("/admin/settings", json={"google_client_id": CLIENT_ID}).status_code == 401
@@ -234,13 +234,30 @@ def test_every_account_can_use_everything(client, monkeypatch):
     assert client.get("/owner/users", headers=h).status_code == 404  # страницата за Pro я няма
 
 
+def test_the_sam3_test_mode_is_only_for_admins(client, monkeypatch):
+    """Третият режим праща кадрите в облака и харчи ограничени кредити: само администратор."""
+    from app import ai
+
+    client.put("/admin/settings", json={"google_client_id": CLIENT_ID}, headers=ADMIN)
+    h, user = sign_in(client)
+    monkeypatch.setattr(ai, "available", lambda: {"single": True, "sam3": True})
+    monkeypatch.setattr(ai, "run", lambda job, method, *a, **k: {"ai": method})
+    job_id = client.post("/jobs", headers=h).json()["id"]
+    client.put(f"/jobs/{job_id}/photos/img_0000.jpg", content=jpeg(), headers=h)
+    assert client.post(f"/jobs/{job_id}/start", json={"method": "sam3"}, headers=h).status_code == 403
+    job_id = client.post("/jobs", headers=ADMIN).json()["id"]
+    client.put(f"/jobs/{job_id}/photos/img_0000.jpg", content=jpeg(), headers=ADMIN)
+    r = client.post(f"/jobs/{job_id}/start", json={"method": "sam3"}, headers=ADMIN)
+    assert r.status_code == 200, r.text
+
+
 def test_accounts_turned_off(client, monkeypatch):
     from app import db
 
     monkeypatch.setenv("DATABASE_URL", "off")
     db.reset()
     assert client.get("/health").json() == {"ok": True, "accounts": False, "database": "off", "google_client_id": None,
-                                         "version": "2026-12-02", "stress": True, "progress": True, "pro": True,
+                                         "version": "2026-12-06", "stress": True, "progress": True, "pro": True,
                                          "mail": False}
     assert client.post("/auth/google", json={"id_token": "g1:a@example.com"}).status_code == 503
     assert client.post("/jobs", headers=ADMIN).status_code == 200  # споделеният ключ работи както преди

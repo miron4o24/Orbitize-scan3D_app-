@@ -93,6 +93,25 @@ const PLAN: [string, number][] = [
   ['cleaning', 6],
   ['texturing', 25],
 ];
+// ИИ моделът: 48 разположени кадъра, предметът е изрязан от всичките 48, а дълбочините им са слети в очертанията му
+// (сървър app/ai.py, outline.py).
+const SINGLE_PLAN: [string, number][] = [
+  ['reading video', 4],
+  ['picking frames', 4],
+  ['feature extraction', 10],
+  ['photo matching', 55],
+  ['camera solving', 10],
+  ['finding the object', 94],
+  ['undistorting', 3],
+  ['sharpening the outlines', 90],
+  ['dense setup', 1],
+  ['dense matching', 100],
+  ['meshing', 15],
+  ['estimating depth', 30],
+  ['fusing depth', 40],
+  ['cleaning', 20],
+  ['texturing', 20],
+];
 // Същото за AI моделите: експресното е мащабирано от стъпките за 80 кадъра до 30 по-малки кадъра, а останалото е
 // приблизително.
 const PRO_PLANS: Record<ProMethod, [string, number][]> = {
@@ -118,25 +137,9 @@ const PRO_PLANS: Record<ProMethod, [string, number][]> = {
     ['cleaning', 4],
     ['texturing', 20],
   ],
-  // 48 разположени кадъра, предметът е изрязан от всичките 48, а дълбочините им са слети в очертанията му (сървър
-  // app/ai.py, outline.py).
-  single: [
-    ['reading video', 4],
-    ['picking frames', 4],
-    ['feature extraction', 10],
-    ['photo matching', 55],
-    ['camera solving', 10],
-    ['finding the object', 94],
-    ['undistorting', 3],
-    ['sharpening the outlines', 90],
-    ['dense setup', 1],
-    ['dense matching', 100],
-    ['meshing', 15],
-    ['estimating depth', 30],
-    ['fusing depth', 40],
-    ['cleaning', 20],
-    ['texturing', 20],
-  ],
+  single: SINGLE_PLAN,
+  // Същото, но изрязването наново е в облака: секунди на кадър вместо MobileSAM на процесора.
+  sam3: SINGLE_PLAN.map(([step, s]): [string, number] => [step, step === 'sharpening the outlines' ? 40 : s]),
 };
 
 /* Дял от извършената работа (0..1) след `elapsed` мс в стъпка `name`; null за стъпки извън плана. */
@@ -313,13 +316,15 @@ export default function Processing() {
       // Изборите в момента: могат да се променят, докато качването върви.
       const now = getScan(id) ?? scan!;
       // Само AI моделът: стандартното сканиране е премахнато, затова и по-старо сканиране се опитва отново с него.
-      update({ method: 'single', quality: undefined });
+      // Тестовият режим със SAM 3 остава такъв.
+      const method = now.method === 'sam3' ? 'sam3' : 'single';
+      update({ method, quality: undefined });
       const started = await retrying(() =>
         startJob(job.id, {
           flat_base: now.flatBase ?? true,
           quality: 'detailed',
           ...(hasVideo && { video_bytes: video.size }),
-          method: 'single',
+          method,
           ...(now.extendFrom && { extend: now.extendFrom }),
         }),
       ).catch((e) => {

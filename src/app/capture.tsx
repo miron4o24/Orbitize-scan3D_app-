@@ -57,9 +57,10 @@ export default function Capture() {
   useKeepAwake(); // екранът не бива да се заключва по средата на кръга
   const [permission, requestPermission] = useCameraPermissions();
   // extend: това видео добавя липсваща страна към модела.
-  const params = useLocalSearchParams<{ extend?: string; title?: string }>();
+  // method: sam3 за тестовия трети режим (очертанията от SAM 3 в облака), иначе ИИ моделът.
+  const params = useLocalSearchParams<{ extend?: string; title?: string; method?: string }>();
   const [scan] = useState(() => {
-    const made = createScan(currentUserId() ?? undefined, 'single');
+    const made = createScan(currentUserId() ?? undefined, params.method === 'sam3' ? 'sam3' : 'single');
     return params.extend ? updateScan(made.id, { extendFrom: params.extend, title: params.title }) ?? made : made;
   });
   const extending = !!params.extend;

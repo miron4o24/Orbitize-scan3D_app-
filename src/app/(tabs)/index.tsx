@@ -17,7 +17,7 @@ import { errorText } from '@/lib/api';
 import { refreshProfile } from '@/lib/auth';
 import { shortDate } from '@/lib/dates';
 import { importVideo } from '@/lib/importVideo';
-import { aiAvailable, CAD_INFO, PRO_INFO } from '@/lib/prefs';
+import { aiAvailable, CAD_INFO, PRO_INFO, sam3Available } from '@/lib/prefs';
 import { badgeOf, isAi, openEntry, useLibrary, type Entry } from '@/lib/library';
 import { checkProgress, useProgress } from '@/lib/progress';
 import { useSession } from '@/lib/session';
@@ -64,6 +64,7 @@ export default function Home() {
   const progress = useProgress();
 
   const canAi = !!user && aiAvailable(); // прочита се отново при всяка промяна на сесията (профила)
+  const canSam3 = !!user && sam3Available(); // тестовият трети режим: само администратор, със SAM ключа на сървъра
 
   useFocusEffect(
     useCallback(() => {
@@ -162,6 +163,19 @@ export default function Home() {
                   />
                 </TourTarget>
               </View>
+              {canSam3 && (
+                <View style={s.modes}>
+                  <View style={s.flex}>
+                    <ModeTile
+                      icon="flask-outline"
+                      title={PRO_INFO.sam3.label}
+                      sub="Тест: очертанията от SAM 3 в облака"
+                      time={PRO_INFO.sam3.time}
+                      onPress={() => router.push({ pathname: '/capture', params: { method: 'sam3' } })}
+                    />
+                  </View>
+                </View>
+              )}
               <TourTarget id="home-upload" style={s.uploadWrap}>
                 <ArrowLink label={importing ? 'Отваряне…' : 'Качи готово видео'} onPress={upload} />
               </TourTarget>

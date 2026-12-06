@@ -13,6 +13,7 @@ export const PRO_INFO: Record<ProMethod, { label: string; time: string; minutes:
   express: { label: 'Експресно', time: '~5 мин', minutes: 5 },
   edit: { label: 'Табелка с име', time: '~1–3 мин', minutes: 2 },
   single: { label: 'ИИ модел', time: '~12 мин', minutes: 12 },
+  sam3: { label: 'ИИ модел (SAM 3)', time: '~11 мин', minutes: 11 },
 };
 
 // Инженерният режим (сървър app/cad): безплатен, детайлът се строи от измерените размери.
@@ -20,6 +21,12 @@ export const CAD_INFO = { label: 'Инженерен CAD', time: '~5 мин' };
 
 /* Как е създаден моделът, за етикета в прегледа. */
 export const madeWith = (ai: ProMethod | 'cad') => (ai === 'cad' ? CAD_INFO.label : PRO_INFO[ai].label);
+
+/* Тестовият трети режим (SAM 3 в облака): само администратор и само ако сървърът има ключа за него. */
+export function sam3Available(): boolean {
+  const s = getSession();
+  return s?.kind === 'account' && !!s.user.admin && s.user.ai?.sam3 === true;
+}
 
 /* Дали може да се създаде AI модел: всеки влязъл профил, освен ако сървърът няма AI модела. */
 export function aiAvailable(): boolean {

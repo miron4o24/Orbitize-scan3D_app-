@@ -52,8 +52,9 @@ export type Geometry = { dimensions_mm: [number, number, number]; volume_mm3: nu
 // ИИ моделът (сървър app/ai.py): single, изцяло на сървъра (очертанията на предмета, изрязани с ИИ във всеки кадър, в
 // които се сливат измерената и ИИ дълбочината, със снимките като текстура; TripoSR от един кадър е резервен вариант).
 // express: старото сканиране, за вече направени с него модели. edit: нов модел от съществуващ (табелка с име, сървър
-// app/edit.py), направен от екрана за преглед.
-export type AiMethod = 'single';
+// app/edit.py), направен от екрана за преглед. sam3: тестовият трети режим - като single, но очертанията от 3D се
+// изрязват от SAM 3 в облака (сървър app/sam3.py); само за администратори.
+export type AiMethod = 'single' | 'sam3';
 export type ProMethod = 'express' | 'edit' | AiMethod;
 export type Method = 'scan' | 'cad' | ProMethod; // cad: инженерният режим (безплатен, не е сканиране)
 

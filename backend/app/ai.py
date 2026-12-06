@@ -20,18 +20,21 @@ from scipy import ndimage
 from . import mesh as M
 from . import outline as OL
 from . import pipeline as P
+from . import sam3 as SAM3
 from . import segment as S
 from . import single3d
 from . import texture as TX
 
-METHODS = ("single",)
+# single: ИИ моделът; sam3: същият, но очертанията от 3D се изрязват от SAM 3 в облака на Roboflow (app/sam3.py), а не
+# от MobileSAM на сървъра. Тестов режим, само за администратори (app/main.py), докато се сравни с single.
+METHODS = ("single", "sam3")
 CANDIDATES = 120  # кадри, прочетени от видеото за резервния път
 
 
 def available() -> dict:
     """Какво може да се използва на този сървър; express: сканирането (app/pipeline.py), edit: нов модел от
     съществуващ (табелка с име, app/edit.py)."""
-    return {"express": True, "edit": True, "single": single3d.ready()}
+    return {"express": True, "edit": True, "single": single3d.ready(), "sam3": single3d.ready() and SAM3.ready()}
 
 
 # --- Кадри ----------------------------------------------------------------------------------------------------------
@@ -328,6 +331,10 @@ def run(job: Path, method: str, flat_base: bool, set_state: Callable[[str], None
     work.mkdir(parents=True)
     TX.clear(job)  # текстура от снимки от сканиране, ако задачата преди е била сканиране
     set_state("reconstructing")
-    if method == "single":
-        return single(job, work, flat_base, set_state, sh, tune)
-    raise P.Failed("Непознат начин за модел.")
+    if method not in METHODS:
+        raise P.Failed("Непознат начин за модел.")
+    P.OUTLINES.model = method
+    try:
+        return single(job, work, flat_base, set_state, sh, tune) | {"ai": method}
+    finally:
+        P.OUTLINES.model = None

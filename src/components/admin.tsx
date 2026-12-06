@@ -115,7 +115,7 @@ export const stateTone = (state: JobState): Tone =>
   state === 'done' ? 'success' : state === 'failed' ? 'danger' : state === 'cancelled' ? 'muted' : 'warning';
 
 export const methodText = (m?: string | null) =>
-  m === 'cad' ? 'Инженерен режим' : m === 'single' ? 'AI модел' : m === 'edit' ? 'Промяна' : m === 'scan' || m === 'express' ? 'Сканиране' : m ? `AI (${m})` : '—';
+  m === 'cad' ? 'Инженерен режим' : m === 'single' ? 'AI модел' : m === 'sam3' ? 'AI модел (SAM 3)' : m === 'edit' ? 'Промяна' : m === 'scan' || m === 'express' ? 'Сканиране' : m ? `AI (${m})` : '—';
 
 const useStyles = makeStyles((c) => ({
   flex: { flex: 1, gap: 2 },
