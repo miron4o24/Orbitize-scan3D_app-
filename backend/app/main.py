@@ -343,7 +343,9 @@ def start_job(job_id: str, params: StartParams, p: Principal = Depends(A.heavy))
         params.method = "scan"
     if params.method == "scan" and not p.admin:
         raise HTTPException(400, NO_SCAN)
-    if params.method == "sam3" and not p.admin:  # тестов режим: кадрите отиват в облака, кредитите са ограничени
+    # Тестов режим: кадрите отиват в облака, кредитите са ограничени. Администратор в приложението (собственик или
+    # назначен), а не само ключът на сървъра: p.admin е само за ключа.
+    if params.method == "sam3" and not (p.admin or (p.user_id and A.is_staff(p.user_id))):
         raise HTTPException(403, "Този режим е само за тестове от администратор.")
     pro = params.method != "scan"  # AI модел: собствена опашка (jobs.is_pro); всеки профил може да го прави
     if pro and not AI.available()[params.method]:
