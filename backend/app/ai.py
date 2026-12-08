@@ -25,8 +25,9 @@ from . import segment as S
 from . import single3d
 from . import texture as TX
 
-# single: ИИ моделът; sam3: същият, но очертанията от 3D се изрязват от SAM 3 в облака на Roboflow (app/sam3.py), а не
-# от MobileSAM на сървъра. Тестов режим, само за администратори (app/main.py), докато се сравни с single.
+# single: ИИ моделът. Очертанията от 3D се изрязват от SAM 3 в облака на Roboflow (app/sam3.py), когато сървърът има
+# ключа, иначе (и за всеки кадър, за който облакът не отговори) от MobileSAM. sam3: старият тестов трети режим от
+# приложения от 06.12.2026, вече същото като single.
 METHODS = ("single", "sam3")
 CANDIDATES = 120  # кадри, прочетени от видеото за резервния път
 
@@ -333,7 +334,7 @@ def run(job: Path, method: str, flat_base: bool, set_state: Callable[[str], None
     set_state("reconstructing")
     if method not in METHODS:
         raise P.Failed("Непознат начин за модел.")
-    P.OUTLINES.model = method
+    P.OUTLINES.model = "sam3" if SAM3.ready() else None
     try:
         return single(job, work, flat_base, set_state, sh, tune) | {"ai": method}
     finally:

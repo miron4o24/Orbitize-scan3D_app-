@@ -7,6 +7,9 @@ IS-Net изрязва "това, което се откроява", а MobileSAM
 piece of paper") и намира кутия за всяка част от описанието; от тях се взима предметът, а не повърхността под него
 или ръката (SCENE), най-близо до средата на кадъра (там приложението държи детайла). SAM 2.1 изрязва по тази кутия.
 
+Изрязването по кутията и проверката на отворите се правят от SAM 3 в облака на Roboflow (app/sam3.py), когато
+сървърът има ключа: по-нов модел, на видеокарта; SAM 2.1 остава за всеки път, когато облакът не отговори.
+
 Двата модела работят на процесора чрез transformers (вече използвана от моделите на Pro) и заедно държат около 4 GB
 при четене на снимка. Без файловете им инженерният режим работи както преди (vision.cutout)."""
 
@@ -198,12 +201,14 @@ def object_box(m, im: Image.Image) -> tuple[tuple[float, float, float, float], s
     return min(cands)[1], caption
 
 
-def cut(m, im: Image.Image, box) -> tuple[np.ndarray, tuple[int, int, int, int], float, Image.Image, object]:
-    """SAM 2.1 по кутията, в изрязване около нея: (мека маска 0..1 на изрязването, изрязването, оценка, изображението
-    на изрязването, вграждането му за through)."""
-    import torch
+CLOUD = "sam3"  # вместо вграждане на SAM 2.1: through пита SAM 3 в облака
 
-    model, proc = m[2], m[3]
+
+def cut(m, im: Image.Image, box) -> tuple[np.ndarray, tuple[int, int, int, int], float, Image.Image, object]:
+    """SAM 3 (облакът) или SAM 2.1 по кутията, в изрязване около нея: (мека маска 0..1 на изрязването, изрязването,
+    оценка, изображението на изрязването, вграждането му за through или CLOUD)."""
+    from .. import sam3 as SAM3
+
     W, H = im.size
     x0, y0, x1, y1 = box
     pad = PAD * max(x1 - x0, y1 - y0)
@@ -212,6 +217,12 @@ def cut(m, im: Image.Image, box) -> tuple[np.ndarray, tuple[int, int, int, int],
     crop_box = (int(max(0, x0 - margin)), int(max(0, y0 - margin)), int(min(W, x1 + margin)), int(min(H, y1 + margin)))
     crop = im.crop(crop_box)
     local = [x0 - crop_box[0], y0 - crop_box[1], x1 - crop_box[0], y1 - crop_box[1]]
+    got = SAM3.segment(crop, local, [], [])
+    if got is not None:
+        return got[0].astype(np.float32), crop_box, got[1], crop, CLOUD
+    import torch
+
+    model, proc = m[2], m[3]
     inp = proc(images=crop, input_boxes=[[local]], return_tensors="pt")
     with torch.inference_mode():
         emb = model.get_image_embeddings(inp["pixel_values"])
@@ -222,8 +233,21 @@ def cut(m, im: Image.Image, box) -> tuple[np.ndarray, tuple[int, int, int, int],
 
 
 def through(m, crop: Image.Image, emb, point: tuple[float, float], solid: np.ndarray) -> bool:
-    """Отворът с точка `point` (пиксели на изрязването) в средата е истински: виж HOLE_PART."""
+    """Отворът с точка `point` (пиксели на изрязването) в средата е истински: виж HOLE_PART. SAM 3 дава само най-сигурното
+    си изрязване под точката (облакът не връща другите), SAM 2.1 - трите."""
+    area = max(int(solid.sum()), 1)
+    if emb is CLOUD:
+        from .. import sam3 as SAM3
+
+        got = SAM3.segment(crop, None, [point], [1])
+        if got is not None:
+            mk, score = got
+            return bool(score >= MIN_SCORE and (mk & solid).sum() / area < HOLE_PART)
     import torch
+
+    if emb is CLOUD:  # облакът не отговори за отвора: SAM 2.1 вижда изрязването за пръв път
+        with torch.inference_mode():
+            emb = m[2].get_image_embeddings(m[3](images=crop, return_tensors="pt")["pixel_values"])
 
     model, proc = m[2], m[3]
     inp = proc(images=crop, input_points=[[[[float(point[0]), float(point[1])]]]], input_labels=[[[1]]],
@@ -232,6 +256,5 @@ def through(m, crop: Image.Image, emb, point: tuple[float, float], solid: np.nda
         out = model(image_embeddings=emb, input_points=inp["input_points"], input_labels=inp["input_labels"],
                     multimask_output=True)  # fmt: skip
     masks = proc.post_process_masks(out.pred_masks, inp["original_sizes"])[0][0].numpy()
-    area = max(int(solid.sum()), 1)
     sure = [mk for mk, s in zip(masks, out.iou_scores.flatten().tolist()) if s >= MIN_SCORE]
     return bool(sure) and all((mk & solid).sum() / area < HOLE_PART for mk in sure)

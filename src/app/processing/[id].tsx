@@ -93,8 +93,8 @@ const PLAN: [string, number][] = [
   ['cleaning', 6],
   ['texturing', 25],
 ];
-// ИИ моделът: 48 разположени кадъра, предметът е изрязан от всичките 48, а дълбочините им са слети в очертанията му
-// (сървър app/ai.py, outline.py).
+// ИИ моделът: 48 разположени кадъра, предметът е изрязан от всичките 48 (наново със SAM 3 в облака, сървър
+// app/sam3.py), а дълбочините им са слети в очертанията му (сървър app/ai.py, outline.py).
 const SINGLE_PLAN: [string, number][] = [
   ['reading video', 4],
   ['picking frames', 4],
@@ -138,8 +138,7 @@ const PRO_PLANS: Record<ProMethod, [string, number][]> = {
     ['texturing', 20],
   ],
   single: SINGLE_PLAN,
-  // Същото, но изрязването наново е в облака: секунди на кадър вместо MobileSAM на процесора.
-  sam3: SINGLE_PLAN.map(([step, s]): [string, number] => [step, step === 'sharpening the outlines' ? 40 : s]),
+  sam3: SINGLE_PLAN, // старият тестов трети режим: същото като single
 };
 
 /* Дял от извършената работа (0..1) след `elapsed` мс в стъпка `name`; null за стъпки извън плана. */
@@ -315,9 +314,9 @@ export default function Processing() {
       }
       // Изборите в момента: могат да се променят, докато качването върви.
       const now = getScan(id) ?? scan!;
-      // Само AI моделът: стандартното сканиране е премахнато, затова и по-старо сканиране се опитва отново с него.
-      // Тестовият режим със SAM 3 остава такъв.
-      const method = now.method === 'sam3' ? 'sam3' : 'single';
+      // Само AI моделът: стандартното сканиране е премахнато, затова и по-старо сканиране се опитва отново с него
+      // (и тестовото със SAM 3: ИИ моделът вече изрязва кадрите със SAM 3 в облака).
+      const method = 'single';
       update({ method, quality: undefined });
       const started = await retrying(() =>
         startJob(job.id, {

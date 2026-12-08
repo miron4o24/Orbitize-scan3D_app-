@@ -1,9 +1,10 @@
-"""SAM 3 в облака на Roboflow (третият режим, „ИИ модел (SAM 3)“): изрязва предмета от кадър по кутия и точки от 3D,
-вместо MobileSAM на процесора на сървъра (app/refine.py). Подсказките са същите като за MobileSAM: кутията на
+"""SAM 3 в облака на Roboflow: изрязва предмета по кутия и точки и в двата режима. ИИ моделът (app/refine.py): кадрите
+по подсказки от 3D, вместо MobileSAM на процесора на сървъра. Инженерният режим (app/cad/locate.py, cad/vision.py):
+детайлът в кутията на Florence-2, проверката на отворите и поправката с докосване, вместо SAM 2.1 и MobileSAM. Подсказките са същите като за MobileSAM: кутията на
 обвивката, точки дълбоко в нея (предмет) и измерени точки извън нея (маса, стая). С текст („figurine“) SAM 3 отделяше
 фигурката от основата ѝ, а с кутия и точки върху основата взимаше и двете, с тревата (проба 2026-12-06, ~0,7 с на
 кадър). Ключът е ROBOFLOW_API_KEY от средата на процеса или от backend/.env, никога в git; без ключ режимът е изключен.
-Всяка грешка (няма мрежа, свършили безплатни кредити, бавен отговор) връща None и refine.py използва MobileSAM."""
+Всяка грешка (няма мрежа, свършили безплатни кредити, бавен отговор) връща None и се използва локалният модел."""
 
 import base64
 import io
@@ -68,7 +69,8 @@ def decode_rle(m: dict) -> np.ndarray:
 
 
 def body(crop: Image.Image, box, points, labels) -> tuple[dict, float]:
-    """Заявката за изрязването (кутия x0, y0, x1, y1 и точки в пиксели на изрязването) и мащабът на изпращане."""
+    """Заявката за изрязването (кутия x0, y0, x1, y1 или None и точки в пиксели на изрязването) и мащабът на
+    изпращане."""
     W, H = crop.size
     s = min(1.0, SEND_SIDE / max(W, H))
     small = crop.convert("RGB")
@@ -76,21 +78,27 @@ def body(crop: Image.Image, box, points, labels) -> tuple[dict, float]:
         small = small.resize((max(1, round(W * s)), max(1, round(H * s))), Image.BILINEAR)
     buf = io.BytesIO()
     small.save(buf, "JPEG", quality=90)
-    x0, y0, x1, y1 = (float(v) * s for v in box)
-    prompt = {
-        "box": {"x": (x0 + x1) / 2, "y": (y0 + y1) / 2, "width": x1 - x0, "height": y1 - y0},  # x, y: средата
-        "points": [{"x": float(u) * s, "y": float(v) * s, "positive": bool(lab)} for (u, v), lab in zip(points, labels)],
-    }
-    if not prompt["points"]:
-        del prompt["points"]
+    prompt: dict = {}
+    if box is not None:
+        x0, y0, x1, y1 = (float(v) * s for v in box)
+        prompt["box"] = {"x": (x0 + x1) / 2, "y": (y0 + y1) / 2, "width": x1 - x0, "height": y1 - y0}  # x, y: средата
+    if len(points):
+        prompt["points"] = [{"x": float(u) * s, "y": float(v) * s, "positive": bool(lab)}
+                            for (u, v), lab in zip(points, labels)]  # fmt: skip
     return {"image": {"type": "base64", "value": base64.b64encode(buf.getvalue()).decode()}, "format": "rle",
             "multimask_output": False, "prompts": {"prompts": [prompt]}}, s  # fmt: skip
 
 
 def mask(crop: Image.Image, box, points, labels, post=None) -> np.ndarray | None:
     """Маската на SAM 3 (bool, размер на изрязването) или None при каквато и да е грешка. post: за тестовете."""
+    got = segment(crop, box, points, labels, post)
+    return None if got is None else got[0]
+
+
+def segment(crop: Image.Image, box, points, labels, post=None) -> tuple[np.ndarray, float] | None:
+    """(маската, увереността на SAM 3 0..1) или None при каквато и да е грешка."""
     k = key()
-    if not k:
+    if not k or (box is None and not len(points)):
         return None
     import requests
 
@@ -107,11 +115,12 @@ def mask(crop: Image.Image, box, points, labels, post=None) -> np.ndarray | None
                 if not preds:
                     return None
                 m = decode_rle(preds[0]["masks"])
+                conf = float(preds[0].get("confidence") or 0.0)
             except (ValueError, KeyError, TypeError, IndexError):
                 return None
             if not m.any():
                 return None
-            return np.asarray(Image.fromarray(m).resize(crop.size, Image.NEAREST), bool)
+            return np.asarray(Image.fromarray(m).resize(crop.size, Image.NEAREST), bool), conf
         if r is not None and r.status_code not in (408, 429, 500, 502, 503, 504):
             return None  # грешен ключ, свършили кредити (402/403) и т.н.: няма смисъл от повторение
         time.sleep(1.5 * (attempt + 1))

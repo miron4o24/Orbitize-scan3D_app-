@@ -234,28 +234,6 @@ def test_every_account_can_use_everything(client, monkeypatch):
     assert client.get("/owner/users", headers=h).status_code == 404  # страницата за Pro я няма
 
 
-def test_the_sam3_test_mode_is_only_for_admins(client, monkeypatch):
-    """Третият режим праща кадрите в облака и харчи ограничени кредити: само администратор."""
-    from app import accounts, ai
-
-    client.put("/admin/settings", json={"google_client_id": CLIENT_ID}, headers=ADMIN)
-    monkeypatch.setattr(accounts, "OWNER_EMAILS", "boss@example.com")
-    h, user = sign_in(client)
-    boss, _ = sign_in(client, sub="g2", email="boss@example.com")  # администраторът в приложението, не ключът
-    monkeypatch.setattr(ai, "available", lambda: {"single": True, "sam3": True})
-    monkeypatch.setattr(ai, "run", lambda job, method, *a, **k: {"ai": method})
-
-    def start(headers):
-        job_id = client.post("/jobs", headers=headers).json()["id"]
-        client.put(f"/jobs/{job_id}/photos/img_0000.jpg", content=jpeg(), headers=headers)
-        return client.post(f"/jobs/{job_id}/start", json={"method": "sam3"}, headers=headers)
-
-    assert start(h).status_code == 403
-    for who in (boss, ADMIN):
-        r = start(who)
-        assert r.status_code == 200, r.text
-
-
 def test_accounts_turned_off(client, monkeypatch):
     from app import db
 

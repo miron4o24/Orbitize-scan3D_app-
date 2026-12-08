@@ -107,3 +107,64 @@ def test_after_a_failed_load_the_models_wait_before_loading_again(monkeypatch):
     except MemoryError:
         pass
     assert tries == [1, 1]  # след паузата: отново
+
+
+def test_the_part_is_cut_out_by_sam3_in_the_cloud_and_holes_are_checked_there(monkeypatch):
+    """Със SAM 3 (облакът) кутията на Florence-2 се изрязва там; отвор, през който SAM 3 вижда нещо отделно, остава,
+    а отблясък (SAM 3 взима самия детайл) - не. SAM 2.1 (m[2], m[3]) изобщо не се пита."""
+    import numpy as np
+    from PIL import Image
+
+    from app import sam3 as SAM3
+    from app.cad import locate as L
+
+    im = Image.new("RGB", (400, 300))
+    calls = []
+
+    def segment(crop, box, points, labels, post=None):
+        calls.append((crop.size, box, list(points)))
+        if box is not None:  # детайлът
+            m = np.zeros((crop.size[1], crop.size[0]), bool)
+            m[20:-20, 20:-20] = True
+            return m, 0.95
+        x, y = points[0]
+        m = np.zeros((crop.size[1], crop.size[0]), bool)
+        if x < crop.size[0] / 2:  # вляво: истински отвор, вижда се масата
+            m[:5, :] = True
+        else:  # вдясно: отблясък, SAM 3 взима детайла
+            m[20:-20, 20:-20] = True
+        return m, 0.9
+
+    monkeypatch.setattr(SAM3, "segment", segment)
+    m = (None, None, None, None)  # SAM 2.1 не бива да се използва
+    soft, crop_box, score, crop, emb = L.cut(m, im, (100, 80, 300, 220))
+    assert emb is L.CLOUD and score == 0.95 and soft.dtype == np.float32 and soft.max() == 1.0
+    assert crop.size == (crop_box[2] - crop_box[0], crop_box[3] - crop_box[1])
+    solid = soft > 0.5
+    assert L.through(m, crop, emb, (10, crop.size[1] / 2), solid)
+    assert not L.through(m, crop, emb, (crop.size[0] - 10, crop.size[1] / 2), solid)
+    assert len(calls) == 3
+
+
+def test_without_the_cloud_sam_2_1_cuts_the_part(monkeypatch):
+    from PIL import Image
+
+    from app import sam3 as SAM3
+    from app.cad import locate as L
+
+    monkeypatch.setattr(SAM3, "segment", lambda *a, **k: None)
+    used = []
+
+    class Sam2:
+        def get_image_embeddings(self, pixels):
+            used.append("sam2")
+            raise RuntimeError("stop here")
+
+    def proc(images, input_boxes=None, return_tensors=None):
+        return {"pixel_values": None, "input_boxes": input_boxes}
+
+    import pytest
+
+    with pytest.raises(RuntimeError, match="stop here"):
+        L.cut((None, None, Sam2(), proc), Image.new("RGB", (400, 300)), (100, 80, 300, 220))
+    assert used == ["sam2"]

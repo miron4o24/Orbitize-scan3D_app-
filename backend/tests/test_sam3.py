@@ -100,3 +100,21 @@ def test_the_key_is_read_from_the_env_file(monkeypatch, tmp_path):
     env.write_text("SMTP_HOST=x\nROBOFLOW_API_KEY = abc123\n", encoding="utf-8")
     monkeypatch.setattr(SAM3, "ENV_FILE", env)
     assert SAM3.key() == "abc123" and SAM3.ready()
+
+
+def test_every_ai_model_cuts_the_frames_with_sam3_when_the_server_has_the_key(monkeypatch, tmp_path):
+    """И двата начина (single и старият тестов sam3) изрязват кадрите със SAM 3; без ключ - с MobileSAM."""
+    from app import ai
+    from app import pipeline as P
+
+    seen = []
+    monkeypatch.setattr(ai, "available", lambda: {"single": True, "sam3": True})
+    monkeypatch.setattr(ai, "single", lambda *a, **k: seen.append(getattr(P.OUTLINES, "model", None)) or {})
+    monkeypatch.setattr(ai.TX, "clear", lambda job: None)
+    for has_key in (True, False):
+        monkeypatch.setattr(SAM3, "ready", lambda: has_key)
+        for method in ("single", "sam3"):
+            report = ai.run(tmp_path, method, True, lambda s: None, None, lambda s: None)
+            assert report == {"ai": method}
+    assert seen == ["sam3", "sam3", None, None]
+    assert getattr(P.OUTLINES, "model", None) is None  # не остава за следващата задача в нишката

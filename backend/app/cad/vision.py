@@ -2,13 +2,13 @@
 
 Снимките са направени с телефона успоредно на масата (приложението чака нивелира), затова изображението е почти
 ортогонална проекция. Коя страна на детайла е на снимката, как е завъртяна и колко мм е пикселът, се решава по-късно
-(photos.py), от всички снимки и от измерените общи размери. Първо Florence-2 намира кой е детайлът на снимката, а
-SAM 2.1 го изрязва (app/cad/locate.py, located: и двата на сървъра, без външни услуги); отвор остава само ако SAM
-2.1 вижда през него нещо отделно от детайла. Без тези модели или без намерен детайл: IS-Net (app/segment.py) на два
+(photos.py), от всички снимки и от измерените общи размери. Първо Florence-2 (на сървъра) намира кой е детайлът на
+снимката, а SAM 3 в облака на Roboflow го изрязва (app/sam3.py; SAM 2.1 на сървъра, ако облакът не отговори;
+app/cad/locate.py, located); отвор остава само ако SAM вижда през него нещо отделно от детайла. Без тези модели или без намерен детайл: IS-Net (app/segment.py) на два
 прохода: първо къде е детайлът в целия кадър, после близко изрязване около него в пълна разделителна способност, за
 точен ръб, и MobileSAM (сегментиране с подсказка) като второ мнение: когато IS-Net е взел и ръката, която държи
-детайла, или повърхността под него, се взима неговото. MobileSAM изрязва детайла и по докосване, когато
-потребителят поправя очертанието.
+детайла, или повърхността под него, се взима неговото. MobileSAM и SAM 3 (още един кандидат) изрязват детайла и
+по докосване, когато потребителят поправя очертанието.
 
 Отворите през детайла: мрежата понякога ги запълва, затова се търсят и по цвят: петно вътре в детайла с цвета на
 фона около него, с компактна форма (виждаме масата през отвора)."""
@@ -189,6 +189,15 @@ def sam_candidates(models, image: Image.Image, points: list, box=None, emb=None)
     return [(masks[0][i], float(scores[0][i])) for i in range(masks.shape[1])]
 
 
+def cloud_candidate(image: Image.Image, points: list, box=None) -> list[tuple[np.ndarray, float]]:
+    """SAM 3 в облака (app/sam3.py) като още един кандидат до тези на MobileSAM: [(логити, увереност)] или [], когато
+    облакът не отговори или сървърът няма ключа."""
+    from .. import sam3 as SAM3
+
+    got = SAM3.segment(image, box, [tuple(p[:2]) for p in points], [int(len(p) < 3 or bool(p[2])) for p in points])
+    return [] if got is None else [(np.where(got[0], 10.0, -10.0).astype(np.float32), got[1])]
+
+
 BIG = 0.8  # кандидат, по-широк или по-висок от толкова от кадъра, е повърхността под детайла (телефон, лист)
 SURE = 0.8  # оценката на MobileSAM (очакваното припокриване), над която кандидатът е цял предмет, не догадка
 
@@ -251,9 +260,10 @@ def joined_taps(models, image: Image.Image, points: list) -> np.ndarray | None:
 
 
 def sam_cutout(models, im: Image.Image, points: list):
-    """Детайлът под точките (пиксели на снимката), изрязан с MobileSAM: първо в цялата снимка (къде е), после
-    отблизо около него, за точен ръб. Като cutout: (поле, твърда маска, изрязване). ValueError("no object")."""
-    whole = [(lg > 0, sc) for lg, sc in sam_candidates(models, im, points)]
+    """Детайлът под точките (пиксели на снимката), изрязан с MobileSAM и SAM 3 в облака (още един кандидат, ако го
+    има): първо в цялата снимка (къде е), после отблизо около него, за точен ръб. Като cutout: (поле, твърда маска,
+    изрязване). ValueError("no object")."""
+    whole = [(lg > 0, sc) for lg, sc in cloud_candidate(im, points) + sam_candidates(models, im, points)]
     whole = [(m, sc) for m, sc in whole if m.any() and holds(m, points)]
     coarse = choose(whole) if whole else joined_taps(models, im, points)
     if coarse is None:
@@ -269,7 +279,7 @@ def sam_cutout(models, im: Image.Image, points: list):
     around = (x0 - box[0] - near, y0 - box[1] - near, x1 - box[0] + near, y1 - box[1] + near)
     first = coarse[box[1]:box[3], box[0]:box[2]]
     best, fit = None, -1.0
-    for lg, sc in sam_candidates(models, crop, local, around):
+    for lg, sc in cloud_candidate(crop, local, around) + sam_candidates(models, crop, local, around):
         m = lg > 0
         if not m.any() or not holds(m, local):
             continue
