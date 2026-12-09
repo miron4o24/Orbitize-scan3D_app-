@@ -22,6 +22,7 @@ def client(tmp_path, monkeypatch):
 
     monkeypatch.setattr(jobs, "DATA", tmp_path)
     monkeypatch.setattr(service, "session", lambda: None)
+    monkeypatch.setattr(service, "RELIEF", False)  # празните снимки: без модела за дълбочина (tests/test_cad_relief.py)
 
     def fake_segment(sess, path, points=None):
         """Плоча 60 x 30 x 8 мм (10 пиксела на мм): отгоре два ъгъла R5 вдясно и отвор Ø6 на 15 мм от левия край,

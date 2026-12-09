@@ -29,13 +29,16 @@ else:  # изпълнение като скрипт (fuse.py и motion.py го �
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
     from app import parallel as PAR
 
-# Depth Anything V2 Base, ако е изтеглен, иначе Small. Small прави боята релеф: черните нарисувани очи на фигурка
-# излизаха ясни вдлъбнатини с ръб, печатът по метал - изпъкнал; при Base лицето е почти гладко, а косата и стойката -
-# по-чисти. Около 3 пъти по-бавен (4 с вместо 1,5 с на кадър на лаптоп) и 390 MB. Лицензът на Base е CC BY-NC 4.0
-# (нетърговска употреба), на Small - Apache 2.0.
+# Най-добрият изтеглен: Depth Anything V2 Large, Base, Small. Small прави боята релеф: черните нарисувани очи на
+# фигурка излизаха ясни вдлъбнатини с ръб, печатът по метал - изпъкнал; при Base лицето е почти гладко, а косата и
+# стойката - по-чисти (около 3 пъти по-бавен, 390 MB). Large вижда дребния релеф, който Base размазва: на монета от 2
+# евро лицето, брадата и надписите излизат изпъкнали, а при Base - едно петно; портовете на външна батерия са с ясни
+# стени (2026-12-09). Още около 3 пъти по-бавен (13 с на изрязване на лаптопа) и 1,3 GB. Лицензът на Base и Large е
+# CC BY-NC 4.0 (нетърговска употреба), на Small - Apache 2.0. Облачният Depth Anything 3 на Roboflow не става:
+# закръгля дълбочината до 1/49 (24-95 нива на кадър).
 MODELS = Path(__file__).resolve().parent.parent / "tools" / "depth"
-BEST = MODELS / "depth_anything_v2_base.onnx"
-MODEL = Path(os.environ.get("DEPTH_MODEL", BEST if BEST.exists() else MODELS / "depth_anything_v2_small.onnx"))
+CHOICES = [MODELS / f"depth_anything_v2_{size}.onnx" for size in ("large", "base", "small")]
+MODEL = Path(os.environ.get("DEPTH_MODEL") or next((p for p in CHOICES if p.exists()), CHOICES[-1]))
 MODEL_URL = "https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/main/onnx/model.onnx"
 # Дългата страна на изрязването на предмета, подадено на мрежата. Обучена е на 518, но приема всякакво кратно на 14:
 # при 784 листата по основата на Фродо, стъпалата и ръбът на меча излизат по-ситни, а слятата повърхност - малко

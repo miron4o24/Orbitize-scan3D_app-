@@ -1100,6 +1100,7 @@ def build(job: Path, raw: dict) -> dict:
         work = job / "cad" / "build.tmp"
         shutil.rmtree(work, ignore_errors=True)
         report = isolated(d, work, adjusted)
+        report["relief"] = relief(job, d, work)
         d["dims"] = json.loads((work / "design.json").read_text(encoding="utf-8"))["dims"]  # с намаленото заобляне
         R.drawing(d).save(work / "drawing.png", optimize=True)
         out = job / "cad" / "out"
@@ -1112,6 +1113,84 @@ def build(job: Path, raw: dict) -> dict:
         solid.apply_scale(100.0 / real)
     return M.report(solid) | {"ai": "cad", "real_mm": round(real, 3), "object": "", "suitable": True,
                               "cad": report}  # fmt: skip
+
+
+RELIEF = True  # релефът по горното и долното лице (app/cad/relief.py); тестовете с празни снимки го изключват
+RELIEF_TIMEOUT_S = 240
+
+
+def relief_faces(job: Path, d: dict) -> list[dict]:
+    """Снимките отгоре и отдолу и как мм на изгледа отгоре (X, Y на детайла) отиват на тях: заявката за relief.py.
+    Празно за цилиндър (краищата му са на други снимки) и без прочетени снимки."""
+    from .. import depth as DP
+
+    cache = job / "cad" / "shots.json"
+    if d.get("upright") or not cache.exists():
+        return []
+    sh = {k: v for k, v in json.loads(cache.read_text(encoding="utf-8")).items() if photo_path(job, k)}
+    if "top" not in sh:
+        return []
+    L, W, H = sizes(d)
+    lay = layout(job, sh, (L, W, H), d.get("flips") or {})
+    faces = []
+    for name in ("top", "bottom"):
+        o = lay["orient"].get(name)
+        if name not in sh or o is None or o["view"] != "top":
+            continue
+        path = photo_path(job, name)
+        st = path.stat()
+        stamp = f"{name}-{st.st_mtime_ns}-{st.st_size}-{DP.MODEL.stem}"  # нова снимка или нов модел: наново
+        faces.append({"name": name, "side": P.SIDE[name], "A": np.asarray(P.placement(sh[name], o, L, W)["A"]).tolist(),
+                      "photo": str(path), "cache": str(job / "cad" / "relief" / f"{stamp}.npz")})  # fmt: skip
+    return faces
+
+
+def relief(job: Path, d: dict, work: Path) -> list[dict]:
+    """Релефът от снимките отгоре и отдолу върху построения детайл в `work`: само part.stl и прегледът (part.glb,
+    display.ply), не STEP и part.py. В отделен процес (моделът за дълбочина е голям); при грешка или без релеф
+    детайлът остава както е построен. Връща за всяко лице дали е с релеф (за отчета)."""
+    if not RELIEF:
+        return []
+    try:
+        faces = relief_faces(job, d)
+    except Exception as e:  # noqa: BLE001 - без релеф, но детайлът се строи
+        log.warning("relief faces of %s: %s", job.name, e)
+        return []
+    if not faces:
+        return []
+    req = work.with_name(work.name + ".relief.json")
+    out = work / "part.relief.stl"
+    req.write_text(json.dumps({"stl": str(work / "part.stl"), "out": str(out), "faces": faces}), encoding="utf-8")
+    if not _builds.acquire(timeout=BUILD_WAIT_S):
+        req.unlink(missing_ok=True)
+        return []
+    try:
+        from .. import jobs as J
+
+        r = subprocess.run([sys.executable, "-m", "app.cad.relief", str(req)], cwd=Path(__file__).parents[2],
+                           capture_output=True, text=True, errors="replace", timeout=RELIEF_TIMEOUT_S,
+                           env=os.environ | {"PAR_MODELS": "1"},  # един модел за дълбочина: с половината ядра
+                           **J.low_priority(True))  # fmt: skip
+        got = json.loads(r.stdout.strip().splitlines()[-1]) if r.returncode == 0 and out.exists() else None
+        if got is None:
+            log.warning("relief of %s failed (%s): %s", job.name, r.returncode, r.stderr[-2000:])
+    except (subprocess.TimeoutExpired, ValueError, IndexError) as e:
+        log.warning("relief of %s: %s", job.name, e)
+        got = None
+    finally:
+        _builds.release()
+        req.unlink(missing_ok=True)
+    if got is None:
+        out.unlink(missing_ok=True)
+        return []
+    if not any(f["relief"] for f in got["faces"]):
+        out.unlink(missing_ok=True)
+        return got["faces"]
+    from .build import glb
+
+    os.replace(out, work / "part.stl")
+    glb(work / "part.stl", work / "part.glb")
+    return got["faces"]
 
 
 def history_model(job: Path, out: Path) -> float:

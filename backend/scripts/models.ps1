@@ -8,6 +8,8 @@ $DEPTH_URL = 'https://huggingface.co/onnx-community/depth-anything-v2-small/reso
 $DEPTH_SHA256 = 'AFB6A5C28F3B6BF1618C6E43F02073EF9DFDC70E937502D51603E57B0A1DF10C'
 $DEPTH_BASE_URL = 'https://huggingface.co/onnx-community/depth-anything-v2-base/resolve/main/onnx/model.onnx'
 $DEPTH_BASE_SHA256 = 'DAB40F67D5EAD5E0ED52ACFAE41A717A708B02BC57F6CB761C5DE828F26A7289'
+$DEPTH_LARGE_URL = 'https://huggingface.co/onnx-community/depth-anything-v2-large/resolve/main/onnx/model.onnx'
+$DEPTH_LARGE_SHA256 = 'A93AA89B5E92E30E0AFBE0F7C3EC692B35CFCA791AE9004A190FB0CA2010E905'
 $SAM_BASE = 'https://huggingface.co/Acly/MobileSAM/resolve/0d3b403339b4674a82493d5e97964dd78089ddc8'
 $SAM_ENCODER_SHA256 = '580F5FB648EA1062C0AABC26217AED56921985F03F0CBBD852BBA81D760CC749'
 $SAM_DECODER_SHA256 = '8976B90A87BA50A6A72217A5FF994F7D25CE16F2229FCC1ED259E1294C622FFE'
@@ -78,6 +80,9 @@ function Install-Models {
   # The bigger model is used when present (app/depth.py). Its licence is CC BY-NC 4.0: non-commercial use only.
   Write-Host "`n==> Better AI depth model (390 MB, Depth Anything V2 Base: painted and printed surfaces stay smooth)" -ForegroundColor Cyan
   Install-Model (Join-Path $modelDir 'depth\depth_anything_v2_base.onnx') $DEPTH_BASE_URL $DEPTH_BASE_SHA256
+  # The best one, used when present: Base still works if this download fails. Same CC BY-NC 4.0 licence.
+  Write-Host "`n==> Best AI depth model (1.3 GB, Depth Anything V2 Large: fine raised and sunken detail)" -ForegroundColor Cyan
+  Install-Model (Join-Path $modelDir 'depth\depth_anything_v2_large.onnx') $DEPTH_LARGE_URL $DEPTH_LARGE_SHA256
   Write-Host "`n==> AI outline sharpener (45 MB, MobileSAM: cuts the object out where the 3D shape points)" -ForegroundColor Cyan
   Install-Model (Join-Path $modelDir 'sam\mobile_sam_image_encoder.onnx') "$SAM_BASE/mobile_sam_image_encoder.onnx" $SAM_ENCODER_SHA256
   Install-Model (Join-Path $modelDir 'sam\sam_mask_decoder_multi.onnx') "$SAM_BASE/sam_mask_decoder_multi.onnx" $SAM_DECODER_SHA256
