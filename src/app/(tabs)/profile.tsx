@@ -7,6 +7,7 @@ import { useCallback, useState } from 'react';
 import { ActivityIndicator, Modal, View } from 'react-native';
 import type { SharedValue } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import * as Updates from 'expo-updates';
 
 import { Avatar } from '@/components/Avatar';
 import { Appear, PressScale } from '@/components/motion';
@@ -256,7 +257,8 @@ function Account({ user }: { user: Profile }) {
             <Card style={s.list}>
               <ThemeRow />
               <Row label="Име" value={user.name} onPress={() => setEditing(true)} />
-              <Row label="Снимка на профила" onPress={photoOptions} right={spinner('photo')} last />
+              <Row label="Снимка на профила" onPress={photoOptions} right={spinner('photo')} />
+              <Row label="Версия" value={appVersion()} last />
             </Card>
           </Section>
         </Appear>
@@ -352,3 +354,12 @@ const useStyles = makeStyles((c) => ({
   dialog: { gap: space.md, borderRadius: radius.md },
   dialogButtons: { flexDirection: 'row', gap: space.sm, marginTop: space.xs },
 }));
+
+// Коя версия работи на телефона: обновлението (eas update) с датата му или кодът, вграден в APK-то.
+function appVersion(): string {
+  if (!Updates.isEnabled) return 'разработка';
+  const at = Updates.createdAt;
+  if (Updates.isEmbeddedLaunch || !at) return 'от APK-то';
+  const two = (n: number) => String(n).padStart(2, '0');
+  return `обновление ${two(at.getDate())}.${two(at.getMonth() + 1)} ${two(at.getHours())}:${two(at.getMinutes())}`;
+}
