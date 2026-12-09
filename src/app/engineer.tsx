@@ -50,7 +50,7 @@ type Phase = 'intro' | 'shoot' | 'photos' | 'reading' | 'outlines' | 'overall' |
 // Плосък детайл (кука, пластина, шайба): отстрани няма какво да се види (и не стои изправен), затова само отгоре и
 // отдолу; сървърът го прави с една дебелина навсякъде и пита за заобляне на ръбовете.
 const ALL_SHOTS: CadPhoto[] = SHOTS.map((x) => x.photo);
-const GUESS_ASK = 1.25; // мярка, различна от снимката повече от толкова пъти: "сигурни ли сте?"
+const GUESS_ASK = 1.1; // мярка, различна от снимката с повече от 10%: "сигурни ли сте?"
 const FLAT_SHOTS: CadPhoto[] = ['top', 'bottom'];
 
 export default function Engineer() {

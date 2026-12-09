@@ -992,9 +992,12 @@ def question_png(job: Path, dim: str) -> bytes:
     o = lay["orient"][q["photo"]]
     f = P.Frame(sh[q["photo"]])
     U, V = f.ext(o["eu"]), f.ext(o["ev"])  # пиксели като мм: само за положението на линията
-    A = P.placement(sh[q["photo"]], o, U, V)["A"]
+    A = np.asarray(P.placement(sh[q["photo"]], o, U, V)["A"], float)
+    outer = np.asarray(sh[q["photo"]]["outer"], float)
+    outline = (outer - A[:, 2]) @ np.linalg.inv(A[:, :2]).T  # пикселите на очертанието в мм на изгледа
     name = C.TITLE[q["photo"]] if lay.get("cylinder") else q["photo"]
-    return png(R.overall(load(photo_path(job, q["photo"])), A, U, V, dim, q["along"], name, q.get("known")))
+    return png(R.overall(load(photo_path(job, q["photo"])), A, U, V, dim, q["along"], name, q.get("known"),
+                         outline))  # fmt: skip
 
 
 def photo_jpg(job: Path, name: str) -> bytes:

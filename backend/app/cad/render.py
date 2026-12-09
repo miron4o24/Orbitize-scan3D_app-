@@ -160,15 +160,22 @@ class Sheet:
             self.stroke([(pa[0] + (pb[0] - pa[0]) * t0, pa[1] + (pb[1] - pa[1]) * t0),
                          (pa[0] + (pb[0] - pa[0]) * t1, pa[1] + (pb[1] - pa[1]) * t1)], fill, width)  # fmt: skip
 
-    def dimension(self, a, b, offset: tuple[float, float], text: str, color=ACCENT, width=4, size=30):
-        """Размерна линия от a до b (мм), изместена с offset (пиксели), с текста по средата."""
+    def dimension(self, a, b, offset: tuple[float, float], text: str, color=ACCENT, width=4, size=30, ends=None):
+        """Размерна линия от a до b (мм), изместена с offset (пиксели), с текста по средата. ends: точките (мм) на
+        детайла, от които тръгват изводните линии (най-крайните му точки), вместо a и b."""
         pa, pb = np.array(self.px(*a)), np.array(self.px(*b))
         qa, qb = self.shift(a, offset), self.shift(b, offset)
         off = qa - pa
         n_off = max(float(np.linalg.norm(off)), 1.0)
+        if ends is not None:
+            pa, pb = (np.array(self.px(*p)) for p in ends)
         if np.linalg.norm(off) > 0:  # изводни линии
             for p, q in ((pa, qa), (pb, qb)):
                 self.stroke([tuple(p), tuple(q + off / n_off * 8)], color, 2)
+        if ends is not None:  # точките, между които се мери
+            for p in (pa, pb):
+                self.draw.ellipse([p[0] - 9, p[1] - 9, p[0] + 9, p[1] + 9], fill=(255, 255, 255))
+                self.draw.ellipse([p[0] - 6, p[1] - 6, p[0] + 6, p[1] + 6], fill=color)
         self.stroke([tuple(qa), tuple(qb)], color, width)
         d = qb - qa
         n = np.linalg.norm(d)
@@ -183,14 +190,44 @@ class Sheet:
         label(self.draw, tuple(mid), text, color, size)
 
 
+def upright_photo(photo: Image.Image, A: np.ndarray, U: float, V: float, size,
+                  margin) -> tuple[Image.Image, np.ndarray]:  # fmt: skip
+    """Снимката, завъртяна около детайла така, че осите на изгледа (u, v) да са хоризонтал и вертикал (с ъгъл до 45
+    градуса: детайлът остава почти както е на снимката), и новото A. Линиите за мерене стават прави, а не под
+    наклон: наклонената линия до завъртян детайл (кука под 20 градуса) не показваше откъде докъде се мери."""
+    corners = np.array([[0, 0], [U, 0], [U, V], [0, V]], float) @ A[:, :2].T + A[:, 2]
+    span = float(max(np.ptp(corners, 0))) * (1 + 2 * margin)
+    f = int(span / size[0] / 2)  # смаляване преди завъртането (и за скорост, и без назъбване)
+    if f >= 2:
+        photo = photo.reduce(f)
+        A = A / f
+    a = A[:, 0]
+    rot = math.degrees(math.atan2(a[1], a[0]))
+    rot = -(((rot + 45) % 90) - 45)
+    if abs(rot) < 0.5:
+        return photo, A
+    c, s = math.cos(math.radians(rot)), math.sin(math.radians(rot))
+    R = np.array([[c, -s], [s, c]])
+    ctr = A[:, :2] @ np.array([U / 2, V / 2]) + A[:, 2]
+    off = ctr - R.T @ ctr  # входната точка за изходна p: R.T @ p + off
+    photo = photo.convert("RGB")
+    fill = tuple(int(x) for x in np.asarray(photo.resize((32, 32)), float).reshape(-1, 3).mean(0))  # не черни ъгли
+    im = photo.transform(photo.size, Image.AFFINE, (c, s, off[0], -s, c, off[1]), resample=Image.BICUBIC,
+                         fillcolor=fill)  # fmt: skip
+    return im, np.c_[R @ A[:, :2], R @ (A[:, 2] - ctr) + ctr]
+
+
 class PhotoSheet(Sheet):
     """Изглед в мм върху снимката: A (2 x 3) е от мм на изгледа към пиксели на снимката. Снимката се изрязва около
     детайла (с място за размерните линии), смалява се до `size` и леко се притъмнява, за да се виждат линиите."""
 
     halo = True
 
-    def __init__(self, photo: Image.Image, A, U: float, V: float, size=(1000, 750), margin=0.42, dim: bool = True):
+    def __init__(self, photo: Image.Image, A, U: float, V: float, size=(1000, 750), margin=0.42, dim: bool = True,
+                 upright: bool = False):  # fmt: skip
         A = np.asarray(A, float)
+        if upright:  # снимката завъртяна (с най-малкия ъгъл) така, че осите на изгледа да са хоризонтал и вертикал
+            photo, A = upright_photo(photo, A, U, V, size, margin)
         corners = np.array([[0, 0], [U, 0], [U, V], [0, V]], float) @ A[:, :2].T + A[:, 2]
         lo, hi = corners.min(0), corners.max(0)
         span = float(max(hi - lo))
@@ -451,9 +488,11 @@ def photo_caption(sh: Sheet, name: str):
 
 
 def overall(photo: Image.Image | None, A, U: float, V: float, dim: str, along: str, name: str = "",
-            known: str | None = None) -> Image.Image:
+            known: str | None = None, outline=None) -> Image.Image:
     """Общ размер върху снимката (преди да има описание): линия по цялата дължина ("u") или височина ("v") на
-    изгледа, а диаметърът през средата. Без снимка (височина без снимка отстрани): схема."""
+    изгледа, а диаметърът през средата. Без снимка (височина без снимка отстрани): схема. Снимката е завъртяна, така
+    че линията е хоризонтална или вертикална. outline: очертанието на детайла (мм на изгледа): изводните линии
+    тръгват от двете му най-крайни точки по линията (с точки там), за да се вижда откъде докъде се мери."""
     text = "Ø ?" if dim == "D" else "?"
     if photo is None:
         im = Image.new("RGB", (1000, 750), PAPER)
@@ -463,13 +502,16 @@ def overall(photo: Image.Image | None, A, U: float, V: float, dim: str, along: s
         sh.dimension((3, 0), (3, 1), (70, 0), text)
         caption(sh, "Отстрани: от масата до най-високата точка")
         return im
-    sh = PhotoSheet(photo, A, U, V)
+    sh = PhotoSheet(photo, A, U, V, upright=True)
+    q = np.asarray(outline, float) if outline is not None and len(outline) >= 3 else None
     if dim == "D":
         sh.dimension((0, V / 2), (U, V / 2), (0, 0), text)
     elif along == "u":
-        sh.dimension((0, 0), (U, 0), (0, 70), text)
+        ends = (q[q[:, 0].argmin()], q[q[:, 0].argmax()]) if q is not None else None
+        sh.dimension((0, 0), (U, 0), (0, 70), text, ends=ends)
     else:
-        sh.dimension((U, 0), (U, V), (70, 0), text)
+        ends = (q[q[:, 1].argmin()], q[q[:, 1].argmax()]) if q is not None else None
+        sh.dimension((U, 0), (U, V), (70, 0), text, ends=ends)
         if known:  # вече измереният размер напряко (ширината), сив: да не се сбърка с този
             sh.dimension((0, 0), (U, 0), (0, 70), KNOWN.get(known, known), SOFT, 3, 26)
     photo_caption(sh, name)
