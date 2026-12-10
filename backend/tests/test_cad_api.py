@@ -107,6 +107,12 @@ def test_read_measure_build_and_download(client):
     # Обръщане на снимката отпред (по името на снимката): описанието се сглобява наново.
     flipped = client.post(f"/jobs/{job}/cad/edit", json={"design": got["design"], "op": {"flip": ["front", 1]}}).json()
     assert flipped["design"]["flips"] == {"side": [False, True]}
+    # Превключвателят за релефа: остава и след обръщане (описанието се сглобява наново).
+    off = client.post(f"/jobs/{job}/cad/edit", json={"design": got["design"], "op": {"relief": "off"}}).json()
+    assert off["design"]["relief"] == "off"
+    again = client.post(f"/jobs/{job}/cad/edit", json={"design": off["design"], "op": {"flip": ["front", 1]}}).json()
+    assert again["design"]["relief"] == "off"
+    assert client.post(f"/jobs/{job}/cad/edit", json={"design": got["design"], "op": {"relief": "x"}}).status_code == 400
     done = client.post(f"/jobs/{job}/cad/build", json={"design": got["design"]}).json()
     assert done["state"] == "done"
     cad = done["report"]["cad"]

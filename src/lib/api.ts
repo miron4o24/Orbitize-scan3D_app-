@@ -527,7 +527,7 @@ export type CadDesign = {
   features: CadFeature[];
   notes: string[];
   flips?: Partial<Record<'side' | 'end', [boolean, boolean]>>; // обръщане на ръка на изгледите отпред и отстрани
-  relief?: 'on' | 'off'; // релефът от снимките, избран на ръка (без него: сървърът решава по сенките)
+  relief?: 'on' | 'off'; // релефът от снимките (без него: има); 'off' от превключвателя при проверката
   [key: string]: unknown; // нивата и изгледите: приложението само ги връща на сървъра
 };
 export type CadQuestion = {
@@ -566,7 +566,8 @@ export type CadOp =
   | { remove: string }
   | { add: CadAdd }
   | { through: [string, boolean] }
-  | { flip: [CadPhoto, 0 | 1] }; // обръща изгледа на тази снимка (и на противоположната) ляво-дясно или горе-долу
+  | { flip: [CadPhoto, 0 | 1] } // обръща изгледа на тази снимка (и на противоположната) ляво-дясно или горе-долу
+  | { relief: 'on' | 'off' }; // релефът от снимките (монета, надпис): по подразбиране има
 export type CadReport = {
   size_mm: [number, number, number];
   volume_mm3: number;

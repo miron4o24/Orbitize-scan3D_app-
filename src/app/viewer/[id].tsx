@@ -140,14 +140,6 @@ export default function Viewer() {
       setAttempt((a) => a + 1);
     }, [id]),
   );
-  // Релефът добавен или махнат от CadPanel: новият модел, без да се напуска екранът.
-  const reloadCad = useCallback(() => {
-    const now = getScan(id);
-    cadVersion.current = String(now?.report?.cad?.volume_mm3 ?? '');
-    setScan(now);
-    setModel(null);
-    setAttempt((a) => a + 1);
-  }, [id]);
   const [tab, setTab] = useState<Tab>('overview');
   const [surface, setSurface] = useState<Surface>('smooth');
   const [measuring, setMeasuring] = useState(false); // две докосвания върху модела на целия екран
@@ -471,9 +463,7 @@ export default function Viewer() {
         <Animated.View key={tab} entering={swap} style={s.tab}>
           {tab === 'overview' && (
             <>
-              {report?.cad && !!jobId && done && (
-                <CadPanel scanId={id} jobId={jobId} cad={report.cad} stamp={String(report.cad.volume_mm3)} onRebuilt={reloadCad} />
-              )}
+              {report?.cad && !!jobId && done && <CadPanel scanId={id} jobId={jobId} cad={report.cad} stamp={String(report.cad.volume_mm3)} />}
 
               <Section label="Реален размер">
                 <Card style={s.list}>

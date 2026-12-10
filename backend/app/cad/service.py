@@ -853,6 +853,10 @@ def edit(job: Path, raw: dict, op: dict) -> dict:
     elif "through" in op:
         fid, through = op["through"]
         d = set_through(d, str(fid), bool(through))
+    elif "relief" in op:
+        if op["relief"] not in ("on", "off"):
+            raise D.DesignError("Непозната промяна.")
+        d["relief"] = op["relief"]
     elif "flip" in op:
         view, axis = op["flip"]
         view = {"front": "side", "back": "side", "right": "end", "left": "end"}.get(view, view)
@@ -865,7 +869,10 @@ def edit(job: Path, raw: dict, op: dict) -> dict:
         L, W, H = sizes(d)
         if d.get("upright"):  # цилиндър: обръщане на снимката отстрани - горният край и дъното си сменят местата
             return assemble(job, {"H": L, "D": W}, flips, cylinder=True)
-        return assemble(job, {"L": L, "W": W, "H": H}, flips, d["flat"])
+        got = assemble(job, {"L": L, "W": W, "H": H}, flips, d["flat"])
+        if d.get("relief"):  # описанието е ново: изборът за релефа остава
+            got = response(job, got["design"] | {"relief": d["relief"]})
+        return got
     else:
         raise D.DesignError("Непозната промяна.")
     d["flips"] = sanitize_flips(raw.get("flips"))
@@ -1152,8 +1159,9 @@ def relief_faces(job: Path, d: dict) -> list[dict]:
 def relief(job: Path, d: dict, work: Path) -> list[dict]:
     """Релефът от снимките отгоре и отдолу върху построения детайл в `work`: само part.stl и прегледът (part.glb,
     display.ply), не STEP и part.py. В отделен процес (моделът за дълбочина е голям); при грешка или без релеф
-    детайлът остава както е построен. Връща за всяко лице дали е с релеф (за отчета). d["relief"]: "on" - релефът
-    от снимките и без проверката по сенките (тя не различава релеф при равна светлина), "off" - гладки лица."""
+    детайлът остава както е построен. Връща за всяко лице дали е с релеф (за отчета). Релефът е винаги (проверката
+    по сенките не различава монета при равна светлина от печат, 2026-12-10), освен d["relief"] == "off" от
+    превключвателя в приложението (стикер, дърво): гладки лица."""
     if not RELIEF or d.get("relief") == "off":
         return []
     try:
@@ -1166,7 +1174,7 @@ def relief(job: Path, d: dict, work: Path) -> list[dict]:
     req = work.with_name(work.name + ".relief.json")
     out = work / "part.relief.stl"
     req.write_text(json.dumps({"stl": str(work / "part.stl"), "out": str(out), "faces": faces,
-                               "force": d.get("relief") == "on"}), encoding="utf-8")
+                               "force": True}), encoding="utf-8")
     if not _builds.acquire(timeout=BUILD_WAIT_S):
         req.unlink(missing_ok=True)
         return []
@@ -1235,7 +1243,7 @@ def refresh(job: Path) -> bool:
         return False
 
 
-PREVIEW_STYLE = 2  # видът на прегледа (build.glb): при промяна запазените прегледи се правят наново
+PREVIEW_STYLE = 3  # видът на прегледа (build.glb): при промяна запазените прегледи се правят наново
 
 
 def preview(job: Path) -> Path:
@@ -1262,6 +1270,7 @@ def preview(job: Path) -> Path:
         work = job / "cad" / "preview.tmp"
         shutil.rmtree(work, ignore_errors=True)
         isolated(clean(p), work)
+        relief(job, clean(p), work)  # и релефът от снимките (монета), както ще е построен
         (work / "stamp").write_text(stamp)
         shutil.rmtree(out, ignore_errors=True)
         os.replace(work, out)

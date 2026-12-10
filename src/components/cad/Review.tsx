@@ -2,11 +2,11 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { File, Paths } from 'expo-file-system';
 import { Image } from 'expo-image';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, Switch, Text, View } from 'react-native';
 import type { Object3D } from 'three';
 
 import { ModelView } from '@/components/ModelView';
-import { Button, Card, ErrorText, Header, Screen, Section, Small } from '@/components/ui';
+import { Button, Card, ErrorText, Header, Row, Screen, Section, Small } from '@/components/ui';
 import {
   authHeaders,
   cadPhotoUrl,
@@ -84,6 +84,28 @@ export function Review({
       <Section label="В 3D (по оценките от снимките)">
         <Preview key={state.stamp} jobId={jobId} stamp={state.stamp} />
         <Small>Завъртете го с пръст. Ако нещо е наобратно (стъпалото отдолу, отворът в грешния край), обърнете снимката отпред или отдясно по-долу.</Small>
+        {!turned && (
+          <>
+            <Card style={s.list}>
+              <Row
+                label="Релеф от снимките"
+                last
+                right={
+                  <Switch
+                    value={state.design.relief !== 'off'}
+                    onValueChange={(v) => onOp({ relief: v ? 'on' : 'off' })}
+                    disabled={busy}
+                    trackColor={{ true: c.accentStrong, false: c.surface3 }}
+                    thumbColor={c.text2}
+                    ios_backgroundColor={c.surface3}
+                    accessibilityLabel="Релеф от снимките"
+                  />
+                }
+              />
+            </Card>
+            <Small>Изпъкналото по лицата отгоре и отдолу (монета, надпис) от снимките. Изключете го, ако шарката е само цвят: стикер, печат, дърво.</Small>
+          </>
+        )}
       </Section>
 
       <Section label="Разпознато">

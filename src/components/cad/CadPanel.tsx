@@ -6,8 +6,7 @@ import { useState } from 'react';
 import { Text, View } from 'react-native';
 
 import { Button, Card, ErrorText, Row, Section, Small } from '@/components/ui';
-import { authHeaders, cadBuild, cadPhotoUrl, downloadCadFile, errorText, type CadFile, type CadPhoto, type CadReport } from '@/lib/api';
-import { getScan, modelFile, updateScan } from '@/lib/scans';
+import { authHeaders, cadPhotoUrl, downloadCadFile, errorText, type CadFile, type CadPhoto, type CadReport } from '@/lib/api';
 import { font, makeStyles, radius, space } from '@/theme';
 
 import { mmText } from './Measure';
@@ -22,21 +21,9 @@ const FILES: { name: CadFile; title: string; sub: string; mime: string; icon: 'c
   { name: 'part.stl', title: 'STL в милиметри', sub: 'за печат, в реален размер', mime: 'model/stl', icon: 'print-outline' },
 ];
 
-export function CadPanel({
-  scanId,
-  jobId,
-  cad,
-  stamp,
-  onRebuilt,
-}: {
-  scanId: string;
-  jobId: string;
-  cad: CadReport;
-  stamp: string;
-  onRebuilt: () => void; // новият модел (с или без релефа) да се зареди в прегледа
-}) {
+export function CadPanel({ scanId, jobId, cad, stamp }: { scanId: string; jobId: string; cad: CadReport; stamp: string }) {
   const s = useStyles();
-  const [busy, setBusy] = useState<CadFile | 'relief' | null>(null);
+  const [busy, setBusy] = useState<CadFile | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   async function share(f: (typeof FILES)[number]) {
@@ -54,31 +41,6 @@ export function CadPanel({
     }
   }
 
-  // Релефът от снимките (монета, надпис): сървърът го слага сам само ако сенките го доказват; при равна светлина
-  // истинската монета излиза гладка, затова тук се избира на ръка. Детайлът се строи наново със същите мерки.
-  async function setRelief(mode: 'on' | 'off') {
-    const design = getScan(scanId)?.cad;
-    if (!design) return;
-    setBusy('relief');
-    setError(null);
-    try {
-      const next = { ...design, relief: mode };
-      const job = await cadBuild(jobId, next);
-      for (const local of [modelFile(scanId), modelFile(scanId, true)]) if (local.exists) local.delete();
-      updateScan(scanId, { report: job.report!, longestMm: job.report!.real_mm ?? undefined, cad: next });
-      onRebuilt();
-    } catch (e) {
-      setError(errorText(e));
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  const faces = cad.relief ?? [];
-  const raised = faces.filter((f) => f.relief);
-  const off = getScan(scanId)?.cad?.relief === 'off';
-  const FACE: Record<string, string> = { top: 'отгоре', bottom: 'отдолу' };
-
   return (
     <Section label="CAD детайл">
       <Card style={s.list}>
@@ -91,26 +53,6 @@ export function CadPanel({
           <Small key={`${i}-${e}`}>{`${i + 1}. ${e}`}</Small>
         ))}
       </Card>
-      {(faces.length > 0 || off) && (
-        <Card style={s.box}>
-          <Text style={s.label}>Релеф от снимките</Text>
-          <Small>
-            {raised.length
-              ? `Изпъкналото по снимката (${raised.map((f) => FACE[f.name] ?? f.name).join(' и ')}) е върху детайла, около ${mmText(raised[0].height_mm ?? 0)} мм. Само в STL и прегледа; STEP е гладкият измерен детайл.`
-              : off
-                ? 'Лицата са гладки по ваш избор.'
-                : 'Лицата са гладки: по снимките не личи дали шарката е релеф или само цвят (печат, стикер). Ако е монета или изпъкнал надпис, добавете го.'}
-          </Small>
-          <Button
-            title={raised.length ? 'Без релеф (гладки лица)' : 'Добави релефа от снимките'}
-            icon={raised.length ? 'remove-circle-outline' : 'layers-outline'}
-            variant={raised.length ? 'ghost' : 'secondary'}
-            loading={busy === 'relief'}
-            disabled={!!busy && busy !== 'relief'}
-            onPress={() => setRelief(raised.length ? 'off' : 'on')}
-          />
-        </Card>
-      )}
       <View style={s.files}>
         {FILES.map((f) => (
           <Button
