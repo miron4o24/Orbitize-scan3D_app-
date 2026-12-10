@@ -176,6 +176,9 @@ def amplitude(region, thickness: float) -> float:
 
 
 LAYOUTS = (("air", 0.01, 0.005), ("slab", 0.0, 0.0), ("air", 0.0, 0.0), ("slab", 0.01, 0.005))  # виж emboss
+# Ако нито едно подреждане не остане затворено след записа (два върха на релефа, слети в STL: ръб на 4 триъгълника),
+# височините се побутват с толкова от височината на релефа (под микрон) и пак: случайното съвпадение изчезва.
+JITTER, JITTER_SEEDS = 1e-3, (1, 2, 3)
 
 
 def emboss(mesh, top: bool, xs, ys, h, w, a: float):
@@ -257,6 +260,11 @@ def run(req: dict, depth_fn=None) -> dict:
         used = share >= MIN_SHARE and fit >= MIN_FIT
         if used:
             got = emboss(mesh, top, xs, ys, h, w, a)
+            for seed in JITTER_SEEDS:  # две точки на релефа, слети при записа (монетата от 20 цента, отдолу)
+                if got is not None:
+                    break
+                bump = np.random.default_rng(seed).uniform(-JITTER, JITTER, h.shape) * (h != 0)
+                got = emboss(mesh, top, xs, ys, h + bump, w, a)
             used = got is not None
             mesh = got if used else mesh
         report.append({"name": f["name"], "relief": used, "shading": round(share, 2), "fit": round(fit, 3),
