@@ -32,11 +32,12 @@ DETAIL = 0.03
 EDGE = 0.035  # релефът изчезва плавно в толкова (от по-късата страна) до ръба на плоското лице и до отворите
 AMPLITUDE = (0.006, 0.15, 0.8)  # височината на релефа: толкова от по-късата страна на лицето, между мм
 THICK = 0.12  # и не повече от толкова от дебелината на детайла
-# Истински релеф или измислен от печата (виж shading): яркостта на снимката следва наклона на височините поне с
-# такъв дял и го обяснява поне толкова. Монетата: 0,96 и 0,99 при 0,28 и 0,027; пластмасово пи, шперплат с
-# дърворезба, USB с цветни стикери, ключ, външна батерия, чиния: дял 0,15-0,52, а двете с голям дял (портовете,
-# гърбът на ключ) - 0,008 (2026-12-09, 15 снимки). При съмнение лицето остава гладко, както досега.
-MIN_SHARE, MIN_FIT = 0.8, 0.015
+# Истински релеф или измислен от печата (виж shading), само по вътрешната част на лицето (GATE_EDGE от по-късата
+# страна от ръба навътре: там и при гладко лице има ивици от заоблените ръбове и сянката). Напасването е главното:
+# монети (20 евроцента, 2 евро) 0,16-0,41; пи от пластмаса, шперплат, куки, USB със стикери, поставка с карта:
+# най-много 0,08 (2026-12-10, 13 сканирания). Делът скача при гладко лице (0,1 до 1,0 според ивицата) и е само
+# предпазител срещу печат (яркостта следва самите височини); монетата от 20 евроцента: 0,53. При съмнение гладко.
+MIN_SHARE, MIN_FIT, GATE_EDGE = 0.4, 0.1, 0.08
 # Височините се делят на този персентил и се смекчават (tanh): високото остава високо, без плато и отвесна стена.
 SPREAD, COMPRESS = 97, "tanh"
 FLAT = 1e-4  # мм: триъгълник на лицето е на най-високото Z с точност толкова
@@ -76,13 +77,14 @@ def heights(image: Image.Image, A: np.ndarray, region, depth_fn, cache: Path | N
     disp = None
     if cache is not None and cache.exists():
         z = np.load(cache)
-        if tuple(z["box"]) == box:
+        # и размерът на снимката: запазените преди поправката на размера (без "size") са от отместено място
+        if tuple(z["box"]) == box and "size" in z and tuple(z["size"]) == image.size:
             disp = z["disp"]
     if disp is None:
         disp = np.asarray(depth_fn(image.crop(box)), np.float32)
         if cache is not None:
             cache.parent.mkdir(parents=True, exist_ok=True)
-            np.savez_compressed(cache, disp=disp, box=np.array(box))
+            np.savez_compressed(cache, disp=disp, box=np.array(box), size=np.array(image.size))
     d = ndimage.map_coordinates(disp, [py - box[1], px - box[0]], order=1, mode="nearest")
     pts = shapely.points(X.ravel(), Y.ravel())
     inside = shapely.contains(region, pts).reshape(X.shape)
@@ -107,7 +109,8 @@ def heights(image: Image.Image, A: np.ndarray, region, depth_fn, cache: Path | N
     h = (np.clip(r / s, -1, 1) if COMPRESS == "clip" else np.tanh(r / s)) * inside
     gray = np.asarray(image.convert("L"), np.float64)
     bright = detail(ndimage.map_coordinates(gray, [py, px], order=1, mode="nearest"))
-    return xs, ys, h, w, shading(bright, h, core)
+    inner = inside & (dist >= GATE_EDGE * min(x1 - x0, y1 - y0))
+    return xs, ys, h, w, (shading(bright, h, inner) if inner.sum() >= 100 else (0.0, 0.0))
 
 
 def shading(bright: np.ndarray, h: np.ndarray, core: np.ndarray) -> tuple[float, float]:
