@@ -8,6 +8,7 @@ from shapely.geometry import Polygon
 
 from . import design as D
 from . import fit
+from . import ports as PT
 
 ROUND_RMS = 0.02  # кръгъл изглед: отклонение от кръг под 2% от радиуса
 TURNED_SYM = 0.93  # очертание, огледално на себе си поне толкова (IoU), е от струг
@@ -83,7 +84,8 @@ def assemble(views: dict, L: float, W: float, H: float, flat: bool = False) -> d
     детайл (кука, пластина): само очертанието отгоре, с една дебелина навсякъде."""
     if flat:
         views = {k: v for k, v in views.items() if k == "top"}
-    views = {k: {"outer": np.asarray(v["outer"], float), "holes": [np.asarray(h, float) for h in v["holes"]],
+    views = {k: {"outer": fit.unhide(np.asarray(v["outer"], float), v.get("hidden", []), v["U"], v["V"]),
+                 "holes": [np.asarray(h, float) for h in v["holes"]],
                  "U": v["U"], "V": v["V"], "each": [np.asarray(e, float) for e in v.get("each", [])],
                  "blind": [(np.asarray(b["pts"], float), b["face"]) for b in v.get("blind", [])
                            if b.get("face") in D.FACES]}
@@ -113,7 +115,7 @@ def assemble(views: dict, L: float, W: float, H: float, flat: bool = False) -> d
             v = v | {"outer": outer}
         cs = fit.corners(v["outer"], v["U"], v["V"], raw=True)
         if cs is not None:
-            cs = fit.symmetric_round(cs, v["U"], v["V"])
+            cs = fit.same_radii(fit.symmetric_round(cs, v["U"], v["V"]))
             if name in ("top", "side"):  # по-тесен/по-тънък край (флашка, химикалка): къси стъпала
                 other = views.get("side" if name == "top" else "top")
                 tabs = each_tabs(v, whole_tabs(other) if other is not None else None)
@@ -261,6 +263,7 @@ def view_pts(d: dict, cs: list, a: str, b: str, U: float, V: float, name: str, r
     """Ъглите (u, v, r) в мм -> изгледът на описанието: нива (стъпала) и размери за радиусите."""
     pts = []
     n = len(cs)
+    cs = to_extremes(cs, U, V)
     for k, (u, w, r) in enumerate(cs):
         lu = D.level_for(d, a, clamp(u, U), step_name(a), step_what(a), view=name)
         lv = D.level_for(d, b, clamp(w, V), step_name(b), step_what(b), view=name)
@@ -274,6 +277,30 @@ def view_pts(d: dict, cs: list, a: str, b: str, U: float, V: float, name: str, r
         pts.pop()
     pts = tidy(pts)
     return {"pts": pts} if len(pts) >= 3 else {"pts": D.box(a, b)}
+
+
+EXTREME = 0.06  # най-крайните ъгли до толкова (от размера) от общия размер са на него
+
+
+def to_extremes(cs: list, U: float, V: float) -> list:
+    """Най-крайните ъгли по всяка ос са на общия размер (той е измерен с шублера): правата по ръба на снимката
+    понякога е малко навътре (перспектива, издатина), и powerbank отпред получаваше стъпало от 0,49 мм под горната
+    страна - въпрос за нещо, което го няма. Ъглите на същото ниво се местят с тях."""
+    if not cs:
+        return cs
+    out = [list(c) for c in cs]
+    for i, size in ((0, U), (1, V)):
+        tol = D.MERGE_TOL * size
+        lo, hi = min(c[i] for c in out), max(c[i] for c in out)
+        if 0 < lo <= EXTREME * size:
+            for c in out:
+                if c[i] <= lo + tol:
+                    c[i] = 0.0 if c[i] == lo else max(0.0, c[i] - lo)
+        if size - EXTREME * size <= hi < size:
+            for c in out:
+                if c[i] >= hi - tol:
+                    c[i] = size if c[i] == hi else min(size, c[i] + size - hi)
+    return [tuple(c) for c in out]
 
 
 def tidy(pts: list) -> list:
@@ -394,11 +421,77 @@ DETAIL = {  # детайл по стената (app/cad/details.py): думат�
 }  # fmt: skip
 
 
-def add_detail(d: dict, pts: np.ndarray, axis: str, view: str, size: float, face: str, kind: str) -> None:
+def add_port(d: dict, pts: np.ndarray, axis: str, view: str, size: float, face: str, key: str, dirs: dict) -> None:
+    """Стандартен порт (ports.identify): отворът и дълбочината по стандарта, с езичето вътре; размерите му не се
+    питат (известни са), а положението му е от снимката (спрямо порта, чийто размер е известен) и също не се пита.
+    dirs: посоките в мм на стената към езичето ("light") и към широката страна на micro-USB ("wide")."""
+    spec = PT.PORTS[key]
+    poly = Polygon(np.asarray(pts, float)).buffer(0)
+    x0, y0, x1, y1 = poly.bounds
+    turned = (y1 - y0) > (x1 - x0)  # дългата страна е по v
+    w, h = (spec["h"], spec["w"]) if turned else (spec["w"], spec["h"])
+    c = poly.centroid
+    add_hole(d, pts, axis, view, size, blind=face, shape={"t": "rect", "u": c.x, "v": c.y, "w": w, "h": h})
+    f = d["features"][-1]
+    across = 0 if turned else 1
+    toward = dirs.get("wide") if key == "micro_usb" and dirs.get("wide") is not None else dirs.get("light")
+    flip = bool(toward is not None and float(toward[across]) < 0)
+    depth = min(spec["depth"], max(1.0, D.total(d, axis) - 1.0))
+    f.update({"kind": "port", "port": key, "turned": turned, "flip": flip, "seen": toward is not None,
+              "seen_long": round(PT.sides(poly)[0], 3)})
+    name = spec["name"]
+    for k, val, title in (("w", w, "Ширина"), ("h", h, "Височина"), ("depth", depth, "Дълбочина")):
+        dim = d["dims"][f[k]]
+        dim.update({"v": round(val, 2), "est": round(val, 2), "src": "standard", "noask": True,
+                    "name": f"{title} на {name} (по стандарта)"})  # fmt: skip
+    for p in (f["u"], f["v"]):
+        lvl = d["levels"].get(p["lvl"])
+        if lvl:
+            dim = d["dims"][lvl["dim"]]
+            dim["noask"] = True
+            dim["name"] = dim["name"].replace("отвора", name).replace("порта", name)
+
+
+def same_port_sides(d: dict) -> None:
+    """Еднаквите портове на една стена (двата USB-A на powerbank) са обърнати еднакво: езичето на порта, при който
+    не се вижда, е от страната на тези, при които се вижда."""
+    ports = [f for f in d["features"] if f.get("port")]
+    for f in ports:
+        if f.pop("seen", True):
+            continue
+        mates = [g["flip"] for g in ports if g is not f and g.get("seen", True) and g["port"] == f["port"]
+                 and g.get("face") == f.get("face") and g["turned"] == f["turned"]]  # fmt: skip
+        if mates:
+            f["flip"] = max(set(mates), key=mates.count)
+    for f in ports:
+        f.pop("seen", None)
+
+
+PORT_SCALE = 0.06  # портовете на снимката излизат с повече от толкова различни от стандарта: мярка е сгрешена
+
+
+def port_check(d: dict) -> str | None:
+    """Проверката на общите размери по портовете (размерът им е известен): по снимката, мащабирана с измерените
+    общи размери, USB-A трябва да е около 12,9 мм. Маха временните "seen_long"."""
+    found = [(f["port"], f.pop("seen_long")) for f in d["features"] if "seen_long" in f]
+    k = PT.scale_check(found)
+    if k is None or abs(k - 1) <= PORT_SCALE:
+        return None
+    names = ", ".join(sorted({PT.PORTS[key]["name"] for key, _ in found}))
+    return (f"По {names} на снимките общите размери излизат с около {abs(k - 1) * 100:.0f}% "
+            f"{'по-големи' if k > 1 else 'по-малки'}, отколкото са: проверете дължината, ширината и височината.")
+
+
+def add_detail(d: dict, pts: np.ndarray, axis: str, view: str, size: float, face: str, kind: str,
+               dirs: dict | None = None) -> None:
     """Детайл по стената, видян на снимката (екранът, порт, бутон, светодиод): глух елемент от стената с размерите
     и положението си и с дълбочина за мерене. Порт: дълбок колкото е дълъг (USB-A около 12 мм), до 45% от детайла;
     останалите - плитки (екранът е малко вдлъбнат, бутонът - с процеп). 0 за размер го маха."""
     if kind not in DETAIL:
+        return
+    key = PT.identify(pts) if kind == "port" else None
+    if key:
+        add_port(d, pts, axis, view, size, face, key, dirs or {})
         return
     add_hole(d, pts, axis, view, size, blind=face, shape=fit.detail_shape(pts))
     f = d["features"][-1]

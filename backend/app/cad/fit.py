@@ -337,6 +337,60 @@ def symmetric_round(cs: list, U: float, V: float) -> list[tuple[float, float, fl
     return out
 
 
+SAME_RADII = 1.8  # четирите заоблени ъгъла на правоъгълник с радиуси до толкова пъти различни са еднакви
+
+
+def same_radii(cs: list) -> list:
+    """Четирите ъгъла на правоъгълник със заоблени ъгли - с един радиус (средния): на снимката излизат различни
+    (сянка, перспектива; powerbank отгоре: 5,6 до 8,8 мм), а детайлът е направен с един. Иначе всеки е отделен
+    въпрос и моделът е крив."""
+    if len(cs) != 4 or any(r <= 0 for _, _, r in cs):
+        return cs
+    rs = [r for _, _, r in cs]
+    if max(rs) > SAME_RADII * min(rs):
+        return cs
+    m = float(np.mean(rs))
+    return [(u, v, m) for u, v, _ in cs]
+
+
+HIDDEN_NEAR = 0.06  # очертанието до толкова (от размера) от точка, закрита от ръката, не се вижда
+MIRROR_IOU = 0.9  # огледалното очертание съвпада поне толкова с това от снимката: детайлът е симетричен така
+MIRROR_SEEN = 0.2  # и огледалното място е закрито най-много с толкова (от закритото тук)
+
+
+def unhide(outer: np.ndarray, hidden: np.ndarray, U: float, V: float) -> np.ndarray:
+    """Очертанието, където ръката го е закрила (vision.no_hands), взето от огледалната страна: първо през
+    средата по V (другата страна на същия край), после по U (другият край). Пръст на ъгъла на powerbank, държан
+    отстрани, правеше единия ъгъл остър, а другите три заоблени. Само ако огледалното очертание съвпада с
+    това от снимката (детайлът е симетричен) и огледалното място се вижда."""
+    hidden = np.asarray(hidden, float).reshape(-1, 2)
+    if not len(hidden):
+        return outer
+    from shapely import affinity
+    from shapely.geometry import MultiPoint
+
+    poly = Polygon(outer).buffer(0)
+    if poly.is_empty:
+        return outer
+    poly = poly if poly.geom_type == "Polygon" else max(poly.geoms, key=lambda g: g.area)
+    zone = MultiPoint([tuple(p) for p in hidden]).buffer(HIDDEN_NEAR * max(U, V), 12)
+    for xf, yf, o in ((1, -1, (U / 2, V / 2)), (-1, 1, (U / 2, V / 2)), (-1, -1, (U / 2, V / 2))):
+        mirror = affinity.scale(poly, xf, yf, origin=o)
+        seen_zone = affinity.scale(zone, xf, yf, origin=o)
+        if poly.intersection(mirror).area < MIRROR_IOU * poly.union(mirror).area:
+            continue
+        if seen_zone.intersection(zone).area > MIRROR_SEEN * zone.area:
+            continue
+        fixed = poly.difference(zone).union(mirror.intersection(zone)).buffer(0)
+        if fixed.geom_type != "Polygon":
+            fixed = max(getattr(fixed, "geoms", []), key=lambda g: g.area, default=None)
+        if fixed is None or fixed.is_empty:
+            continue
+        pts = np.asarray(fixed.exterior.coords)[:-1]
+        return np.c_[np.clip(pts[:, 0], 0, U), np.clip(pts[:, 1], 0, V)]
+    return outer
+
+
 TAB_INSET = 0.02  # край, по-тесен от тялото поне с толкова (дял от ширината, и поне 0,4 мм) от двете страни
 TAB_MAX = 0.3  # и не по-дълъг от толкова от дължината (щепселът USB-A е 12 мм на флашка от 52 мм)
 

@@ -23,6 +23,7 @@ import re
 from shapely.geometry import Polygon
 
 LIMIT = 1000.0  # мм: най-големият размер
+KNOWN = ("measured", "standard")  # размерът е известен: измерен с шублер или по стандарта (портът USB)
 CENTER_TOL = 0.025  # елемент в рамките на 2,5% от средата е "в средата"
 MERGE_TOL = 0.03  # нива от различни изгледи по-близо от 3% от размера по оста са едно и също
 
@@ -611,6 +612,10 @@ DETAIL_TITLE = {"port": "Порт", "panel": "Прозорец/панел (на�
 
 def label(d: dict, f: dict) -> str:
     t = f["t"]
+    if f.get("port"):
+        from .ports import PORTS
+
+        return f"Порт {PORTS[f['port']]['name']} (по стандарта, с езичето)"
     if f.get("kind") in DETAIL_TITLE:
         return DETAIL_TITLE[f["kind"]]
     if f.get("boss"):
@@ -727,7 +732,7 @@ def questions(d: dict) -> list[dict]:
     out = []
     for i in used_dims(d):
         dim = d["dims"][i]
-        if dim.get("hidden"):
+        if dim.get("hidden") or dim.get("noask"):  # noask: по стандарта (портът) или от снимката до него
             continue
         out.append({"id": i, "name": dim["name"], "ask": dim["ask"], "hint": dim["hint"], "est": dim["est"],
                     "value": dim["v"], "src": dim["src"], "optional": dim["optional"], "kind": dim["kind"]})  # fmt: skip
@@ -913,6 +918,6 @@ def new_feature_id(d: dict, t: str) -> str:
 
 def summary(d: dict) -> dict:
     """Измерени и оценени размери (за отчета и чертежа)."""
-    measured = [i for i in used_dims(d) if d["dims"][i]["src"] == "measured"]
-    estimated = [i for i in used_dims(d) if d["dims"][i]["src"] != "measured"]
+    measured = [i for i in used_dims(d) if d["dims"][i]["src"] in KNOWN]
+    estimated = [i for i in used_dims(d) if d["dims"][i]["src"] not in KNOWN]
     return {"measured": measured, "estimated": estimated}

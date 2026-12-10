@@ -559,6 +559,8 @@ def segment(sess, path, points: list | None = None) -> dict:
             by = "ai"
         else:
             field_, solid, box = cutout(sess, im)
+    hand = hand_mask(im)
+    field_, solid, box, hidden = no_hands(im, hand, field_, solid, box, px if points else None)
     outer, holes = contours(field_)
     off = np.array([box[0], box[1]], float)
     if by == "isnet":
@@ -566,6 +568,9 @@ def segment(sess, path, points: list | None = None) -> dict:
         if isinstance(alt, tuple):
             field_, solid, box, outer, holes, off = alt
             by = "sam"
+            field_, solid, box, hidden = no_hands(im, hand, field_, solid, box)
+            outer, holes = contours(field_)
+            off = np.array([box[0], box[1]], float)
         elif alt:  # същият предмет: отворите, които вижда само MobileSAM
             holes = holes + through_holes(im, solid, off, alt, holes)
     if touches(outer + off, im.size):
@@ -574,10 +579,145 @@ def segment(sess, path, points: list | None = None) -> dict:
             **find_details(im, outer + off),
             "size": list(im.size), "f35": focal35(path), "lines": line_profiles(im, outer + off),
             "looks": looks(im, outer + off), "profiles": PROFILES,
-            **marks_of(np.asarray(im.crop(box), np.float32), solid, off), "by": by}  # fmt: skip
+            **marks_of(np.asarray(im.crop(box), np.float32), solid, off), "by": by,
+            **({"hidden": hidden} if hidden else {})}  # fmt: skip
 
 
-DETAILS_V = 2  # версията на детайлите по стената (app/cad/details.py): по-старите се търсят наново
+HAND_GAP = 3  # пиксели: ръката се маха с толкова около нея (ръбът на маската ѝ е размит)
+HAND_MIN = 0.1  # ръка, по-малка от толкова от детайла, е част от него (ръката на фигурка), не държи детайла
+BITE = 0.1  # пръст пред ръба: празното до изпъкналата обвивка, до толкова (от размера) от детайла, е детайлът
+HIDDEN_PX = 2 * HAND_GAP + 2  # ръбът на детайла до толкова от ръката не се вижда (закрит или до пръста)
+HIDDEN_MAX = 400  # толкова точки от закрития ръб се пазят
+HAND_IN = 0.02  # ръка, заела поне толкова от изрязаното: детайлът се изрязва наново без нея
+RECUT_SCORE = 0.5  # под тази увереност на SAM 3 новото изрязване не се ползва
+
+
+def hand_mask(im: Image.Image) -> np.ndarray | None:
+    from .. import sam3 as SAM3
+
+    try:
+        return SAM3.hands(im)
+    except Exception:  # noqa: BLE001 - ръката е допълнение: без нея очертанието е както досега
+        log.exception("ръката не се намери")
+        return None
+
+
+def held_hand(hand: np.ndarray | None, solid: np.ndarray, box: tuple) -> np.ndarray | None:
+    """Ръката, която държи детайла, в изрязването `box`: частите на маската на ръцете, които докосват изрязаното, ако
+    поне една не е малка част от него (ръката на фигурка е част от нея). None, ако няма такава."""
+    if hand is None:
+        return None
+    h = hand[box[1] : box[1] + solid.shape[0], box[0] : box[0] + solid.shape[1]]
+    if h.shape != solid.shape or not h.any():
+        return None
+    rest = int((solid & ~h).sum())
+    lab, n = ndimage.label(h)
+    grown = ndimage.binary_dilation(solid, iterations=HIDDEN_PX)
+    touching = [lab == k for k in range(1, n + 1) if (grown & (lab == k)).any()]
+    # Ръка, която държи детайла, има поне едно голямо парче (дланта); тогава и отделният връх на пръст е от нея.
+    if not touching or max(int(p.sum()) for p in touching) < HAND_MIN * rest:
+        return None
+    return np.logical_or.reduce(touching)
+
+
+def largest_part(m: np.ndarray) -> np.ndarray:
+    lab, n = ndimage.label(m)
+    if n == 0:
+        return m
+    return lab == 1 + int(np.argmax(ndimage.sum(m, lab, range(1, n + 1))))
+
+
+def hand_points(held: np.ndarray, each: int = 3) -> list[tuple[float, float]]:
+    """Точки дълбоко в ръката (по each на част): "това не е детайлът" за SAM 3."""
+    lab, n = ndimage.label(held)
+    out = []
+    for k in range(1, n + 1):
+        dt = ndimage.distance_transform_edt(lab == k)
+        for _ in range(each):
+            y, x = np.unravel_index(int(np.argmax(dt)), dt.shape)
+            r = int(dt[y, x])
+            if r < 3:
+                break
+            out.append((float(x), float(y)))
+            dt[max(0, y - 2 * r) : y + 2 * r, max(0, x - 2 * r) : x + 2 * r] = 0
+    return out
+
+
+def recut(im: Image.Image, near: np.ndarray, held: np.ndarray, solid: np.ndarray, box: tuple,
+          taps: list | None = None):
+    """Детайлът наново от SAM 3 (облака), по кутията около изрязаното без ръката и с точки в ръката като "не е
+    детайлът": след махането на дланта оставаше масата, оградена от нея и детайла. (поле, твърда маска, кутия)
+    или None, ако облакът не отговори."""
+    from .. import sam3 as SAM3
+
+    if not SAM3.ready():
+        return None
+    part = largest_part(solid & ~near)
+    ys, xs = np.nonzero(part)
+    if not len(xs):
+        return None
+    W, H = im.size
+    x0, y0, x1, y1 = xs.min() + box[0], ys.min() + box[1], xs.max() + 1 + box[0], ys.max() + 1 + box[1]
+    pad = MARGIN * max(x1 - x0, y1 - y0)
+    cb = (int(max(0, x0 - pad)), int(max(0, y0 - pad)), int(min(W, x1 + pad)), int(min(H, y1 + pad)))
+    crop = im.convert("RGB").crop(cb)
+    pts = [(x + box[0] - cb[0], y + box[1] - cb[1]) for x, y in hand_points(held)]
+    labels = [0] * len(pts)
+    for p in taps or []:  # докоснатото от човека (снимката): "детайлът" и "не е детайлът"
+        pts.append((p[0] - cb[0], p[1] - cb[1]))
+        labels.append(int(p[2]) if len(p) > 2 else 1)
+    keep = [k for k, (x, y) in enumerate(pts) if 0 <= x < crop.width and 0 <= y < crop.height]
+    pts, labels = [pts[k] for k in keep], [labels[k] for k in keep]
+    got = SAM3.segment(crop, (x0 - cb[0], y0 - cb[1], x1 - cb[0], y1 - cb[1]), pts, labels)
+    if got is None or got[1] < RECUT_SCORE:
+        return None
+    try:
+        field_, solid2 = finish(got[0].astype(np.float32), crop, ((x0 + x1) / 2 - cb[0], (y0 + y1) / 2 - cb[1]))
+    except ValueError:
+        return None
+    return field_, solid2, cb
+
+
+def no_hands(im: Image.Image, hand: np.ndarray | None, field_: np.ndarray, solid: np.ndarray, box: tuple,
+             taps: list | None = None) -> tuple[np.ndarray, np.ndarray, tuple, list]:  # fmt: skip
+    """Изрязаното без ръката, която държи детайла (SAM 3 по текст „hand“, sam3.hands): по кутия детайлът
+    излизаше заедно с дланта (powerbank, държан отстрани), а след докосване оставаше върхът на пръста на ъгъла и
+    той ставаше остър. Ако ръката е била в изрязаното, детайлът се изрязва наново (recut). Където пръст е закрил
+    ръба, детайлът стига до изпъкналата си обвивка (само до BITE от него). Връща (поле, маска, кутия) и точките
+    от ръба до ръката (пиксели на снимката): там формата не се вижда и се взима от огледалната (fit.unhide)."""
+    held = held_hand(hand, solid, box)
+    if held is None:
+        return field_, solid, box, []
+    near = ndimage.binary_dilation(held, iterations=HAND_GAP)
+    if (solid & held).sum() >= HAND_IN * solid.sum():
+        again = recut(im, near, held, solid, box, taps)
+        if again is not None:
+            field_, solid, box = again
+            held = held_hand(hand, solid, box)
+            if held is None:
+                return field_, solid, box, []
+            near = ndimage.binary_dilation(held, iterations=HAND_GAP)
+    clean = largest_part(solid & ~near)
+    if clean.sum() < 500:
+        return field_, solid, box, []
+    from skimage.morphology import convex_hull_image
+
+    ys, xs = np.nonzero(clean)
+    size = max(np.ptp(xs), np.ptp(ys)) + 1
+    bite = convex_hull_image(clean) & near & (ndimage.distance_transform_edt(~clean) <= BITE * size)
+    clean = clean | bite
+    field_ = field_.copy()
+    gone = solid & ~clean
+    field_[gone] = np.minimum(field_[gone], 0.25)
+    field_[clean] = np.maximum(field_[clean], 0.75)
+    edge = clean & ~ndimage.binary_erosion(clean)
+    hy, hx = np.nonzero(edge & ndimage.binary_dilation(held, iterations=HIDDEN_PX))
+    step = max(1, len(hx) // HIDDEN_MAX)
+    hidden = [[float(x + box[0]), float(y + box[1])] for x, y in zip(hx[::step], hy[::step])]
+    return field_, clean, box, hidden
+
+
+DETAILS_V = 3  # версията на детайлите по стената (app/cad/details.py): по-старите се търсят наново
 
 
 def find_details(im: Image.Image, outer: np.ndarray) -> dict:
@@ -586,7 +726,8 @@ def find_details(im: Image.Image, outer: np.ndarray) -> dict:
 
     models = sam()
     found = DT.find(models, im, outer) if models is not None else []
-    return {"details": [{"pts": np.round(f["pts"], 1).tolist(), "kind": f["kind"]} for f in found],
+    return {"details": [{"pts": np.round(f["pts"], 1).tolist(), "kind": f["kind"],
+                         **{k: f[k] for k in ("light", "wide") if f.get(k)}} for f in found],
             "details_v": DETAILS_V}
 
 

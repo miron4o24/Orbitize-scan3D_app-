@@ -682,8 +682,11 @@ def test_camera_bump_seen_from_the_side_is_a_round_boss_on_the_back(tmp_path):
 
 
 def test_ports_display_and_button_seen_on_the_photos_are_in_the_model(tmp_path):
-    """Powerbank 98 x 39 x 30: USB-C (заоблен правоъгълник 9 x 3,2) и USB-A (13 x 5,4) в левия край, екранът (58 x
-    32) отгоре и кръглият бутон (Ø7) отзад са глухи елементи от стената си с мерки, а не изгубени."""
+    """Powerbank 98 x 39 x 30: USB-C (заоблен правоъгълник 9 x 3,2) и USB-A (13 x 5,4) в левия край са познати
+    портове с размерите от стандарта и езичето вътре (без въпроси), а екранът (58 x 32) отгоре и кръглият бутон (Ø7)
+    отзад са глухи елементи от стената си с мерки, а не изгубени."""
+    import math
+
     import numpy as np
     from shapely.geometry import LineString, Point, box
 
@@ -702,14 +705,24 @@ def test_ports_display_and_button_seen_on_the_photos_are_in_the_model(tmp_path):
     kinds = [f["kind"] for f in d["features"]]
     assert kinds == ["port", "port", "panel", "button"]
     c, a, w, b = d["features"]
-    assert c["t"] == "rect" and D.value(d, c["r"]) == pytest.approx(1.6, abs=0.25)  # USB-C: полукръгли краища
-    assert D.value(d, a["w"]) == pytest.approx(13, abs=0.2) and D.value(d, a["depth"]) == pytest.approx(13, abs=0.2)
+    assert c["port"] == "usb_c" and a["port"] == "usb_a"
+    assert [D.value(d, c[k]) for k in ("w", "h", "depth")] == [8.34, 2.56, 6.2]  # USB Type-C R2.5, Figure 3-1
+    assert [D.value(d, a[k]) for k in ("w", "h", "depth")] == [12.5, 5.12, 8.88]  # USB 2.0, Figure 6-7
+    asked = {q["id"] for q in D.questions(d)}
+    port_dims = {c[k] for k in ("w", "h", "depth")} | {a[k] for k in ("w", "h", "depth")}
+    assert not port_dims & asked and not any("USB" in q["name"] for q in D.questions(d))  # нито размер, нито положение
     assert b["t"] == "hole" and D.value(d, b["d"]) == pytest.approx(7, abs=0.2)
     assert D.value(d, w["depth"]) == 0.5 and "панела" in d["dims"][w["w"]]["name"]
     rep = B.build(measured(d), tmp_path)
-    cut = usb_c.area * 9.2 + usb_a.area * 13 + window.area * 0.5 + button.area * 0.3
-    assert rep["volume_mm3"] == pytest.approx(98 * 39 * 30 - cut, rel=0.003)
-    assert sum("Порт" in e for e in rep["elements"]) == 2 and any("Бутон" in e for e in rep["elements"])
+
+    def rounded(w, h, r):
+        return w * h - (4 - math.pi) * r * r
+
+    c_cut = rounded(8.34, 2.56, 1.28) * 6.2 - rounded(6.69, 0.7, 0.3) * 4.45  # отворът без езичето
+    a_cut = rounded(12.5, 5.12, 0.64) * 8.88 - rounded(11.1, 1.84, 0.32) * 8.38
+    cut = c_cut + a_cut + window.area * 0.5 + button.area * 0.3
+    assert rep["volume_mm3"] == pytest.approx(98 * 39 * 30 - cut, rel=0.002)
+    assert sum("Порт USB" in e for e in rep["elements"]) == 2 and any("Бутон" in e for e in rep["elements"])
 
 
 def test_height_is_asked_on_the_end_photo_next_to_the_width():

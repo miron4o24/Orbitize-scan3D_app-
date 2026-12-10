@@ -214,6 +214,51 @@ def ring_circles(edges: np.ndarray, part: Polygon, short: float,
     return out
 
 
+SIDE_L = 8.0  # ивицата напряко на порта, по-светла с толкова (L) от средното, е челото на езичето
+SIDE_BINS = 9  # ивици напряко на порта
+SIDE_OFF = 0.08  # най-светлата ивица поне толкова (от късата страна) встрани от средата: там е езичето
+SIDE_WIDE = 1.06  # половината, по-широка с толкова, е широката страна на micro-USB (долу е скосен)
+
+
+def port_sides(L: np.ndarray, poly: Polygon) -> dict:
+    """Към коя страна (напряко на порта, посока в пикселите на снимката) е езичето ("light": най-светлата ивица)
+    и коя е по-широката ("wide": micro-USB е трапец); без ясна разлика - няма ги."""
+    from skimage.draw import polygon as fill
+
+    from .ports import sides
+
+    _, short, e = sides(poly)
+    n = np.array([-e[1], e[0]])
+    xy = np.asarray(poly.exterior.coords)
+    rr, cc = fill(xy[:, 1], xy[:, 0], L.shape)
+    if len(rr) < 30:
+        return {}
+    c = np.array([poly.centroid.x, poly.centroid.y])
+    rel = np.c_[cc, rr] - c
+    s, t = rel @ e, rel @ n
+    mid = np.abs(s) <= 0.35 * float(np.ptp(s))  # без краищата (сянката на ръба на обвивката)
+    out = {}
+    # Езичето е светла ивица по дължината (челото му), а до стената от другата му страна - тъмна цепка: по-светлата
+    # половина не го намира (цепката я затъмнява), затова се търси най-светлата ивица напряко.
+    bins = np.linspace(-0.45 * short, 0.45 * short, SIDE_BINS + 1)
+    prof, at = [], []
+    for lo, hi in zip(bins[:-1], bins[1:]):
+        sel = mid & (t >= lo) & (t < hi)
+        if sel.sum() >= 5:
+            prof.append(float(np.median(L[rr[sel], cc[sel]])))
+            at.append((lo + hi) / 2)
+    if len(prof) >= 5:
+        k = int(np.argmax(prof))
+        if prof[k] - float(np.median(prof)) >= SIDE_L and abs(at[k]) >= SIDE_OFF * short:
+            out["light"] = (n if at[k] > 0 else -n).round(4).tolist()
+    bu, bd = (t > 0.25 * short) & (t < 0.45 * short), (t < -0.25 * short) & (t > -0.45 * short)
+    if bu.sum() >= 10 and bd.sum() >= 10:
+        wu, wd = float(np.ptp(s[bu])), float(np.ptp(s[bd]))
+        if max(wu, wd) >= SIDE_WIDE * min(wu, wd):
+            out["wide"] = (n if wu > wd else -n).round(4).tolist()
+    return out
+
+
 def find(models, im: Image.Image, outer: np.ndarray) -> list[dict]:
     """Детайлите по стената на снимката: [{"pts" (пиксели на снимката), "kind": port/panel/button/dot}]."""
     from skimage import color
@@ -273,7 +318,8 @@ def find(models, im: Image.Image, outer: np.ndarray) -> list[dict]:
         inside = any(panel(k[1]) and k[1] is not poly and k[1].buffer(1).contains(poly) for k in keep)
         kind = kind_of(seen, poly.area / local.area, poly, inside)
         if kind:
-            out.append({"pts": np.asarray(poly.exterior.coords)[:-1] + off, "kind": kind})
+            out.append({"pts": np.asarray(poly.exterior.coords)[:-1] + off, "kind": kind,
+                        **(port_sides(lab[..., 0], poly) if kind == "port" else {})})
     gray = np.asarray(crop.convert("L"), np.float32) / 255
     long = max(x1 - x0, y1 - y0)
     for x, y, r, _ in circles(gray, inner, short) if short >= BUTTON_FACE and long <= BUTTON_LONG * short else []:

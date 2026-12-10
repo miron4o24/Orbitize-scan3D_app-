@@ -524,11 +524,12 @@ def placement(shot: dict, o: dict, U: float, V: float, depth: dict | None = None
 
     outer, holes = ortho(f.q), [ortho(h) for h in f.holes]
     marks = [ortho(m) for m in f.marks]
+    hidden = ortho(np.asarray(shot.get("hidden") or np.zeros((0, 2)), float).reshape(-1, 2) * [1.0, -1.0])
     ratio = ka / kb
     if depth is not None:
         outer, holes, ratio = unproject(shot, f, eu, ev, outer, holes, U, V, math.sqrt(ka * kb), depth)
     return {"outer": outer, "holes": holes, "marks": marks, "mark_info": f.mark_info, "A": A, "U": U, "V": V,
-            "ratio": ratio, "ortho": ortho(f.q), "own": outer}  # fmt: skip
+            "ratio": ratio, "ortho": ortho(f.q), "own": outer, "hidden": hidden}  # fmt: skip
 
 
 # --- Перспективата ---------------------------------------------------------------------------------------------------
@@ -767,7 +768,7 @@ def combine(shots: dict, lay: dict, L: float, W: float, H: float, solid, fuse_pa
                     if not extra:
                         holes += confirmed(p, q, alts, U, V)
                     holes += mark_pairs(p, q, holes, alts, U, V)
-                    p = p | {"outer": fused["outer"], "holes": holes}
+                    p = p | {"outer": fused["outer"], "holes": holes, "hidden": np.r_[p["hidden"], q["hidden"]]}
                     used.append(others[0])
         p_holes = widen(p["holes"], p.get("marks", []), U, V)
         p_holes += dark_holes(p, p_holes, U, V)
@@ -780,7 +781,7 @@ def combine(shots: dict, lay: dict, L: float, W: float, H: float, solid, fuse_pa
         key = "ortho" if solid is None else "own"
         each = [p[key]] + ([place(others[0])[key]] if others else [])
         out[view] = {"outer": p["outer"], "holes": p_holes, "U": U, "V": V, "from": used, "each": each,
-                     "blind": blind}  # fmt: skip
+                     "blind": blind, "hidden": p["hidden"]}  # fmt: skip
     return out, warnings
 
 

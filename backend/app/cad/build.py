@@ -12,9 +12,10 @@ import re
 from pathlib import Path
 
 from . import design as D
+from . import ports as PT
 
-RESERVED = {"cq", "math", "plane", "outline", "cut_tool", "rounded_rect", "round_view", "body", "result", "top",
-            "side", "end", "profile", "top_solid", "side_solid", "end_solid", "lambda", "None", "True", "False",
+RESERVED = {"cq", "math", "plane", "outline", "cut_tool", "rounded_rect", "std_port", "round_view", "body", "result",
+            "top", "side", "end", "profile", "top_solid", "side_solid", "end_solid", "lambda", "None", "True", "False",
             "narrow_end", "inside", "curve", "shaped", "tidy", "round_body", "round_profile", "boss"}
 OPEN = 1.0  # мм: с толкова изрязването на канал до стената излиза извън нея от двете страни (без допиращи се стени)
 FEATURE_KEYS = {"hole": ("d", "depth"), "rect": ("w", "h", "depth", "r"), "slot": ("len", "w", "depth"),
@@ -65,12 +66,14 @@ def clean(raw: dict) -> dict:
             raise D.DesignError("Непознат размер.")
         v, est = number(dim.get("v")), number(dim.get("est"))
         d["dims"][i] = {"v": v, "est": est,
-                        "src": dim.get("src") if dim.get("src") in ("measured", "photo", "skipped") else "photo",
+                        "src": dim.get("src") if dim.get("src") in ("measured", "photo", "skipped", "standard")
+                        else "photo",
                         "name": _txt(dim.get("name"), 60), "ask": _txt(dim.get("ask")), "hint": _txt(dim.get("hint")),
                         "kind": dim.get("kind") if dim.get("kind") in ("length", "position", "diameter", "radius")
                         else "length", "optional": bool(dim.get("optional")),
                         "show": dim.get("show") if isinstance(dim.get("show"), dict) else {},
-                        **({"hidden": True} if dim.get("hidden") else {})}  # fmt: skip
+                        **({"hidden": True} if dim.get("hidden") else {}),
+                        **({"noask": True} if dim.get("noask") else {})}  # fmt: skip
     for k in ("L", "D") if raw["kind"] == "turned" else ("L", "W", "H"):
         if k not in d["dims"]:
             raise D.DesignError("Липсват общите размери.")
@@ -164,6 +167,10 @@ def clean(raw: dict) -> dict:
                 g["shape"], g["corners"] = clean_shape(f.get("shape"), f.get("corners"))
             if f.get("kind") in D.DETAIL_TITLE:  # детайл по стената (assemble.add_detail)
                 g["kind"] = f["kind"]
+            if t == "rect" and f.get("port") in PT.PORTS:  # стандартен порт (assemble.add_port): с езичето
+                if not g.get("depth"):
+                    raise D.DesignError("Порт без дълбочина.")
+                g["port"], g["turned"], g["flip"] = f["port"], bool(f.get("turned")), bool(f.get("flip"))
             if f.get("boss"):  # издатина (assemble.add_boss): навън, с височина
                 if not g.get("depth"):
                     raise D.DesignError("Издатина без височина.")
@@ -390,6 +397,37 @@ def rounded_rect(w, h, r):
             return wp.placeSketch(cq.Sketch().rect(w, h).vertices().fillet(min(r, w / 2 - 1e-3, h / 2 - 1e-3)))
         return wp.rect(w, h)
     return draw
+
+
+def std_port(body, axis, side, u, v, size, w, h, depth, spec, turned=False, flip=False):
+    """Стандартен порт (USB) в (u, v) на стената: отворът w x h (по стандарта: заоблените ъгли или скосеното дъно
+    на micro-USB) с дълбочина depth и езичето вътре, от дъното към отвора. turned: портът е изправен (дългата
+    страна по v); flip: езичето (и широката страна на micro-USB) е към по-малките координати."""
+    s = -1.0 if flip else 1.0
+
+    def opening(wp):
+        if not spec.get("bottom"):
+            return rounded_rect(w, h, spec.get("r"))(wp)
+        long_, short = (h, w) if turned else (w, h)
+        c = (long_ - spec["bottom"]) / 2  # скосеното (45 градуса) от двете страни на дъното
+        pts = [(-long_ / 2, s * short / 2), (long_ / 2, s * short / 2), (long_ / 2, s * (c - short / 2)),
+               (spec["bottom"] / 2, -s * short / 2), (-spec["bottom"] / 2, -s * short / 2),
+               (-long_ / 2, s * (c - short / 2))]
+        if turned:
+            pts = [(y, x) for x, y in pts]
+        return wp.polyline(pts).close()
+
+    body = body.cut(cut_tool(axis, side, u, v, size, depth, opening))
+    t = spec["tongue"]
+    length = min(t["len"], depth - 0.2)
+    if length <= 0:
+        return body
+    tw, tt = (t["t"], t["w"]) if turned else (t["w"], t["t"])
+    du, dv = (s * t["off"], 0.0) if turned else (0.0, s * t["off"])
+    sk = rounded_rect(tw, tt, t.get("r"))
+    deep = cut_tool(axis, side, u + du, v + dv, size, depth + 0.3, sk)  # 0,3 мм в стената: езичето е от нея
+    tongue = deep.cut(cut_tool(axis, side, u + du, v + dv, size, depth - length, sk))
+    return body.union(tongue)
 '''
 
 
@@ -400,14 +438,15 @@ def num(v: float) -> str:
 def code(d: dict) -> str:
     """part.py за описанието (вече проверено от clean и check)."""
     lines = ['"""CAD модел от Orbitize (инженерен режим): размерите са в мм.', ""]
-    est = [i for i in D.used_dims(d) if d["dims"][i]["src"] != "measured"]
+    est = [i for i in D.used_dims(d) if d["dims"][i]["src"] not in D.KNOWN]
     lines.append("Всички размери са измерени с шублер." if not est else
                  "Размерите с „оценено“ са от снимките, а не от шублера: проверете ги преди изработка.")  # fmt: skip
     lines += ["Промяна на число по-долу и ново изпълнение (CadQuery) дава новия детайл.", '"""', "",
               "import math", "", "import cadquery as cq", "", "# --- Размери (мм) ---"]  # fmt: skip
     for i in D.used_dims(d):
         dim = d["dims"][i]
-        src = {"measured": "измерено", "skipped": "оценено от снимките", "photo": "оценено от снимките"}[dim["src"]]
+        src = {"measured": "измерено", "skipped": "оценено от снимките", "photo": "оценено от снимките",
+               "standard": "по стандарта"}[dim["src"]]
         lines.append(f"{i} = {num(dim['v'])}  # {_txt(dim['name'], 60)} ({src})")
     lines += ["", "# --- Нива: разстояния от началото на оста ---"]
     names = {}
@@ -501,6 +540,14 @@ def code(d: dict) -> str:
             depth = f.get("depth") or "None"
             if f["t"] == "hole":
                 sk = f"lambda wp: wp.circle({f['d']} / 2)"
+            elif f["t"] == "rect" and f.get("port"):  # стандартен порт: отворът и езичето вътре
+                spec = PT.PORTS[f["port"]]
+                spec = {k: spec[k] for k in ("r", "bottom", "tongue") if k in spec}
+                note = D.label(d, f) + (f", {D.face_name(d, f['face'])}" if f.get("face") else "")
+                lines.append(f"body = std_port(body, '{f['axis']}', '{f['side']}', {u}, {v}, {size}, {f['w']}, "
+                             f"{f['h']}, {depth}, {spec!r}, {f.get('turned', False)}, {f.get('flip', False)})"
+                             f"  # {_txt(note, 80)}")  # fmt: skip
+                continue
             elif f["t"] == "rect" and f.get("shape"):
                 sk = f"shaped({f['w']}, {f['h']}, {f['shape']}, {f.get('corners') or []})"
             elif f["t"] == "rect" and f.get("open"):  # канал до стената: изрязването излиза OPEN мм извън нея

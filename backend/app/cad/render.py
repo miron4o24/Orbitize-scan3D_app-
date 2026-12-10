@@ -344,8 +344,8 @@ def view_for(d: dict, dim_id: str) -> str:
 
 def value_text(dim: dict, star: bool = False) -> str:
     """Измереното число, иначе оценката с ≈ (на чертежа: числото със *)."""
-    if dim.get("v") is not None and (dim["src"] == "measured" or star):
-        return mm(dim["v"]) + ("*" if star and dim["src"] != "measured" else "")
+    if dim.get("v") is not None and (dim["src"] in D.KNOWN or star):
+        return mm(dim["v"]) + ("*" if star and dim["src"] not in D.KNOWN else "")
     return f"≈ {mm(dim['est'])}" if dim.get("est") else "?"
 
 
@@ -758,7 +758,7 @@ def drawing(d: dict) -> Image.Image:
         dim = d["dims"][i]
         if dim.get("hidden"):
             continue
-        star = "" if dim["src"] == "measured" else " *"
+        star = "" if dim["src"] in D.KNOWN else " *"
         lines.append(f"{i:>5}  {dim['name']}: {mm(dim['v'])}{star}")
     for f in d["features"]:
         if f["t"] in ("fillet", "chamfer"):

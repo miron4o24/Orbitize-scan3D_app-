@@ -404,6 +404,8 @@ def assemble(job: Path, values: dict, flips: dict | None = None, flat: bool = Fa
         if found:
             AS.add_boss(d, found, max(L, W))
     add_details(d, sh, lay, L, W, H, flat)
+    if (scale := AS.port_check(d)) is not None:
+        warnings = [*warnings, scale]
     rb = fit.round_body(views["top"]["outer"], L, W, H) if flat and d["kind"] == "block" and "top" in views else None
     if rb:  # "плосък" детайл, дебел колкото широк (химикалка): кръгъл, а не плоча с очертанието отгоре
         d = D.add_round(d, rb)
@@ -453,8 +455,10 @@ def add_details(d: dict, sh: dict, lay: dict, L: float, W: float, H: float, flat
             poly = Polygon(mm).buffer(0)
             if poly.is_empty or poly.geom_type != "Polygon" or taken(d, axis, poly):
                 continue
+            dirs = {k: (inv @ np.asarray(found[k], float)).tolist() for k in ("light", "wide") if found.get(k)}
             AS.add_detail(d, np.asarray(poly.exterior.coords)[:-1], axis, view, max(U, V), P.FACE[name],
-                          found["kind"])
+                          found["kind"], dirs)
+    AS.same_port_sides(d)
 
 
 def taken(d: dict, axis: str, poly: Polygon) -> bool:

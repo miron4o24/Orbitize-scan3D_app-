@@ -125,3 +125,43 @@ def segment(crop: Image.Image, box, points, labels, post=None) -> tuple[np.ndarr
             return None  # грешен ключ, свършили кредити (402/403) и т.н.: няма смисъл от повторение
         time.sleep(1.5 * (attempt + 1))
     return None
+
+
+CONCEPT_URL = "https://serverless.roboflow.com/sam3/concept_segment"
+HAND_CONF = 0.5  # ръка, намерена с по-малка увереност, не се маха
+
+
+def hands(im: Image.Image, post=None) -> np.ndarray | None:
+    """Ръцете на снимката (bool маска с размера ѝ) по текст „hand“: предметът в инженерния режим често е в ръка и
+    изрязването по кутия взима и пръстите (powerbank отстрани: цялата длан, 2026-12-10). None без ключ или при
+    грешка; празна маска, ако няма ръка."""
+    k = key()
+    if not k:
+        return None
+    import requests
+
+    post = post or requests.post
+    req, _ = body(im, (0, 0, im.width, im.height), [], [])
+    req = {"id": "hand", "image": req["image"], "prompts": [{"type": "text", "text": "hand"}], "format": "rle",
+           "output_prob_thresh": HAND_CONF}  # fmt: skip
+    for attempt in range(TRIES):
+        try:
+            r = post(CONCEPT_URL, headers={"Authorization": f"Bearer {k}"}, json=req, timeout=TIMEOUT_S)
+        except Exception:  # noqa: BLE001  (мрежа, изтекло време)
+            r = None
+        if r is not None and r.status_code == 200:
+            out = np.zeros((im.height, im.width), bool)
+            try:
+                for res in r.json().get("prompt_results") or []:
+                    for p in res.get("predictions") or []:
+                        if float(p.get("confidence") or 0.0) < HAND_CONF:
+                            continue
+                        m = decode_rle(p["masks"])
+                        out |= np.asarray(Image.fromarray(m).resize(im.size, Image.NEAREST), bool)
+            except (ValueError, KeyError, TypeError, AttributeError):
+                return None
+            return out
+        if r is not None and r.status_code not in (408, 429, 500, 502, 503, 504):
+            return None
+        time.sleep(1.5 * (attempt + 1))
+    return None
