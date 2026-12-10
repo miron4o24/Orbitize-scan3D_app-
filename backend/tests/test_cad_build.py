@@ -372,16 +372,23 @@ def test_key_hole_shaped_like_a_d_follows_the_photo(tmp_path):
 
     from app.cad import fit
 
+    from shapely.geometry import Polygon
+
     d_shape = box(0, 0, 3, 10).union(Point(3, 5).buffer(2.5, 64).intersection(box(3, 0, 6, 10)))
     d_shape = d_shape.union(box(0, 0, 3.0, 10)).buffer(0)
     pts = np.asarray(d_shape.exterior.coords)[:-1] + [40, 6]
     shape = fit.hole_shape(pts, 54, depth=2.0)
     assert shape["t"] == "rect" and shape.get("shape")
     assert shape["w"] == pytest.approx(5.5, abs=0.1) and shape["h"] == pytest.approx(10, abs=0.1)
-    circle = np.c_[np.cos(np.linspace(0, 6.28, 80)), np.sin(np.linspace(0, 6.28, 80))] * 4 + [20, 10]
-    assert fit.hole_shape(circle, 54, depth=2.0)["t"] == "hole"
-    slot = fit.slot_poly({"u": 20, "v": 10, "len": 12, "w": 4, "angle": 0})
-    assert fit.hole_shape(np.asarray(slot.exterior.coords)[:-1], 54, depth=2.0)["t"] == "slot"
+    # Без готови форми: и кръгъл, и с вдлъбнатина отворът е по снимката (кръгът не я губи).
+    t = np.linspace(0, 2 * np.pi, 160, endpoint=False)
+    notched = np.c_[np.cos(t), np.sin(t)] * (4 - 0.6 * (np.abs(((t + 0.2) % (2 * np.pi)) - 0.2) < 0.2))[:, None] + [20, 10]
+    got = fit.hole_shape(notched, 54, depth=2.0)
+    assert got["t"] == "rect" and got.get("shape")
+    rebuilt = Polygon(np.asarray(got["shape"]) * [got["w"], got["h"]] + [got["u"] - got["w"] / 2, got["v"] - got["h"] / 2])
+    real = Polygon(notched)
+    assert rebuilt.symmetric_difference(real).area < 0.04 * real.area
+    assert not rebuilt.contains(Point(23.8, 10))  # вдлъбнатината е там
 
     d = D.new("block", 54, 23, 2)
     d["flat"] = True
@@ -417,15 +424,15 @@ def test_channel_in_the_end_view_is_measured_and_the_pencil_hole_is_blind(tmp_pa
     view = {"outer": outer, "holes": [], "U": 40.0, "V": 40.0, "each": [outer, outer],
             "blind": [{"pts": hole, "face": "left"}]}  # fmt: skip
     d = A.assemble({"end": view}, 57, 40, 40)
-    channel = next(f for f in d["features"] if f["t"] == "rect")
+    channel = next(f for f in d["features"] if f["t"] == "rect" and "open" in f)
     assert channel["open"] == {"v": "-"} and channel["axis"] == "x" and channel["face"] == "bottom"
     assert D.value(d, channel["w"]) == pytest.approx(14, abs=0.3)
     assert D.value(d, channel["h"]) == pytest.approx(2.7, abs=0.2)
-    pencil = next(f for f in d["features"] if f["t"] == "hole")
+    pencil = next(f for f in d["features"] if f.get("shape"))  # кръглият отвор е по снимката, без готов кръг
     assert pencil["side"] == "-" and pencil["face"] == "left" and pencil.get("depth")
     names = [q["name"] for q in D.questions(d)]
     assert "Ширина на канала" in names and "Дълбочина на канала" in names and "Дълбочина на отвора" in names
-    d = D.set_values(d, {channel["w"]: 14.0, channel["h"]: 2.7, pencil["d"]: 9.0, pencil["depth"]: 12.0})
+    d = D.set_values(d, {channel["w"]: 14.0, channel["h"]: 2.7, pencil["w"]: 9.0, pencil["h"]: 9.0, pencil["depth"]: 12.0})
     rep = B.build(measured(d), tmp_path)
     end_area = body.area - 14 * 2.7
     assert rep["volume_mm3"] == pytest.approx(end_area * 57 - math.pi * 4.5**2 * 12, rel=0.015)
@@ -673,9 +680,9 @@ def test_camera_bump_seen_from_the_side_is_a_round_boss_on_the_back(tmp_path):
         d = D.new("block", 165, 75.5, H)
         A.add_boss(d, {"pts": disk, "face": "bottom", "height": 2.0, "outside": outside}, 165)
         f = d["features"][0]
-        assert f["boss"] and f["t"] == "hole" and f["side"] == "-"
-        assert D.value(d, f["d"]) == pytest.approx(30, abs=0.5) and D.value(d, f["depth"]) == 2.0
-        assert "издатината" in d["dims"][f["d"]]["name"]
+        assert f["boss"] and f["t"] == "rect" and f.get("shape") and f["side"] == "-"  # по снимката, без готов кръг
+        assert [D.value(d, f[k]) for k in ("w", "h")] == [pytest.approx(30, abs=0.5)] * 2
+        assert D.value(d, f["depth"]) == 2.0 and "издатината" in d["dims"][f["w"]]["name"]
         rep = B.build(measured(d), tmp_path / str(outside))
         assert rep["volume_mm3"] == pytest.approx(vol, rel=0.005)
         assert any("Издатина" in e for e in rep["elements"])
@@ -711,7 +718,7 @@ def test_ports_display_and_button_seen_on_the_photos_are_in_the_model(tmp_path):
     asked = {q["id"] for q in D.questions(d)}
     port_dims = {c[k] for k in ("w", "h", "depth")} | {a[k] for k in ("w", "h", "depth")}
     assert not port_dims & asked and not any("USB" in q["name"] for q in D.questions(d))  # нито размер, нито положение
-    assert b["t"] == "hole" and D.value(d, b["d"]) == pytest.approx(7, abs=0.2)
+    assert b.get("shape") and [D.value(d, b[k]) for k in ("w", "h")] == [pytest.approx(7, abs=0.2)] * 2  # по снимката
     assert D.value(d, w["depth"]) == 0.5 and "панела" in d["dims"][w["w"]]["name"]
     rep = B.build(measured(d), tmp_path)
 

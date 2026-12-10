@@ -78,10 +78,10 @@ def test_read_measure_build_and_download(client):
         assert r.status_code == 200 and r.content[:4] == b"\x89PNG"
     got = client.post(f"/jobs/{job}/cad/read", json={"L": 60, "W": 30, "H": 8}).json()
     kinds = [i["kind"] for i in got["items"]]
-    assert "hole" in kinds and got["design"]["kind"] == "block"
+    assert "rect" in kinds and got["design"]["kind"] == "block"
     asked = {q["id"]: q for q in got["questions"]}
-    hole = next(f for f in got["design"]["features"] if f["t"] == "hole")
-    assert asked[hole["d"]]["est"] == pytest.approx(6, abs=0.05)
+    hole = next(f for f in got["design"]["features"] if f.get("shape"))  # кръглият отвор е по снимката, без готов кръг
+    assert [asked[hole[k]]["est"] for k in ("w", "h")] == [pytest.approx(6, abs=0.1)] * 2
     assert got["views"] == ["top", "front"]
     # Картинките към въпросите (върху снимката) и снимките с очертанието.
     for q in got["questions"]:
@@ -98,9 +98,9 @@ def test_read_measure_build_and_download(client):
     assert np.allclose(shown.extents, [60, 8, 30], atol=0.5)
     # Мерките: отворът 6,2 с шублера, другото по оценката.
     values = {q["id"]: q["est"] for q in got["questions"] if q["est"] is not None}
-    values[hole["d"]] = 6.2
+    values[hole["w"]] = values[hole["h"]] = 6.2
     got = client.post(f"/jobs/{job}/cad/edit", json={"design": got["design"], "op": {"values": values}}).json()
-    assert got["design"]["dims"][hole["d"]]["src"] == "measured"
+    assert got["design"]["dims"][hole["w"]]["src"] == "measured"
     # Без размер: обяснение, а не грешка на сървъра.
     bad = client.post(f"/jobs/{job}/cad/edit", json={"design": got["design"], "op": {"values": {"L": -1}}})
     assert bad.status_code == 400 and "между" in bad.json()["detail"]
@@ -133,8 +133,11 @@ def test_read_measure_build_and_download(client):
     assert {"NORMAL", "COLOR_0"} <= set(attrs)
 
     shown = trimesh.load(io.BytesIO(glb.content), file_type="glb", force="mesh", process=False)
-    corner = np.isclose(np.abs(shown.vertex_normals).max(1), 1.0, atol=1e-3).mean()
-    assert corner > 0.5  # по равните стени нормалите са точно перпендикулярни, не наклонени към ръбовете
+    # По равните стени нормалите са точно перпендикулярни, не наклонени към ръбовете (отворът по снимката е крив).
+    flat = np.isclose(np.abs(shown.face_normals).max(1), 1.0, atol=1e-6)
+    on_flat = np.unique(shown.faces[flat])
+    assert flat.sum() >= 12  # стените на кутията
+    assert np.isclose(np.abs(shown.vertex_normals[on_flat]).max(1), 1.0, atol=1e-3).mean() > 0.9
     # Детайл, построен преди display.ply: при първото отваряне прегледът се прави наново от същото тяло (part.py).
     from app import jobs
 
@@ -145,14 +148,16 @@ def test_read_measure_build_and_download(client):
     assert again.status_code == 200 and (out / "display.ply").exists()
     assert (out / "part.step").read_bytes() == step  # файловете за изработка не се променят
     shown = trimesh.load(io.BytesIO(again.content), file_type="glb", force="mesh", process=False)
-    assert np.isclose(np.abs(shown.vertex_normals).max(1), 1.0, atol=1e-3).mean() > 0.5
+    flat = np.isclose(np.abs(shown.face_normals).max(1), 1.0, atol=1e-6)
+    assert np.isclose(np.abs(shown.vertex_normals[np.unique(shown.faces[flat])]).max(1), 1.0, atol=1e-3).mean() > 0.9
     # Без part.py (не може да се направи наново): острите ръбове се разделят при изпращане.
     (out / "display.ply").unlink()
     (out / "part.py").unlink()
     old = client.get(f"/jobs/{job}/result.glb")
     assert old.status_code == 200 and not (out / "display.ply").exists()
     shown = trimesh.load(io.BytesIO(old.content), file_type="glb", force="mesh", process=False)
-    assert np.isclose(np.abs(shown.vertex_normals).max(1), 1.0, atol=1e-3).mean() > 0.5
+    flat = np.isclose(np.abs(shown.face_normals).max(1), 1.0, atol=1e-6)
+    assert np.isclose(np.abs(shown.vertex_normals[np.unique(shown.faces[flat])]).max(1), 1.0, atol=1e-3).mean() > 0.9
 
 
 def test_add_remove_and_through(client):
@@ -162,18 +167,18 @@ def test_add_remove_and_through(client):
     got = client.post(f"/jobs/{job}/cad/read", json={"L": 60, "W": 30, "H": 8}).json()
     got = client.post(f"/jobs/{job}/cad/edit", json={"design": got["design"], "op": {
         "add": {"t": "rect", "face": "front", "through": False, "centered": [True, False]}}}).json()  # fmt: skip
-    rect = next(f for f in got["design"]["features"] if f["t"] == "rect")
+    rect = next(f for f in got["design"]["features"] if f["t"] == "rect" and not f.get("shape"))
     assert rect["axis"] == "y" and rect.get("depth")
     op = {"through": [rect["id"], True]}
     got = client.post(f"/jobs/{job}/cad/edit", json={"design": got["design"], "op": op}).json()
     assert not next(f for f in got["design"]["features"] if f["id"] == rect["id"]).get("depth")
     got = client.post(f"/jobs/{job}/cad/edit", json={"design": got["design"], "op": {"remove": rect["id"]}}).json()
-    assert all(f["t"] != "rect" for f in got["design"]["features"])
+    assert all(f["id"] != rect["id"] for f in got["design"]["features"])
     # Докосване на снимката с очертанието: празно място - няма елемент; извън снимката и непозната снимка - грешка.
     assert client.post(f"/jobs/{job}/cad/tap/top", json={"x": 0.02, "y": 0.02}).json() == {"id": None}
     assert client.post(f"/jobs/{job}/cad/tap/top", json={"x": 1.5, "y": 0.5}).status_code == 422
     assert client.post(f"/jobs/{job}/cad/tap/nowhere", json={"x": 0.5, "y": 0.5}).status_code == 404
-    assert all(not i.startswith("w") for i in got["design"]["dims"])  # размерите му също
+    assert rect["w"] not in got["design"]["dims"] and rect["h"] not in got["design"]["dims"]  # размерите му също
     # Само снимка отгоре: става (плоча), височината без снимка е по схема.
     flat = client.post("/jobs").json()["id"]
     client.put(f"/jobs/{flat}/photos/top.jpg", content=jpeg())
@@ -256,14 +261,14 @@ def test_flat_part_from_top_and_bottom_only(client):
     assert got["design"]["flat"] and got["items"][0]["text"].startswith("Плосък детайл")
     edge = next(f for f in got["design"]["features"] if f["t"] == "fillet")
     assert edge["edges"] == "flat"
-    hole = next(f for f in got["design"]["features"] if f["t"] == "hole")
+    hole = next(f for f in got["design"]["features"] if f.get("shape"))  # по снимката
     asked = {q["id"]: q for q in got["questions"]}
     assert edge["r"] in asked and asked[edge["r"]]["est"] is None  # не се вижда на снимка отгоре: мери се
     for q in got["questions"]:
         assert client.get(f"/jobs/{job}/cad/question/{q['id']}.png").status_code == 200
     values = {q["id"]: q["est"] for q in got["questions"] if q["est"] is not None}
     sharp = client.post(f"/jobs/{job}/cad/edit", json={"design": got["design"],
-                                                      "op": {"values": values | {edge["r"]: 0, hole["d"]: 0}}}).json()
+                                                      "op": {"values": values | {edge["r"]: 0, hole["w"]: 0, hole["h"]: 0}}}).json()
     assert sharp["design"]["flat"]  # остава плосък и след промяна
     built = client.post(f"/jobs/{job}/cad/build", json={"design": sharp["design"]}).json()["report"]["cad"]
     assert built["size_mm"] == [60.0, 30.0, 3.0]

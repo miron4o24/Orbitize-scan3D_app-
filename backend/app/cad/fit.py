@@ -12,7 +12,8 @@ import math
 import numpy as np
 from shapely.geometry import LineString, Point, Polygon
 
-CORNER_DEV = 0.06  # прави и дъги, отклонени от очертанието повече от толкова от размера: свободна форма
+CORNER_DEV = 0.02  # прави и дъги, отклонени от очертанието повече от толкова от размера: формата от снимката (при 0,06
+# монета от 20 цента с 7 вдлъбнатини ставаше 5 дъги, на 0,5 мм от ръба; правите и дъгите на powerbank: до 0,97%)
 TOL = 0.007  # допуск на опростяването, дял от по-големия размер на изгледа
 LONG = 3.5  # права е по-дълга от толкова допуска
 SNAP_DEG = 5.0
@@ -222,9 +223,32 @@ def corners(outer: np.ndarray, U: float, V: float, raw: bool = False) -> list[tu
     iou = poly.intersection(raw).area / max(poly.union(raw).area, 1e-9)
     if iou <= 0.95 or poly.is_empty or raw.is_empty:
         return None
-    # И никъде далеч от снимката: вълниста форма с прави през вълните съвпада 95%, но се отклонява с 11% от размера
-    # (истинските детайли - до 4,3%).
+    if straight_share(out) < STRAIGHT_MIN:
+        return None
+    # И никъде далеч от снимката: вълниста форма с прави през вълните съвпада 95%, но се отклонява с 11% от размера.
     return out if poly.boundary.hausdorff_distance(raw.boundary) <= CORNER_DEV * size else None
+
+
+STRAIGHT_MIN = 0.25  # прави и дъги: правите са поне толкова от обиколката, иначе е крива (кръг от няколко дъги)
+
+
+def straight_share(cs: list[tuple[float, float, float]]) -> float:
+    """Колко от обиколката на ъглите с радиусите им са прави (без дъгите). Кръгла монета "от 5 дъги" с радиус
+    половината ѝ е почти без прави и губеше вдлъбнатините по ръба си; powerbank с ъгли R7: около 80% прави."""
+    pts = np.asarray([(u, v) for u, v, _ in cs], float)
+    n = len(cs)
+    tang, arcs = np.zeros(n), 0.0
+    for i in range(n):
+        d1, d2 = pts[i] - pts[i - 1], pts[(i + 1) % n] - pts[i]
+        l1, l2 = np.linalg.norm(d1), np.linalg.norm(d2)
+        if l1 <= 0 or l2 <= 0:
+            continue
+        turn = abs(math.atan2(cross2(d1, d2), float(d1 @ d2)))
+        tang[i] = cs[i][2] * math.tan(turn / 2)
+        arcs += cs[i][2] * turn
+    lines = sum(max(0.0, float(np.linalg.norm(pts[(i + 1) % n] - pts[i])) - tang[i] - tang[(i + 1) % n])
+                for i in range(n))  # fmt: skip
+    return lines / max(lines + arcs, 1e-9)
 
 
 def soft_turns(cs: list[tuple[float, float, float]]) -> int:
@@ -599,41 +623,21 @@ def circle_3(a, b, c):
     return ux, uy, math.hypot(ax - ux, ay - uy)
 
 
-SHAPED_IOU = 0.95  # канал или правоъгълник, който съвпада с отвора по-малко от това: отворът е по снимката. При
-# 0,8 отворът на ключа (заоблен правоъгълник, по SAM 3) ставаше канал 6 x 10 при съвпадение 0,90 (2026-12-10).
-SHAPED_MIN = 3.0  # мм: по-тесен отвор е канал или правоъгълник (ъглите му не се виждат ясно на снимката)
-SHARP_FILL = 0.88  # ъгъл на отвора, запълнен поне толкова (квадратче с половината от по-малката страна), е остър
-ROUND_FILL = 0.75  # и най-много толкова: заоблен (полукръг: 0,785)
+SEEN_WHOLE = 0.9  # видимият отвор запълва поне толкова от кръга на ръба си: целият се вижда и е по снимката
 
 
 def hole_shape(pts: np.ndarray, size: float, depth: float | None = None) -> dict:
-    """Отвор: кръг {t: hole, u, v, d}, канал {t: slot, u, v, len, w, angle} или правоъгълник {t: rect, u, v, w, h,
-    r}; u, v е средата. Отвор, който не е никое от тях (D-образният отвор на ключ: два остри и два заоблени ъгъла, или
-    нещо съвсем друго), е правоъгълник с "shape": формата от снимката като дял от правоъгълника (и "corners": острите
-    ѝ ъгли): размерите, които се мерят, остават ширината, височината и положението. Само при отвор от поне 3 мм:
-    по-малките на истинските снимки (отворът за халка на флашка, 1,5 x 7 мм) са с назъбени ъгли от пикселите.
-    depth: дебелината на детайла при отвора (robust_circle)."""
+    """Отвор по снимката: правоъгълник {t: rect, u, v, w, h, r: 0, shape, corners} с формата от снимката като дял от
+    него (shaped_hole); u, v е средата, а размерите, които се мерят, са ширината, височината и положението. Без готови
+    форми на мястото на отвора: те губеха каквото не им пасва. Само каквото снимката не показва се възстановява: през
+    дълбок проходен отвор под ъгъл се вижда само част от него (до 4 мм встрани от истинското място), затова, когато
+    видимото е дъга от кръг, която не го запълва (SEEN_WHOLE), отворът е кръгът на ръба (robust_circle). Твърде малко
+    или счупено очертание: plain_hole. depth: дебелината на детайла при отвора."""
     pts = np.asarray(pts, float)
-    out = plain_hole(pts, size, depth)
-    if out["t"] == "hole":
-        return out
-    poly = Polygon(pts).buffer(0)
-    if poly.geom_type != "Polygon" or poly.area <= 0:
-        return out
-    u0, v0, u1, v1 = poly.bounds
-    if min(u1 - u0, v1 - v0) < SHAPED_MIN:
-        return out
-    if out["t"] == "slot":
-        model = slot_poly(out)
-    else:
-        a0, a1 = out["u"] - out["w"] / 2, out["u"] + out["w"] / 2
-        b0, b1 = out["v"] - out["h"] / 2, out["v"] + out["h"] / 2
-        r = min(out["r"], out["w"] / 2 - 1e-6, out["h"] / 2 - 1e-6)
-        model = Polygon(rounded([(a0, b0, r), (a1, b0, r), (a1, b1, r), (a0, b1, r)]))
-    iou = poly.intersection(model).area / max(poly.union(model).area, 1e-12)
-    if iou >= SHAPED_IOU and not half_round(poly):
-        return out
-    return shaped_hole(pts) or out
+    rim = robust_circle(pts, depth=depth)
+    if rim is not None and Polygon(pts).buffer(0).area < SEEN_WHOLE * math.pi * rim[2] ** 2:
+        return {"t": "hole", "u": rim[0], "v": rim[1], "d": 2 * rim[2]}
+    return shaped_hole(pts) or plain_hole(pts, size, depth)
 
 
 def detail_shape(pts: np.ndarray) -> dict:
@@ -655,29 +659,6 @@ def detail_shape(pts: np.ndarray) -> dict:
 
 DETAIL_ROUND = 0.12  # кръгъл детайл: ширината и височината се различават до толкова
 DETAIL_FILL = 0.88  # и запълва поне толкова от кръга си
-
-
-def half_round(poly: Polygon) -> bool:
-    """Два съседни ъгъла остри, другите два заоблени (D): нито канал, нито правоъгълник."""
-    from shapely.geometry import box
-
-    u0, v0, u1, v1 = poly.bounds
-    c = min(u1 - u0, v1 - v0) / 2
-    fills = [poly.intersection(box(a, b, a + c, b + c)).area / (c * c)
-             for a, b in ((u0, v0), (u1 - c, v0), (u1 - c, v1 - c), (u0, v1 - c))]  # fmt: skip
-    for k in range(4):
-        sharp = (fills[k], fills[(k + 1) % 4])
-        other = (fills[(k + 2) % 4], fills[(k + 3) % 4])
-        if min(sharp) >= SHARP_FILL and max(other) <= ROUND_FILL:
-            return True
-    return False
-
-
-def slot_poly(f: dict) -> Polygon:
-    lu, lv = (f["len"], f["w"]) if f["angle"] == 0 else (f["w"], f["len"])
-    r = min(lu, lv) / 2 - 1e-6
-    u0, v0 = f["u"] - lu / 2, f["v"] - lv / 2
-    return Polygon(rounded([(u0, v0, r), (u0 + lu, v0, r), (u0 + lu, v0 + lv, r), (u0, v0 + lv, r)]))
 
 
 def shaped_hole(pts: np.ndarray) -> dict | None:
@@ -887,8 +868,6 @@ def round_body(outer: np.ndarray, U: float, V: float, H: float) -> dict | None:
 CURVE_STEP = 0.02  # точките на гладкото очертание: през толкова от по-големия размер (и не повече от CURVE_MAX)
 CURVE_MAX = 180
 CURVE_CORNER = 50.0  # завой (градуси) на късо разстояние: остър ъгъл, в който кривата се прекъсва
-BOX_IOU = 0.965  # правоъгълник със заоблени ъгли, съвпадащ с очертанието поне толкова, е по-добър от свободна форма
-BOX_DEV = 0.03  # и средно отклонение на ръба под толкова от по-малкия размер
 
 
 def smooth_outline(outer: np.ndarray, U: float, V: float) -> tuple[list[tuple[float, float]], list[int]]:
@@ -975,24 +954,3 @@ def flat_sides(pts: list, flags: list, U: float, V: float) -> tuple[list[tuple[f
                 marks.append(flags[i])
         k = j + 1
     return out, [i for i, f in enumerate(marks) if f]
-
-
-def rounded_box(outer: np.ndarray, U: float, V: float) -> float | None:
-    """Радиусът на правоъгълник U x V с четири еднакво заоблени ъгъла, който съвпада с очертанието (BOX_IOU,
-    BOX_DEV), или None. Овално или с полукръгли краища сечение (флашка, дръжка) е такова."""
-    poly = Polygon(outer).buffer(0)
-    if poly.geom_type != "Polygon" or poly.area <= 0:
-        return None
-    small = min(U, V)
-    best, best_r = 0.0, 0.0
-    for r in np.linspace(0, 0.499 * small, 50):
-        box = Polygon(rounded([(0, 0, r), (U, 0, r), (U, V, r), (0, V, r)], steps=16))
-        sc = poly.intersection(box).area / max(poly.union(box).area, 1e-12)
-        if sc > best:
-            best, best_r = sc, float(r)
-    if best < BOX_IOU:
-        return None
-    box = Polygon(rounded([(0, 0, best_r), (U, 0, best_r), (U, V, best_r), (0, V, best_r)], steps=16))
-    edge = resample(np.asarray(poly.exterior.coords), poly.length / 400)
-    dev = float(np.mean([box.exterior.distance(Point(q)) for q in edge]))
-    return best_r if dev <= BOX_DEV * small else None

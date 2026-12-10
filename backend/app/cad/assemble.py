@@ -10,7 +10,6 @@ from . import design as D
 from . import fit
 from . import ports as PT
 
-ROUND_RMS = 0.02  # кръгъл изглед: отклонение от кръг под 2% от радиуса
 TURNED_SYM = 0.93  # очертание, огледално на себе си поне толкова (IoU), е от струг
 TURNED_DIAM = 0.08  # W и H в рамките на 8%: кръгло сечение
 RADIUS_GROUP = 0.12  # радиуси в рамките на 12%, заоблени в една посока, са един размер
@@ -21,15 +20,6 @@ def mirror_iou(outer: np.ndarray, V: float) -> float:
     p = Polygon(outer).buffer(0)
     q = Polygon(np.c_[outer[:, 0], V - outer[:, 1]]).buffer(0)
     return p.intersection(q).area / max(p.union(q).area, 1e-9)
-
-
-def is_round(v: dict) -> bool:
-    """Изгледът е кръг или елипса (по нормираните до квадрат очертания)."""
-    pts = np.c_[np.asarray(v["outer"])[:, 0] / v["U"], np.asarray(v["outer"])[:, 1] / v["V"]]
-    if abs(math.log(v["U"] / v["V"])) > math.log(1.07):
-        return False
-    _, _, _, rel = fit.circle_fit(pts)
-    return rel < ROUND_RMS
 
 
 def is_turned(views: dict, L: float, W: float, H: float) -> bool:
@@ -105,9 +95,6 @@ def assemble(views: dict, L: float, W: float, H: float, flat: bool = False) -> d
             add_hole(d, h, axis, name, max(v["U"], v["V"]))
         for h, face in v["blind"]:
             add_hole(d, h, axis, name, max(v["U"], v["V"]), face)
-        if is_round(v):
-            d["views"][name] = {"pts": D.box(a, b), "round": True}
-            continue
         if not flat:  # каналите с прави стени: отделни елементи с мерки, очертанието е без тях
             outer, cuts = fit.notches(v["outer"], v["U"], v["V"], v["each"])
             for c in cuts:
@@ -122,10 +109,8 @@ def assemble(views: dict, L: float, W: float, H: float, flat: bool = False) -> d
                 cs = fit.apply_tabs(cs, tabs, v["U"], v["V"])
                 if name == "top":
                     top_tabs = tabs
-        if cs is None:
-            r = fit.rounded_box(v["outer"], v["U"], v["V"])
-            if r is not None:  # овал или правоъгълник със заоблени ъгли, които разпознаването на прави не хваща
-                cs = [(0.0, 0.0, r), (v["U"], 0.0, r), (v["U"], v["V"], r), (0.0, v["V"], r)]
+        # Без готови форми (кръг, елипса, заоблен правоъгълник на мястото на очертанието): каквото не е прави и дъги
+        # по самата снимка, е очертанието от снимката (монета от 20 цента с 7 вдлъбнатини ставаше кръг).
         if cs is None:
             d["views"][name] = free_view(d, v, a, b, name)
             continue
@@ -493,7 +478,7 @@ def add_detail(d: dict, pts: np.ndarray, axis: str, view: str, size: float, face
     if key:
         add_port(d, pts, axis, view, size, face, key, dirs or {})
         return
-    add_hole(d, pts, axis, view, size, blind=face, shape=fit.detail_shape(pts))
+    add_hole(d, pts, axis, view, size, blind=face, shape=fit.shaped_hole(pts) or fit.detail_shape(pts))
     f = d["features"][-1]
     f["kind"] = kind
     word, depth = DETAIL[kind]
@@ -607,11 +592,7 @@ def turned(views: dict, L: float, W: float, H: float, upright: bool = False) -> 
     if cs is not None:  # по-тесен край (върхът на химикалка): късо стъпало, което разпознаването на прави пропуска
         cs = fit.apply_tabs(cs, each_tabs(top), top["U"], top["V"])
     prof = profile_corners(top["outer"], top["U"], top["V"], cs)
-    if prof is None:  # гладък цилиндър или капсула, които разпознаването на прави едва не хваща: еднакви краища
-        r = fit.rounded_box(top["outer"], top["U"], top["V"])
-        if r is not None:
-            prof = [(0.0, top["V"] / 2, r), (top["U"], top["V"] / 2, r)]
-    if prof is None:
+    if prof is None:  # профилът от снимката
         prof = [(x, r, 0.0) for x, r in fit.turned_profile(top["outer"], top["U"], top["V"])]
     Dm = D.value(d, "D")
     # Радиусите по групи: най-големият е D/2, другите са нови диаметри за измерване.

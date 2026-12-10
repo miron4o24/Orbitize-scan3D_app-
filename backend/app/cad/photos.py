@@ -754,6 +754,8 @@ def combine(shots: dict, lay: dict, L: float, W: float, H: float, solid, fuse_pa
             pa = largest(Polygon(p["outer"]).buffer(0))
             qa = largest(Polygon(q["outer"]).buffer(0))
             if fits(q) and same_side(pa, qa, MATCH_IOU):
+                if lay.get("round", {}).get(view):  # кръгъл предмет: завъртян между двете снимки
+                    q = turned_like(p, q, U, V)
                 fused = fuse(p, q, U, V)
                 if fused is not None:
                     extra = lay.get("sure", {}).get(others[0], False)
@@ -1036,6 +1038,45 @@ def confirmed(p: dict, q: dict, alts: list, U: float, V: float) -> list:
         if len(hits) == 1:  # формата от основната снимка (тя е по-рязка и е тази, с която човекът сравнява)
             out.append(np.asarray(hits[0].exterior.coords)[:-1])
     return out
+
+
+TURN_BINS = 720  # посоки около средата за профила на кръгло очертание
+TURN_CORR = 0.4  # профилите на двете снимки, завъртени една към друга, си приличат поне толкова (корелация)
+
+
+def radial(outer: np.ndarray, U: float, V: float) -> np.ndarray:
+    """Разстоянието от средата до очертанието във всяка от TURN_BINS посоки (най-далечното)."""
+    d = np.asarray(outer, float) - [U / 2, V / 2]
+    k = ((np.arctan2(d[:, 1], d[:, 0]) + np.pi) / (2 * np.pi) * TURN_BINS).astype(int) % TURN_BINS
+    r = np.full(TURN_BINS, np.nan)
+    np.fmax.at(r, k, np.hypot(d[:, 0], d[:, 1]))
+    ok = ~np.isnan(r)
+    return np.interp(np.arange(TURN_BINS), np.flatnonzero(ok), r[ok], period=TURN_BINS) if ok.sum() > 8 else r
+
+
+def turned_like(a: dict, b: dict, U: float, V: float) -> dict:
+    """Очертанието `b` на кръгъл предмет, завъртяно около средата така, че да съвпада с `a`: при обръщането монетата
+    се завърта и обединението запълваше вдлъбнатините по ръба (на 20 цента: 7), защото на двете снимки са на различни
+    места. Без промяна, когато профилите не си приличат при никое завъртане (гладък кръг)."""
+    ra, rb = radial(a["outer"], U, V), radial(b["outer"], U, V)
+    if np.isnan(ra).any() or np.isnan(rb).any():
+        return b
+    ra, rb = ra - ra.mean(), rb - rb.mean()
+    norm = float(np.linalg.norm(ra) * np.linalg.norm(rb))
+    if norm <= 0:
+        return b
+    corr = np.real(np.fft.ifft(np.fft.fft(ra) * np.conj(np.fft.fft(rb)))) / norm
+    k = int(np.argmax(corr))
+    if corr[k] < TURN_CORR or k == 0:
+        return b
+    t = 2 * np.pi * k / TURN_BINS
+    rot = np.array([[math.cos(t), -math.sin(t)], [math.sin(t), math.cos(t)]])
+    c = np.array([U / 2, V / 2])
+
+    def turn(pts):
+        return (np.asarray(pts, float) - c) @ rot.T + c
+
+    return b | {"outer": turn(b["outer"]), "holes": [turn(h) for h in b["holes"]]}
 
 
 def fuse(a: dict, b: dict, U: float, V: float) -> dict | None:

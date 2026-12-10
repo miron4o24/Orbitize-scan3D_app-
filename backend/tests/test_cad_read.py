@@ -4,6 +4,7 @@
 снимките само подсказват, но трябва да намерят всеки елемент и да питат само за истинските размери. Нужни са
 CadQuery и моделът за изрязване (на сървъра е там)."""
 
+import math
 import numpy as np
 import pytest
 
@@ -97,14 +98,24 @@ def test_block_from_six_photos(sess, tmp_path):
     assert {n: o[n]["view"] for n in o} == {"top": "top", "bottom": "top", "front": "side", "back": "side",
                                             "right": "end", "left": "end"}  # fmt: skip
     assert d["kind"] == "block"
-    holes = sorted((f for f in d["features"] if f["t"] == "hole"), key=lambda f: D.coord(d, f["u"]["lvl"]))
-    assert all(f["t"] == "hole" for f in d["features"])  # без лъжливи изрези
-    # Дълбок отвор на снимка с перспектива се вижда отчасти: оценката е по-малка (диаметърът винаги се мери). Тесен
-    # и дълбок отвор встрани от средата на кадъра може да не се види през детайла: тогава се добавя на ръка.
+    # Отворите: по снимката, когато се виждат целите, иначе кръгът на ръба им (дълбок отвор под ъгъл се вижда отчасти).
+    assert all(f["t"] == "hole" or f.get("shape") for f in d["features"])  # без лъжливи изрези
+
+    def size(f):
+        return D.value(d, f["d"]) if f["t"] == "hole" else (D.value(d, f["w"]) + D.value(d, f["h"])) / 2
+
+    def center(f):
+        at = D.coord(d, f["u"]["lvl"])
+        if f["t"] == "hole":
+            return at
+        return at + {"min": 0.5, "max": -0.5, "center": 0.0}[f["u"]["anchor"]] * D.value(d, f["w"])
+
+    holes = sorted(d["features"], key=center)
+    # Тесен и дълбок отвор встрани от средата на кадъра може да не се види през детайла: тогава се добавя на ръка.
     truth_holes = [(8, 12), (5, 40)][: len(holes)]
     assert 1 <= len(holes) <= 2
-    assert [D.value(d, f["d"]) for f in holes] == pytest.approx([t[0] for t in truth_holes], abs=1.2)
-    assert [D.coord(d, f["u"]["lvl"]) for f in holes] == pytest.approx([t[1] for t in truth_holes], abs=1.0)
+    assert [size(f) for f in holes] == pytest.approx([t[0] for t in truth_holes], abs=1.2)
+    assert [center(f) for f in holes] == pytest.approx([t[1] for t in truth_holes], abs=1.0)
     names = {q["name"]: q["est"] for q in D.questions(d)}
     assert names["Стъпало по дължината (от левия край)"] == pytest.approx(25, abs=1.0)
     assert names["Стъпало по височината (от горната страна)"] == pytest.approx(8, abs=1.2)
@@ -142,9 +153,13 @@ def test_capsule_and_upright_cylinder(sess, tmp_path):
     up = measured(up)
     plan, _, d = read(sess, up, tmp_path / "upright", ("top", "front", "right"), (60, 60, 90), seed=3)
     assert [(q["id"], q["photo"]) for q in plan] == [("D", "top"), ("H", "front")]
-    assert d["views"]["top"].get("round")
+    assert d["views"]["top"].get("free") and not d["views"]["top"].get("round")  # кръгът е по снимката
     assert [q["id"] for q in D.questions(d)] == ["L", "W", "H"]
-    assert solid_iou(up, measured(d)) > 0.98
+    # Сплайнът по снимката почти съвпада с цилиндъра и сечението им в OpenCascade се проваля: обемът и точките.
+    vol = B.solid(B.code(B.clean(measured(d)))).Volume()
+    assert vol == pytest.approx(B.solid(B.code(B.clean(up))).Volume(), rel=0.015)
+    pts = [(float(u.split("~")[1]) * 60 - 30, float(v.split("~")[1]) * 60 - 30) for u, v, _ in d["views"]["top"]["pts"]]
+    assert max(abs(math.hypot(*q) - 30) for q in pts) < 0.6
 
 
 def test_flat_part_pointing_away(sess, tmp_path):
@@ -191,7 +206,7 @@ def test_key_with_the_length_entered_as_width_is_stopped(sess, tmp_path):
     CAD.check_sizes(sh, P.layout(sh, (54, 24, 2)), 54, 24)
     views, warnings = P.views_mm(sh, P.layout(sh, (54, 24, 2)), 54, 24, 2)
     d = A.assemble(views, 54, 24, 2, flat=True)
-    assert not warnings and len([f for f in d["features"] if f["t"] == "hole"]) == 1  # отворът е от двете страни
+    assert not warnings and len([f for f in d["features"] if f.get("shape")]) == 1  # отворът е от двете страни
     assert solid_iou(truth, measured(d)) > 0.93
 
 
