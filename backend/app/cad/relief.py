@@ -12,7 +12,8 @@ AI дълбочината (app/depth.py, Depth Anything V2) вижда дреб�
 резултатът винаги е затворено тяло за печат.
 
 Отделен процес (като build.py): python -m app.cad.relief <заявка.json>; заявката: {"stl": път, "out": път, "faces":
-[{"name", "side": "+" или "-", "A": 2 x 3 от мм на изгледа отгоре към пиксели на снимката, "photo": път, "cache": път}]}.
+[{"name", "side": "+" или "-", "A": 2 x 3 от мм на изгледа отгоре към пиксели на снимката, "photo": път, "size": [ш, в]
+на снимката, за която е A (смалената, vision.load), "cache": път}]}.
 Отпечатва отчета като JSON."""
 
 import json
@@ -244,6 +245,9 @@ def run(req: dict, depth_fn=None) -> dict:
         from PIL import ImageOps
 
         image = ImageOps.exif_transpose(image).convert("RGB")
+        size = tuple(int(v) for v in f.get("size") or ())
+        if len(size) == 2 and image.size != size:  # A е в пикселите на смалената снимка (vision.load: 2400), не на
+            image = image.resize(size, Image.LANCZOS)  # оригинала; иначе релефът се взима отместен от детайла
         cache = Path(f["cache"]) if f.get("cache") else None
         xs, ys, h, w, (share, fit) = heights(image, np.asarray(f["A"], float), region, depth_fn, cache)
         a = amplitude(region, thickness)

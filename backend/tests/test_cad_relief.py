@@ -93,6 +93,18 @@ def test_the_bottom_face_gets_its_relief_outwards(tmp_path):
     assert m.bounds[1][2] == pytest.approx(H)
 
 
+def test_a_full_size_photo_is_read_where_the_outline_was_found(tmp_path):
+    """Очертанието (и A) е в пикселите на смалената снимка (vision.load), а на диска е оригиналът, по-голям: релефът
+    се взима от същото място на детайла, не отместен (монетата от 9 декември: 2560 вместо 2400, 10% встрани)."""
+    small = Image.open(relief_photo(tmp_path, "small"))
+    big = tmp_path / "top.png"
+    small.resize((small.width * 3 // 2, small.height * 3 // 2), Image.LANCZOS).save(big)
+    face = {"name": "top", "side": "+", "A": A, "photo": str(big), "size": list(small.size)}
+    rep, m = run(tmp_path, [face])
+    assert rep["faces"][0]["relief"]
+    assert np.allclose(m.vertices[np.argmax(m.vertices[:, 2]), :2], [20, 15], atol=1.5)
+
+
 def test_the_relief_file_stays_closed_after_saving(tmp_path):
     face = {"name": "top", "side": "+", "A": A, "photo": str(relief_photo(tmp_path, "top"))}
     run(tmp_path, [face])

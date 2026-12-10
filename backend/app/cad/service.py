@@ -1144,7 +1144,8 @@ def relief_faces(job: Path, d: dict) -> list[dict]:
         st = path.stat()
         stamp = f"{name}-{st.st_mtime_ns}-{st.st_size}-{DP.MODEL.stem}"  # нова снимка или нов модел: наново
         faces.append({"name": name, "side": P.SIDE[name], "A": np.asarray(P.placement(sh[name], o, L, W)["A"]).tolist(),
-                      "photo": str(path), "cache": str(job / "cad" / "relief" / f"{stamp}.npz")})  # fmt: skip
+                      "photo": str(path), "size": sh[name].get("size"),
+                      "cache": str(job / "cad" / "relief" / f"{stamp}.npz")})  # fmt: skip
     return faces
 
 
