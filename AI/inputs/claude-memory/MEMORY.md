@@ -1,0 +1,5 @@
+- [Test runs locally](test-runs-locally.md) — run pipeline tests on this PC, not the weak Windows server
+- [No phantom features](no-phantom-features.md) — AR and AI text-edit removed; don't advertise flaky features
+- [Presentation design](presentation-design.md) — user wants bold visual decks, not card grids
+- [No Drive updates](no-drive-updates.md) — stop updating Google Drive until ~Mar-Apr 2027
+- [Laptop RAM limit](laptop-ram-limit.md) — 16 GB; one heavy job at a time, cap memory, tests in chunks

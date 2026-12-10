@@ -1,0 +1,2630 @@
+=== 122a4ed 2026-10-20 19:35:37 +0300
+init
+
+
+ .gitignore                         |   41 +
+ App.js                             |   20 +
+ LICENSE                            |   21 +
+ app.json                           |   24 +
+ assets/android-icon-background.png |  Bin 0 -> 17549 bytes
+ assets/android-icon-foreground.png |  Bin 0 -> 78796 bytes
+ assets/android-icon-monochrome.png |  Bin 0 -> 4140 bytes
+ assets/favicon.png                 |  Bin 0 -> 1129 bytes
+ assets/icon.png                    |  Bin 0 -> 393493 bytes
+ assets/splash-icon.png             |  Bin 0 -> 17547 bytes
+ index.js                           |    8 +
+ package-lock.json                  | 5998 ++++++++++++++++++++++++++++++++++++
+ package.json                       |   18 +
+ 13 files changed, 6130 insertions(+)
+=== 9d6d532 2026-10-20 19:48:20 +0300
+първа версия на апа
+
+
+ .env.example                |    5 +
+ App.js                      |   20 -
+ app.json                    |   14 +-
+ eslint.config.js            |   10 +
+ index.js                    |    8 -
+ package-lock.json           | 8412 +++++++++++++++++++++++++++++++++++--------
+ package.json                |   24 +-
+ src/app/_layout.tsx         |   17 +
+ src/app/capture.tsx         |   27 +
+ src/app/history.tsx         |   43 +
+ src/app/index.tsx           |   47 +
+ src/app/processing/[id].tsx |   25 +
+ src/app/viewer/[id].tsx     |   16 +
+ src/lib/api.ts              |   68 +
+ src/lib/scans.ts            |   71 +
+ tsconfig.json               |    8 +
+ 16 files changed, 7290 insertions(+), 1525 deletions(-)
+=== d28c1ad 2026-10-20 19:59:07 +0300
+снимане с насоки и авто снимки
+
+
+ app.json                        |  38 +++++++-
+ eas.json                        |  16 +++
+ package-lock.json               | 134 +++++++++++++++++++++++++
+ package.json                    |   8 +-
+ src/app/capture.tsx             | 211 +++++++++++++++++++++++++++++++++++++---
+ src/components/CoverageRing.tsx |  49 ++++++++++
+ src/lib/coverage.ts             |  48 +++++++++
+ src/lib/lib.test.ts             |  68 +++++++++++++
+ src/lib/quality.ts              |  50 ++++++++++
+ tsconfig.json                   |  14 ++-
+ 10 files changed, 618 insertions(+), 18 deletions(-)
+=== 69724ad 2026-10-20 21:04:56 +0300
+сървъра за фотограметрия colmap + openmvs
+
+
+ .gitignore                       |   8 ++
+ README.md                        |  85 +++++++++++++++
+ backend/.dockerignore            |   8 ++
+ backend/.env.example             |   9 ++
+ backend/Dockerfile               |  41 +++++++
+ backend/app/__init__.py          |   0
+ backend/app/jobs.py              | 171 +++++++++++++++++++++++++++++
+ backend/app/main.py              | 133 +++++++++++++++++++++++
+ backend/app/mesh.py              | 229 +++++++++++++++++++++++++++++++++++++++
+ backend/app/pipeline.py          | 110 +++++++++++++++++++
+ backend/compose.yaml             |  17 +++
+ backend/requirements.txt         |  17 +++
+ backend/scripts/debug_mesh.py    |  20 ++++
+ backend/scripts/debug_run.py     |  33 ++++++
+ backend/scripts/e2e.sh           |  37 +++++++
+ backend/scripts/fetch_dataset.sh |  21 ++++
+ backend/tests/__init__.py        |   0
+ backend/tests/test_api.py        | 110 +++++++++++++++++++
+ backend/tests/test_mesh.py       | 133 +++++++++++++++++++++++
+ 19 files changed, 1182 insertions(+)
+=== b08a4bc 2026-10-20 21:04:56 +0300
+качване и 3д преглед
+
+
+ app.json                     |   4 +-
+ package-lock.json            | 325 ++++++++++++++++++++++++++++++++++++++++---
+ package.json                 |   8 +-
+ src/app/history.tsx          |  49 ++++---
+ src/app/processing/[id].tsx  | 193 +++++++++++++++++++++++--
+ src/app/viewer/[id].tsx      | 152 +++++++++++++++++++-
+ src/components/ModelView.tsx |  74 ++++++++++
+ src/lib/api.ts               |  44 ++++--
+ src/lib/exportModel.ts       |  20 +++
+ src/lib/lib.test.ts          |  23 +++
+ src/lib/scans.ts             |   5 +
+ 11 files changed, 836 insertions(+), 61 deletions(-)
+=== bcac5fe 2026-10-20 21:05:55 +0300
+как се инсталира на сървъра
+
+
+ README.md              |   4 +-
+ docs/windows-server.md | 137 +++++++++++++++++++++++++++++++++++++++++++++++++
+ eas.json               |   9 +++-
+ 3 files changed, 146 insertions(+), 4 deletions(-)
+=== 172fe92 2026-11-04 16:57:36 +0200
+нов дизайн + профили + общност
+
+
+ .easignore                                         |   28 +
+ .gitignore                                         |   17 +
+ LICENSE                                            |    7 +
+ README.md                                          |  190 +-
+ app.config.js                                      |   11 +
+ app.json                                           |   47 +-
+ assets/android-icon-background.png                 |  Bin 17549 -> 6537 bytes
+ assets/android-icon-foreground.png                 |  Bin 78796 -> 74705 bytes
+ assets/android-icon-monochrome.png                 |  Bin 4140 -> 18102 bytes
+ assets/app-icon.png                                |  Bin 0 -> 103131 bytes
+ assets/favicon.png                                 |  Bin 1129 -> 1889 bytes
+ assets/icon.png                                    |  Bin 393493 -> 0 bytes
+ assets/logo.png                                    |  Bin 0 -> 17037 bytes
+ assets/splash-icon.png                             |  Bin 17547 -> 17037 bytes
+ backend/.env.example                               |   12 +
+ backend/Dockerfile                                 |   18 +
+ backend/app/accounts.py                            |  742 ++++
+ backend/app/ai.py                                  |  724 ++++
+ backend/app/ar.py                                  |  190 +
+ backend/app/billing.py                             |  126 +
+ backend/app/community.py                           |  379 ++
+ backend/app/db.py                                  |  281 ++
+ backend/app/depth.py                               |  249 ++
+ backend/app/edit.py                                | 1178 +++++++
+ backend/app/edit_llm.py                            |  103 +
+ backend/app/fuse.py                                |  391 +++
+ backend/app/jobs.py                                |  276 +-
+ backend/app/main.py                                |  545 ++-
+ backend/app/mesh.py                                |  856 ++++-
+ backend/app/motion.py                              |  343 ++
+ backend/app/notify.py                              |   66 +
+ backend/app/outline.py                             |  215 ++
+ backend/app/parallel.py                            |   58 +
+ backend/app/pipeline.py                            |  756 +++-
+ backend/app/plans.py                               |   70 +
+ backend/app/printing.py                            |  130 +
+ backend/app/progress.py                            |  241 ++
+ backend/app/recolor.py                             |  584 ++++
+ backend/app/refine.py                              |  233 ++
+ backend/app/render.py                              |  233 ++
+ backend/app/segment.py                             |  178 +
+ backend/app/single3d.py                            |  155 +
+ backend/app/stress.py                              |  471 +++
+ backend/app/texture.py                             |  339 ++
+ backend/app/triposr_shims/rembg.py                 |   10 +
+ backend/app/triposr_shims/torchmcubes.py           |    6 +
+ backend/app/video.py                               |   66 +
+ backend/compose.yaml                               |    1 +
+ backend/requirements.txt                           |   21 +
+ backend/scripts/debug_mesh.py                      |   20 -
+ backend/scripts/debug_run.py                       |   33 -
+ backend/scripts/e2e.ps1                            |   58 +
+ backend/scripts/e2e.sh                             |   27 +-
+ backend/scripts/env.ps1                            |   17 +
+ backend/scripts/fetch_dataset.sh                   |    0
+ backend/scripts/install-task.ps1                   |   36 +
+ backend/scripts/models.ps1                         |   79 +
+ backend/scripts/run-server.ps1                     |   30 +
+ backend/scripts/setup-windows.ps1                  |   87 +
+ backend/scripts/stop-server.ps1                    |    9 +
+ backend/tests/test_accounts.py                     |  203 ++
+ backend/tests/test_api.py                          |  122 +-
+ backend/tests/test_community.py                    |   80 +
+ backend/tests/test_depth.py                        |   93 +
+ backend/tests/test_fuse.py                         |   24 +
+ backend/tests/test_mesh.py                         |  202 +-
+ backend/tests/test_motion.py                       |  151 +
+ backend/tests/test_progress.py                     |   59 +
+ backend/tests/test_segment.py                      |   31 +
+ backend/tests/test_stress.py                       |   66 +
+ backend/tests/test_texture.py                      |   52 +
+ backend/tests/test_video.py                        |   85 +
+ docs/windows-server.md                             |  262 +-
+ modules/scene-viewer/android/build.gradle          |   22 +
+ .../android/src/main/AndroidManifest.xml           |   11 +
+ .../java/expo/modules/sceneviewer/ArActivity.kt    |  180 +
+ .../expo/modules/sceneviewer/SceneViewerModule.kt  |   57 +
+ modules/scene-viewer/expo-module.config.json       |    6 +
+ modules/scene-viewer/index.ts                      |   10 +
+ package-lock.json                                  | 3687 +++++++++++---------
+ package.json                                       |   63 +-
+ src/app/(tabs)/_layout.tsx                         |  124 +
+ src/app/(tabs)/community.tsx                       |  196 ++
+ src/app/(tabs)/index.tsx                           |  174 +
+ src/app/(tabs)/profile.tsx                         |  368 ++
+ src/app/(tabs)/scans.tsx                           |  136 +
+ src/app/_layout.tsx                                |   94 +-
+ src/app/capture.tsx                                |  557 ++-
+ src/app/community/[id].tsx                         |  349 ++
+ src/app/history.tsx                                |   60 -
+ src/app/index.tsx                                  |   47 -
+ src/app/owner.tsx                                  |  108 +
+ src/app/pro.tsx                                    |  108 +
+ src/app/processing/[id].tsx                        |  589 +++-
+ src/app/sign-in.tsx                                |  208 ++
+ src/app/stress/[id].tsx                            |  451 +++
+ src/app/viewer/[id].tsx                            |  960 ++++-
+ src/components/Avatar.tsx                          |   47 +
+ src/components/Celebration.tsx                     |  166 +
+ src/components/CoverageRing.tsx                    |   49 -
+ src/components/Drawings.tsx                        |  174 +
+ src/components/FullscreenModel.tsx                 |   55 +
+ src/components/Logo.tsx                            |   27 +
+ src/components/MeasureTool.tsx                     |  117 +
+ src/components/ModelView.tsx                       |  282 +-
+ src/components/OrbitGuide.tsx                      |   62 +
+ src/components/PostCard.tsx                        |  197 ++
+ src/components/PrintHelper.tsx                     |   81 +
+ src/components/PrintPhotos.tsx                     |   98 +
+ src/components/Progress.tsx                        |  273 ++
+ src/components/ScanCard.tsx                        |  148 +
+ src/components/ScanChoice.tsx                      |   86 +
+ src/components/SpotPicker.tsx                      |   83 +
+ src/components/Stage.tsx                           |  232 ++
+ src/components/motion.tsx                          |  323 ++
+ src/components/ui.tsx                              |  611 ++++
+ src/lib/api.ts                                     |  422 ++-
+ src/lib/ar.ts                                      |   34 +
+ src/lib/auth.ts                                    |   93 +
+ src/lib/billing.ts                                 |  107 +
+ src/lib/coverage.ts                                |   27 +-
+ src/lib/dates.ts                                   |   30 +
+ src/lib/exportModel.ts                             |    3 +-
+ src/lib/importVideo.ts                             |   48 +
+ src/lib/lib.test.ts                                |   63 +-
+ src/lib/library.ts                                 |  153 +
+ src/lib/model.ts                                   |   23 +
+ src/lib/motion.test.ts                             |   35 +
+ src/lib/motion.ts                                  |   25 +
+ src/lib/orbit.ts                                   |  108 +
+ src/lib/photoTexture.ts                            |   73 +
+ src/lib/plan.ts                                    |   24 +
+ src/lib/prefs.ts                                   |   34 +
+ src/lib/printEstimate.ts                           |   80 +
+ src/lib/progress.ts                                |  113 +
+ src/lib/push.ts                                    |   77 +
+ src/lib/quality.ts                                 |    6 +-
+ src/lib/scans.ts                                   |   52 +-
+ src/lib/session.ts                                 |   92 +
+ src/lib/startScan.ts                               |   17 +
+ src/lib/stress.test.ts                             |   54 +
+ src/lib/stress.ts                                  |  124 +
+ src/lib/videoCheck.ts                              |   66 +
+ src/theme.ts                                       |  171 +
+ 144 files changed, 23515 insertions(+), 2687 deletions(-)
+=== 02cf4f3 2026-11-04 17:33:34 +0200
+podgotovka za noit
+
+
+ .easignore                                         |   2 +-
+ .env.example                                       |   6 +-
+ .gitignore                                         |  41 +-
+ LICENSE                                            | 688 ++++++++++++++++++++-
+ README.md                                          | 343 ++++------
+ backend/.env.example                               |  20 +-
+ docs/windows-server.md                             | 231 -------
+ ...212\321\200\320\262\321\212\321\200\320\260.md" | 213 +++++++
+ ...270\321\206\320\265\320\275\320\267\320\270.md" |  67 ++
+ ...200\320\276\320\265\320\272\321\202\320\260.md" | 142 +++++
+ ...276\320\264\321\201\321\202\320\262\320\276.md" |  62 ++
+ package-lock.json                                  |   1 +
+ package.json                                       |   1 +
+ 13 files changed, 1298 insertions(+), 519 deletions(-)
+=== 61fe219 2026-11-04 17:43:29 +0200
+коментари на бг
+
+
+ app.config.js                      |   4 +-
+ backend/tests/test_accounts.py     |  34 ++++----
+ backend/tests/test_api.py          |  28 +++---
+ backend/tests/test_community.py    |  16 ++--
+ backend/tests/test_depth.py        |  20 ++---
+ backend/tests/test_fuse.py         |  10 +--
+ backend/tests/test_mesh.py         |  73 ++++++++--------
+ backend/tests/test_motion.py       |  54 ++++++------
+ backend/tests/test_progress.py     |  20 ++---
+ backend/tests/test_segment.py      |  10 +--
+ backend/tests/test_stress.py       |  26 +++---
+ backend/tests/test_texture.py      |  20 ++---
+ backend/tests/test_video.py        |  12 +--
+ modules/scene-viewer/index.ts      |   2 +-
+ src/app/(tabs)/_layout.tsx         |   6 +-
+ src/app/(tabs)/community.tsx       |   9 +-
+ src/app/(tabs)/index.tsx           |  10 +--
+ src/app/(tabs)/profile.tsx         |   8 +-
+ src/app/(tabs)/scans.tsx           |   2 +-
+ src/app/_layout.tsx                |  15 ++--
+ src/app/capture.tsx                |  51 +++++------
+ src/app/community/[id].tsx         |  10 +--
+ src/app/owner.tsx                  |   7 +-
+ src/app/pro.tsx                    |   2 +-
+ src/app/processing/[id].tsx        |  63 +++++++-------
+ src/app/sign-in.tsx                |   6 +-
+ src/app/stress/[id].tsx            |  32 +++----
+ src/app/viewer/[id].tsx            |  60 ++++++-------
+ src/components/Avatar.tsx          |   6 +-
+ src/components/Celebration.tsx     |   8 +-
+ src/components/Drawings.tsx        |  22 ++---
+ src/components/FullscreenModel.tsx |   4 +-
+ src/components/Logo.tsx            |   4 +-
+ src/components/MeasureTool.tsx     |   6 +-
+ src/components/ModelView.tsx       |  53 ++++++------
+ src/components/OrbitGuide.tsx      |   6 +-
+ src/components/PostCard.tsx        |  10 ++-
+ src/components/PrintHelper.tsx     |  10 +--
+ src/components/PrintPhotos.tsx     |   6 +-
+ src/components/Progress.tsx        |  12 +--
+ src/components/ScanCard.tsx        |  18 ++--
+ src/components/ScanChoice.tsx      |   6 +-
+ src/components/SpotPicker.tsx      |   5 +-
+ src/components/Stage.tsx           |  20 ++---
+ src/components/motion.tsx          |  53 ++++++------
+ src/components/ui.tsx              |  51 ++++++-----
+ src/lib/api.ts                     | 172 ++++++++++++++++++++-----------------
+ src/lib/ar.ts                      |  18 ++--
+ src/lib/auth.ts                    |  20 ++---
+ src/lib/billing.ts                 |  15 ++--
+ src/lib/coverage.ts                |   8 +-
+ src/lib/dates.ts                   |   2 +-
+ src/lib/exportModel.ts             |   5 +-
+ src/lib/importVideo.ts             |  12 +--
+ src/lib/lib.test.ts                |  25 +++---
+ src/lib/library.ts                 |  28 +++---
+ src/lib/model.ts                   |   8 +-
+ src/lib/motion.test.ts             |   6 +-
+ src/lib/motion.ts                  |  13 +--
+ src/lib/orbit.ts                   |  40 +++++----
+ src/lib/photoTexture.ts            |  28 +++---
+ src/lib/plan.ts                    |  13 +--
+ src/lib/prefs.ts                   |  16 ++--
+ src/lib/printEstimate.ts           |  20 ++---
+ src/lib/progress.ts                |  27 +++---
+ src/lib/push.ts                    |  18 ++--
+ src/lib/quality.ts                 |  16 ++--
+ src/lib/scans.ts                   |  29 ++++---
+ src/lib/session.ts                 |  29 ++++---
+ src/lib/startScan.ts               |   4 +-
+ src/lib/stress.ts                  |  53 ++++++------
+ src/lib/videoCheck.ts              |  13 +--
+ src/theme.ts                       |  37 ++++----
+ 73 files changed, 844 insertions(+), 741 deletions(-)
+=== 4f74571 2026-11-04 17:47:02 +0200
+ime orbitize
+
+
+ .easignore                                         |   2 +-
+ .gitignore                                         |   2 +-
+ README.md                                          |   4 +-
+ app.json                                           |   4 +-
+ backend/app/accounts.py                            | 118 ++++++++++---------
+ backend/app/ar.py                                  |  43 +++----
+ backend/app/billing.py                             |  24 ++--
+ backend/app/community.py                           |  46 ++++----
+ backend/app/db.py                                  |  77 ++++++------
+ backend/app/edit_llm.py                            |  15 ++-
+ backend/app/jobs.py                                |  76 ++++++------
+ backend/app/main.py                                | 129 +++++++++++----------
+ backend/app/mesh.py                                |   4 +-
+ backend/app/notify.py                              |  14 ++-
+ backend/app/parallel.py                            |  32 +++--
+ backend/app/plans.py                               |  22 ++--
+ backend/app/printing.py                            |  37 +++---
+ backend/app/progress.py                            |  60 +++++-----
+ backend/app/render.py                              |   2 +-
+ backend/app/triposr_shims/rembg.py                 |   4 +-
+ backend/app/triposr_shims/torchmcubes.py           |   4 +-
+ backend/app/video.py                               |  38 +++---
+ backend/compose.yaml                               |   6 +-
+ backend/scripts/fetch_dataset.sh                   |   2 +-
+ backend/tests/test_accounts.py                     |   4 +-
+ ...212\321\200\320\262\321\212\321\200\320\260.md" |  28 ++---
+ ...270\321\206\320\265\320\275\320\267\320\270.md" |   2 +-
+ ...200\320\276\320\265\320\272\321\202\320\260.md" |   4 +-
+ ...276\320\264\321\201\321\202\320\262\320\276.md" |   2 +-
+ package-lock.json                                  |   4 +-
+ package.json                                       |   2 +-
+ src/app/(tabs)/index.tsx                           |   2 +-
+ src/app/pro.tsx                                    |   2 +-
+ src/app/viewer/[id].tsx                            |   2 +-
+ src/components/Drawings.tsx                        |   2 +-
+ src/components/Logo.tsx                            |   2 +-
+ src/components/Stage.tsx                           |   2 +-
+ src/lib/photoTexture.ts                            |   4 +-
+ src/theme.ts                                       |   2 +-
+ 39 files changed, 419 insertions(+), 410 deletions(-)
+=== 23e4ba6 2026-11-04 17:50:51 +0200
+още коментари
+
+
+ backend/app/ai.py       | 194 ++++++++++++++++++++++++------------------------
+ backend/app/depth.py    | 100 ++++++++++++-------------
+ backend/app/fuse.py     | 167 ++++++++++++++++++++---------------------
+ backend/app/outline.py  | 112 ++++++++++++++--------------
+ backend/app/refine.py   |  86 ++++++++++-----------
+ backend/app/segment.py  |  69 +++++++++--------
+ backend/app/single3d.py |  54 +++++++-------
+ backend/app/stress.py   | 162 ++++++++++++++++++++--------------------
+ backend/app/texture.py  | 131 ++++++++++++++++----------------
+ 9 files changed, 533 insertions(+), 542 deletions(-)
+=== 4e9a65c 2026-11-04 17:52:35 +0200
+коментари пак
+
+
+ backend/app/motion.py   | 165 +++++++++++++--------------
+ backend/app/pipeline.py | 294 +++++++++++++++++++++++++-----------------------
+ backend/app/recolor.py  | 207 +++++++++++++++++-----------------
+ backend/app/render.py   |  56 ++++-----
+ 4 files changed, 370 insertions(+), 352 deletions(-)
+=== 9be8f74 2026-11-04 17:55:11 +0200
+коментари (последните дано)
+
+
+ backend/app/edit.py | 269 +++++++++++++++++++-------------------
+ backend/app/mesh.py | 366 ++++++++++++++++++++++++++--------------------------
+ 2 files changed, 320 insertions(+), 315 deletions(-)
+=== b5f54cd 2026-11-04 18:03:34 +0200
+по-бързо зарежда
+
+
+ backend/Dockerfile                                 | 20 +++++++-------
+ backend/app/ar.py                                  | 27 ++++++++++++++++++
+ backend/app/community.py                           |  6 +++-
+ backend/app/jobs.py                                |  3 ++
+ backend/app/main.py                                |  6 +++-
+ backend/compose.yaml                               |  2 +-
+ backend/requirements.txt                           | 16 +++++------
+ backend/scripts/e2e.ps1                            |  8 +++---
+ backend/scripts/e2e.sh                             |  6 ++--
+ backend/scripts/env.ps1                            |  4 +--
+ backend/scripts/fetch_dataset.sh                   |  4 +--
+ backend/scripts/install-task.ps1                   | 25 ++++++++++-------
+ backend/scripts/models.ps1                         | 12 ++++----
+ backend/scripts/run-server.ps1                     |  8 +++---
+ backend/scripts/setup-windows.ps1                  | 10 +++----
+ backend/scripts/stop-server.ps1                    |  8 +++---
+ .../java/expo/modules/sceneviewer/ArActivity.kt    | 18 ++++++------
+ .../expo/modules/sceneviewer/SceneViewerModule.kt  |  8 +++---
+ src/app/community/[id].tsx                         |  7 +++--
+ src/app/owner.tsx                                  |  7 ++++-
+ src/app/viewer/[id].tsx                            | 28 +++++++++++++++----
+ src/lib/api.ts                                     | 32 ++++++++++++++++++----
+ 22 files changed, 177 insertions(+), 88 deletions(-)
+=== 8e74a68 2026-11-04 18:35:44 +0200
+модел от 1 снимка
+
+
+ backend/app/ai.py           |  5 ++++-
+ backend/app/main.py         | 15 ++++++++++++-
+ src/app/(tabs)/index.tsx    |  4 +++-
+ src/app/processing/[id].tsx |  8 ++++++-
+ src/app/viewer/[id].tsx     |  2 +-
+ src/lib/importPhoto.ts      | 51 +++++++++++++++++++++++++++++++++++++++++++++
+ src/lib/prefs.ts            |  2 ++
+ src/lib/startScan.ts        |  4 +++-
+ 8 files changed, 85 insertions(+), 6 deletions(-)
+=== 3258259 2026-11-04 18:44:11 +0200
+оправих формата на ai модела
+
+
+ backend/app/accounts.py        |  2 +-
+ backend/app/main.py            |  4 ++--
+ backend/app/mesh.py            |  4 +++-
+ backend/app/outline.py         |  2 +-
+ backend/app/parallel.py        |  4 ++--
+ backend/app/segment.py         | 15 +++++++++++++--
+ backend/tests/test_accounts.py |  4 ++--
+ 7 files changed, 24 insertions(+), 11 deletions(-)
+=== 371bb3b 2026-11-04 18:45:36 +0200
+време на модела от снимка
+
+
+ README.md                                                           | 2 +-
+ ...\276\320\262\320\276\320\264\321\201\321\202\320\262\320\276.md" | 2 ++
+ src/app/processing/[id].tsx                                         | 6 +++---
+ src/lib/prefs.ts                                                    | 2 +-
+ 4 files changed, 7 insertions(+), 5 deletions(-)
+=== 93e9c9b 2026-11-05 07:21:34 +0200
+фини детайли и тн
+
+
+ README.md                                          |  29 +-
+ backend/app/accounts.py                            |   2 +-
+ backend/app/ai.py                                  | 111 +++++-
+ backend/app/main.py                                |  41 ++-
+ backend/app/mesh.py                                |   9 +-
+ backend/app/outline.py                             |   2 +-
+ backend/app/photo3d.py                             | 406 +++++++++++++++++++++
+ backend/app/pipeline.py                            |  78 +++-
+ backend/app/plans.py                               |  16 +-
+ backend/app/relief.py                              | 286 +++++++++++++++
+ backend/app/single3d.py                            |  33 +-
+ backend/app/video.py                               |  36 ++
+ backend/tests/test_accounts.py                     |   4 +-
+ backend/tests/test_photo3d.py                      |  72 ++++
+ ...200\320\276\320\265\320\272\321\202\320\260.md" |  21 +-
+ ...276\320\264\321\201\321\202\320\262\320\276.md" |  24 +-
+ src/app/(tabs)/index.tsx                           |  37 +-
+ src/app/(tabs)/profile.tsx                         |   5 +-
+ src/app/capture.tsx                                | 152 ++------
+ src/app/owner.tsx                                  |   4 +-
+ src/app/pro.tsx                                    |   1 -
+ src/app/processing/[id].tsx                        |  59 ++-
+ src/app/viewer/[id].tsx                            |   6 +-
+ src/components/OrbitGuide.tsx                      |  62 ----
+ src/lib/api.ts                                     |   6 +-
+ src/lib/importVideo.ts                             |  14 +-
+ src/lib/prefs.ts                                   |  32 +-
+ src/lib/startScan.ts                               |  11 +-
+ 28 files changed, 1160 insertions(+), 399 deletions(-)
+=== e1c5095 2026-11-05 07:22:30 +0200
+тестовете да не трият опашката
+
+
+ backend/tests/test_accounts.py | 1 +
+ backend/tests/test_api.py      | 1 +
+ 2 files changed, 2 insertions(+)
+=== 292fa0d 2026-11-05 07:39:40 +0200
+по бързо сливане, ai макс 5 мин
+
+
+ backend/app/ai.py             | 37 ++++++++++++++++++++++++++++---------
+ backend/app/fuse.py           | 27 +++++++++++++++++++++------
+ backend/app/main.py           |  4 ++++
+ backend/app/outline.py        |  5 +++--
+ backend/app/pipeline.py       |  7 ++++---
+ backend/app/relief.py         | 25 +++++++++++++++++--------
+ backend/tests/test_photo3d.py | 24 ++++++++++++++++++++++++
+ 7 files changed, 101 insertions(+), 28 deletions(-)
+=== 16ff32e 2026-11-05 08:33:51 +0200
+гърба на предмета
+
+
+ backend/app/photo3d.py | 39 +++++++++++++++++++++++++--------------
+ backend/app/relief.py  |  3 ++-
+ 2 files changed, 27 insertions(+), 15 deletions(-)
+=== 9eda0f8 2026-11-05 08:35:12 +0200
+update от github с 1 команда
+
+
+ backend/scripts/update.ps1 | 25 +++++++++++++++++++++++++
+ 1 file changed, 25 insertions(+)
+=== 96b00a3 2026-11-05 08:38:04 +0200
+бялото малко по-добро
+
+
+ backend/app/photo3d.py        |  6 ++++--
+ backend/app/pipeline.py       |  7 ++++++-
+ backend/app/texture.py        | 47 +++++++++++++++++++++++++++++++++++++++++--
+ backend/tests/test_photo3d.py | 21 +++++++++++++++++++
+ 4 files changed, 76 insertions(+), 5 deletions(-)
+=== 869cd26 2026-11-05 10:09:53 +0200
+копчетата по-високи
+
+
+ backend/app/photo3d.py        |  2 +-
+ backend/app/relief.py         | 23 +++++++++++++++++++----
+ backend/tests/test_photo3d.py | 18 ++++++++++++++++++
+ 3 files changed, 38 insertions(+), 5 deletions(-)
+=== 29422d1 2026-11-05 10:46:51 +0200
+махнах улея по ръба
+
+
+ backend/app/photo3d.py        | 35 ++++++++++++++++++++++++++++++++---
+ backend/app/relief.py         | 27 ++++++++++++++++++++++-----
+ backend/tests/test_photo3d.py | 21 +++++++++++++++++++++
+ 3 files changed, 75 insertions(+), 8 deletions(-)
+=== bf8ad95 2026-11-05 10:47:05 +0200
+напомняне за размера преди печат
+
+
+ src/app/viewer/[id].tsx | 28 +++++++++++++++++++++++++---
+ src/lib/scans.ts        |  1 +
+ 2 files changed, 26 insertions(+), 3 deletions(-)
+=== d8d845b 2026-11-05 10:47:49 +0200
+fix името на функцията
+
+
+ src/app/viewer/[id].tsx | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+=== 813aad1 2026-11-05 11:02:07 +0200
+по-чисти ръбове
+
+
+ backend/app/photo3d.py | 31 +++++++++++++++++++++++++++++--
+ backend/app/relief.py  |  3 +++
+ 2 files changed, 32 insertions(+), 2 deletions(-)
+=== 2bd3946 2026-11-05 11:15:45 +0200
+релефа от снимката по-добре
+
+
+ backend/app/photo3d.py |  4 ++--
+ backend/app/relief.py  | 25 ++++++++++++++++++++++++-
+ 2 files changed, 26 insertions(+), 3 deletions(-)
+=== 39e94bc 2026-11-05 11:16:54 +0200
+fix височината от кос кадър
+
+
+ backend/app/relief.py | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+=== 967e9da 2026-11-05 11:18:28 +0200
+видеото пак пробва камерите
+
+
+ backend/app/ai.py             | 11 ++++++++---
+ backend/tests/test_photo3d.py | 21 +++++++++++++++++++++
+ 2 files changed, 29 insertions(+), 3 deletions(-)
+=== 004a091 2026-11-05 11:50:55 +0200
+цветове при жълта лампа
+
+
+ backend/app/texture.py | 8 ++++----
+ 1 file changed, 4 insertions(+), 4 deletions(-)
+=== 3703e1f 2026-11-05 12:51:44 +0200
+moge-2 детайли
+
+
+ backend/app/photo3d.py                             |   4 +-
+ backend/app/relief.py                              | 106 ++++++++++++++++++---
+ backend/scripts/models.ps1                         |   4 +
+ backend/tests/test_photo3d.py                      |  19 ++++
+ ...270\321\206\320\265\320\275\320\267\320\270.md" |   1 +
+ 5 files changed, 121 insertions(+), 13 deletions(-)
+=== b8a6208 2026-11-05 12:59:58 +0200
+прави страни най-накрая
+
+
+ README.md                     |  6 ++---
+ backend/app/photo3d.py        | 53 +++++++++++++++++++++++++++++++++++++++++--
+ backend/tests/test_photo3d.py | 24 ++++++++++++++++++++
+ 3 files changed, 78 insertions(+), 5 deletions(-)
+=== 3f77cae 2026-11-05 15:05:13 +0200
+дебелината от очертанията
+
+
+ backend/app/ai.py             | 41 ++++++++++++++++++++++-
+ backend/app/photo3d.py        | 76 ++++++++++++++++++++++++++++++++++++++-----
+ backend/app/segment.py        | 48 +++++++++++++++++++++++++++
+ backend/app/single3d.py       |  7 ++--
+ backend/tests/test_photo3d.py | 66 +++++++++++++++++++++++++++++++++++++
+ 5 files changed, 226 insertions(+), 12 deletions(-)
+=== 650390b 2026-11-05 15:15:15 +0200
+лог за дебелината
+
+
+ backend/app/ai.py | 5 +++--
+ 1 file changed, 3 insertions(+), 2 deletions(-)
+=== 7e8b964 2026-11-05 15:54:53 +0200
+плоски предмети оправени
+
+
+ backend/app/photo3d.py        | 65 +++++++++++++++++++++++++++++++++++++------
+ backend/tests/test_photo3d.py | 48 ++++++++++++++++++++++++++++++++
+ 2 files changed, 105 insertions(+), 8 deletions(-)
+=== 90d6af4 2026-11-05 16:22:45 +0200
+плоски пак
+
+
+ backend/app/photo3d.py        | 76 ++++++++++++++++++++++++++++++++++++++++---
+ backend/tests/test_photo3d.py | 41 +++++++++++++++++++++++
+ 2 files changed, 112 insertions(+), 5 deletions(-)
+=== 185bfea 2026-11-05 18:08:28 +0200
+височините от видеото
+
+
+ backend/app/ai.py             |  15 ++-
+ backend/app/photo3d.py        | 174 ++++++++++++++++++++++++++++++++--
+ backend/app/pipeline.py       |   8 ++
+ backend/app/sideview.py       | 215 ++++++++++++++++++++++++++++++++++++++++++
+ backend/tests/test_photo3d.py | 143 ++++++++++++++++++++++++++++
+ 5 files changed, 544 insertions(+), 11 deletions(-)
+=== 2eb726f 2026-11-05 21:33:37 +0200
+ai до 8 мин
+
+
+ backend/app/ai.py | 3 ++-
+ src/lib/prefs.ts  | 2 +-
+ 2 files changed, 3 insertions(+), 2 deletions(-)
+=== ec526c0 2026-11-05 22:44:43 +0200
+много неща за плоските предмети
+
+
+ backend/app/photo3d.py                             | 391 ++++++++++++++++++---
+ backend/app/pipeline.py                            | 109 +++---
+ backend/app/sideview.py                            | 175 ++++++++-
+ backend/app/texture.py                             |  74 ++++
+ backend/tests/test_photo3d.py                      | 204 +++++++++++
+ ...200\320\276\320\265\320\272\321\202\320\260.md" |   7 +-
+ src/app/capture.tsx                                |  19 +-
+ 7 files changed, 877 insertions(+), 102 deletions(-)
+=== 5e6eb1b 2026-11-05 23:27:09 +0200
+без пукнатини + бутон без цветове
+
+
+ backend/app/ai.py                  |  3 +++
+ backend/app/mesh.py                | 23 +++++++++++++++++++++++
+ backend/app/texture.py             | 18 ++++++++++++++----
+ backend/tests/test_photo3d.py      | 19 +++++++++++++++++++
+ src/app/community/[id].tsx         |  5 ++++-
+ src/app/viewer/[id].tsx            | 18 ++++++++++++++++--
+ src/components/FullscreenModel.tsx |  7 +++++--
+ src/components/ModelView.tsx       | 29 ++++++++++++++++++++++++++---
+ 8 files changed, 110 insertions(+), 12 deletions(-)
+=== e8e2dd9 2026-11-05 23:56:59 +0200
+гърба без ръката
+
+
+ backend/app/ai.py       |  2 +-
+ backend/app/photo3d.py  | 36 +++++++++++++++++++++++++++---------
+ backend/app/pipeline.py |  7 +++++--
+ 3 files changed, 33 insertions(+), 12 deletions(-)
+=== 7a42875 2026-11-06 10:38:08 +0200
+фикс памет
+
+
+ backend/app/ai.py      | 4 +++-
+ backend/app/mesh.py    | 5 ++++-
+ backend/app/photo3d.py | 6 ++++--
+ 3 files changed, 11 insertions(+), 4 deletions(-)
+=== eb62486 2026-11-06 10:50:50 +0200
+ai първо разпознава предмета
+
+
+ backend/app/ai.py                                  |  12 +-
+ backend/app/kind.py                                | 149 +++++++++++++++++++++
+ backend/app/photo3d.py                             |  42 +++++-
+ backend/app/single3d.py                            |  10 +-
+ backend/scripts/models.ps1                         |   7 +
+ backend/tests/test_photo3d.py                      |  42 ++++++
+ ...270\321\206\320\265\320\275\320\267\320\270.md" |   1 +
+ ...200\320\276\320\265\320\272\321\202\320\260.md" |   4 +-
+ 8 files changed, 260 insertions(+), 7 deletions(-)
+=== 9e6a192 2026-11-06 13:25:03 +0200
+фигурата с детайл пак
+
+
+ backend/app/mesh.py    | 38 +++++++++++++++++++++++++++++++++-----
+ backend/app/texture.py | 13 +++----------
+ 2 files changed, 36 insertions(+), 15 deletions(-)
+=== 8d5d9f6 2026-11-06 13:53:07 +0200
+дупките по фигурата затворени
+
+
+ backend/app/ai.py             |   8 +++-
+ backend/app/mesh.py           | 104 ++++++++++++++++++++++++++++++++++++++++++
+ backend/tests/test_photo3d.py |  18 ++++++++
+ 3 files changed, 128 insertions(+), 2 deletions(-)
+=== a1e1c7a 2026-11-06 15:12:24 +0200
+trellis онлайн (опит)
+
+
+ backend/app/accounts.py                            |   3 +-
+ backend/app/ai.py                                  | 109 ++++++++++++++++++++-
+ backend/app/online3d.py                            |  69 +++++++++++++
+ backend/requirements.txt                           |   2 +
+ ...270\321\206\320\265\320\275\320\267\320\270.md" |   2 +
+ 5 files changed, 183 insertions(+), 2 deletions(-)
+=== 376aea0 2026-11-06 15:12:40 +0200
+лимит за онлайн модела
+
+
+ backend/tests/test_photo3d.py | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+=== 8617657 2026-11-06 16:21:22 +0200
+още по trellis
+
+
+ backend/app/online3d.py | 5 +++--
+ 1 file changed, 3 insertions(+), 2 deletions(-)
+=== 0e43f9d 2026-11-06 16:24:21 +0200
+спрях trellis, прави друга фигура
+
+
+ backend/app/ai.py | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+=== 82640d5 2026-11-06 16:27:12 +0200
+памет в /health + рестарт
+
+
+ backend/app/jobs.py | 28 ++++++++++++++++++++++++++++
+ backend/app/main.py | 27 ++++++++++++++++++++++++++-
+ 2 files changed, 54 insertions(+), 1 deletion(-)
+=== e3ef2d0 2026-11-06 17:38:05 +0200
+cad от сканиране с gemini (опит)
+
+
+ backend/app/accounts.py     |   3 +-
+ backend/app/ai.py           |   4 +-
+ backend/app/cadfit.py       | 309 ++++++++++++++++++++++++++++++++++++++++++++
+ backend/app/jobs.py         |   6 +-
+ backend/app/main.py         |  30 +++++
+ src/app/processing/[id].tsx |  26 +++-
+ src/app/viewer/[id].tsx     |  72 +++++++++++
+ src/lib/api.ts              |   5 +-
+ src/lib/prefs.ts            |   1 +
+ src/lib/scans.ts            |   1 +
+ 10 files changed, 447 insertions(+), 10 deletions(-)
+=== a645193 2026-11-06 17:38:27 +0200
+лиценз gemini
+
+
+ "docs/\320\273\320\270\321\206\320\265\320\275\320\267\320\270.md" | 1 +
+ 1 file changed, 1 insertion(+)
+=== 077006b 2026-11-06 17:43:13 +0200
+gemini retry
+
+
+ backend/app/cadfit.py | 34 ++++++++++++++++++++++++++--------
+ 1 file changed, 26 insertions(+), 8 deletions(-)
+=== a24c3ac 2026-11-06 17:58:01 +0200
+точна част - първи вариант
+
+
+ src/lib/importPhoto.ts | 51 --------------------------------------------------
+ 1 file changed, 51 deletions(-)
+=== a774889 2026-11-06 17:58:12 +0200
+точна част екрана
+
+
+ backend/app/ai.py           |   2 +-
+ backend/app/cadfit.py       | 170 ++++++++++++++++++++++++++++++++++++-----
+ backend/app/jobs.py         |   4 +-
+ backend/app/main.py         |  12 ++-
+ src/app/(tabs)/index.tsx    |  14 +++-
+ src/app/_layout.tsx         |   1 +
+ src/app/part.tsx            | 180 ++++++++++++++++++++++++++++++++++++++++++++
+ src/app/processing/[id].tsx |  19 ++++-
+ src/app/viewer/[id].tsx     |   2 +-
+ src/lib/api.ts              |  14 +++-
+ src/lib/prefs.ts            |   1 +
+ src/lib/scans.ts            |   2 +
+ src/lib/startScan.ts        |   8 +-
+ 13 files changed, 391 insertions(+), 38 deletions(-)
+=== 61993ea 2026-11-06 17:58:38 +0200
+описание точна част
+
+
+ ...0\277\321\200\320\276\320\265\320\272\321\202\320\260.md" | 12 +++++++++++-
+ 1 file changed, 11 insertions(+), 1 deletion(-)
+=== b6401d0 2026-11-06 18:28:10 +0200
+точна част от 3 снимки
+
+
+ backend/app/cadfit.py       |  30 ++++++-
+ backend/app/views3d.py      | 196 ++++++++++++++++++++++++++++++++++++++++++++
+ src/app/part.tsx            | 154 +++++++++++++++-------------------
+ src/app/processing/[id].tsx |   8 +-
+ src/lib/prefs.ts            |   2 +-
+ 5 files changed, 293 insertions(+), 97 deletions(-)
+=== b713764 2026-11-06 18:43:53 +0200
+точна част без gemini
+
+
+ backend/app/cadfit.py  | 11 +++++---
+ backend/app/views3d.py | 71 +++++++++++++++++++++++++++++++++++++++++++++++---
+ 2 files changed, 75 insertions(+), 7 deletions(-)
+=== 479476b 2026-11-06 18:56:13 +0200
+точна част с видео
+
+
+ backend/app/jobs.py         |   4 +-
+ backend/app/truesize.py     |  68 +++++++++++++++++++++++++
+ src/app/(tabs)/index.tsx    |   2 +-
+ src/app/capture.tsx         |   8 ++-
+ src/app/part.tsx            | 119 ++++++++------------------------------------
+ src/app/processing/[id].tsx |   6 +--
+ src/lib/prefs.ts            |   2 +-
+ 7 files changed, 104 insertions(+), 105 deletions(-)
+=== 64b515c 2026-11-06 19:39:57 +0200
+проверка на пропорциите
+
+
+ backend/app/jobs.py     |   2 +-
+ backend/app/truesize.py | 126 ++++++++++++++++++++++++++++++++++--------------
+ backend/app/views3d.py  |  79 ++++++++++++++++++++++++++----
+ 3 files changed, 161 insertions(+), 46 deletions(-)
+=== 8d1d0e2 2026-11-06 19:49:22 +0200
+точна част пак от снимки
+
+
+ backend/app/cadfit.py       |  57 ++++++++------------
+ backend/app/main.py         |   2 +-
+ src/app/(tabs)/index.tsx    |   2 +-
+ src/app/part.tsx            | 126 ++++++++++++++++++++++++++++++++++++++------
+ src/app/processing/[id].tsx |  12 +++--
+ src/lib/prefs.ts            |   2 +-
+ 6 files changed, 143 insertions(+), 58 deletions(-)
+=== 4fe4e5a 2026-11-06 21:14:23 +0200
+точна част 6 страни
+
+
+ backend/app/cadfit.py   |   4 +-
+ backend/app/main.py     |   2 +-
+ backend/app/truesize.py |  17 ++++--
+ backend/app/views3d.py  |  69 +++++++++++++++++++++---
+ src/app/part.tsx        | 138 +++++++++++++++++++++++++++++++-----------------
+ 5 files changed, 167 insertions(+), 63 deletions(-)
+=== f0b2b23 2026-11-06 21:14:48 +0200
+без ръка в кадъра
+
+
+ src/app/part.tsx | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+=== fea37c8 2026-11-06 22:17:01 +0200
+върнах версията от 4 ноември
+
+
+ backend/Dockerfile                                 |   20 +-
+ backend/app/accounts.py                            |    6 +-
+ backend/app/ai.py                                  |  334 +-----
+ backend/app/ar.py                                  |   27 -
+ backend/app/cadfit.py                              |  479 --------
+ backend/app/community.py                           |    6 +-
+ backend/app/fuse.py                                |   27 +-
+ backend/app/jobs.py                                |   41 +-
+ backend/app/kind.py                                |  149 ---
+ backend/app/main.py                                |  133 +--
+ backend/app/mesh.py                                |  173 +--
+ backend/app/online3d.py                            |   70 --
+ backend/app/outline.py                             |    7 +-
+ backend/app/parallel.py                            |    4 +-
+ backend/app/photo3d.py                             | 1198 --------------------
+ backend/app/pipeline.py                            |  184 +--
+ backend/app/plans.py                               |   16 +-
+ backend/app/relief.py                              |  438 -------
+ backend/app/segment.py                             |   63 +-
+ backend/app/sideview.py                            |  380 -------
+ backend/app/single3d.py                            |   42 +-
+ backend/app/texture.py                             |  132 +--
+ backend/app/truesize.py                            |  131 ---
+ backend/app/video.py                               |   36 -
+ backend/app/views3d.py                             |  373 ------
+ backend/compose.yaml                               |    2 +-
+ backend/requirements.txt                           |   18 +-
+ backend/scripts/e2e.ps1                            |    8 +-
+ backend/scripts/e2e.sh                             |    6 +-
+ backend/scripts/env.ps1                            |    4 +-
+ backend/scripts/fetch_dataset.sh                   |    4 +-
+ backend/scripts/install-task.ps1                   |   25 +-
+ backend/scripts/models.ps1                         |   23 +-
+ backend/scripts/run-server.ps1                     |    8 +-
+ backend/scripts/setup-windows.ps1                  |   10 +-
+ backend/scripts/stop-server.ps1                    |    8 +-
+ backend/tests/test_accounts.py                     |    5 +-
+ backend/tests/test_api.py                          |    1 -
+ backend/tests/test_photo3d.py                      |  809 -------------
+ .../java/expo/modules/sceneviewer/ArActivity.kt    |   18 +-
+ .../expo/modules/sceneviewer/SceneViewerModule.kt  |    8 +-
+ src/app/(tabs)/index.tsx                           |   43 +-
+ src/app/(tabs)/profile.tsx                         |    5 +-
+ src/app/_layout.tsx                                |    1 -
+ src/app/capture.tsx                                |  177 ++-
+ src/app/community/[id].tsx                         |   12 +-
+ src/app/owner.tsx                                  |   11 +-
+ src/app/part.tsx                                   |  213 ----
+ src/app/pro.tsx                                    |    1 +
+ src/app/processing/[id].tsx                        |  104 +-
+ src/app/viewer/[id].tsx                            |  154 +--
+ src/components/FullscreenModel.tsx                 |    7 +-
+ src/components/ModelView.tsx                       |   29 +-
+ src/components/OrbitGuide.tsx                      |   62 +
+ src/lib/api.ts                                     |   55 +-
+ src/lib/importVideo.ts                             |   14 +-
+ src/lib/prefs.ts                                   |   34 +-
+ src/lib/scans.ts                                   |    4 -
+ src/lib/startScan.ts                               |   13 +-
+ 59 files changed, 545 insertions(+), 5820 deletions(-)
+=== 473b47d 2026-11-07 16:34:18 +0200
+махнах мъртав код
+
+
+ src/app/viewer/[id].tsx     |   1 -
+ src/components/Drawings.tsx | 174 --------------------------------------------
+ src/components/motion.tsx   |  56 +-------------
+ src/components/ui.tsx       |  51 +------------
+ src/lib/dates.ts            |   7 --
+ src/theme.ts                |   1 -
+ 6 files changed, 5 insertions(+), 285 deletions(-)
+=== 44d95de 2026-11-07 23:41:37 +0200
+махнах стандартното сканиране
+
+
+ backend/app/ai.py                                  |   6 +-
+ backend/app/depth.py                               |   2 +-
+ backend/app/jobs.py                                |  72 ++----
+ backend/app/main.py                                |  34 +--
+ backend/app/mesh.py                                |  89 +------
+ backend/app/motion.py                              | 287 +--------------------
+ backend/app/outline.py                             |   3 +-
+ backend/app/pipeline.py                            | 161 +-----------
+ backend/app/plans.py                               |  15 +-
+ backend/app/texture.py                             |   2 +-
+ backend/app/video.py                               |   3 -
+ backend/tests/test_accounts.py                     |   7 +-
+ backend/tests/test_api.py                          |  13 +-
+ backend/tests/test_mesh.py                         |  30 +--
+ backend/tests/test_motion.py                       |  86 +-----
+ ...200\320\276\320\265\320\272\321\202\320\260.md" |   4 +-
+ src/app/(tabs)/index.tsx                           |  32 +--
+ src/app/(tabs)/profile.tsx                         |   1 -
+ src/app/capture.tsx                                | 154 +++--------
+ src/app/processing/[id].tsx                        |  82 +-----
+ src/app/viewer/[id].tsx                            |   6 +-
+ src/components/OrbitGuide.tsx                      |  62 -----
+ src/lib/api.ts                                     |  15 +-
+ src/lib/importVideo.ts                             |  10 +-
+ src/lib/library.ts                                 |   2 +-
+ src/lib/prefs.ts                                   |  34 +--
+ src/lib/scans.ts                                   |   8 +-
+ src/lib/session.ts                                 |   6 +-
+ src/lib/startScan.ts                               |  17 +-
+ 29 files changed, 154 insertions(+), 1089 deletions(-)
+=== 2d0d828 2026-11-07 23:48:58 +0200
+тестове за сливането
+
+
+ backend/app/ai.py          |   3 +-
+ backend/app/fuse.py        | 170 +++++++++++++++++++++++++++++++++------------
+ backend/app/main.py        |  29 ++++++++
+ backend/app/outline.py     |   6 +-
+ backend/app/pipeline.py    |   9 ++-
+ backend/tests/test_fuse.py | 100 +++++++++++++++++++++++++-
+ 6 files changed, 264 insertions(+), 53 deletions(-)
+=== b9a9716 2026-11-08 01:45:33 +0200
+нов ai модел с moge-2
+
+
+ backend/app/ai.py              |  23 +++----
+ backend/app/fuse.py            | 132 ++++++++++++++++++++++++++++++++++++++---
+ backend/app/jobs.py            |   3 +-
+ backend/app/main.py            |   1 +
+ backend/app/normals.py         |  93 +++++++++++++++++++++++++++++
+ backend/app/outline.py         |  31 +++++++++-
+ backend/app/pipeline.py        |   8 ++-
+ backend/scripts/models.ps1     |   4 ++
+ backend/tests/test_accounts.py |   2 +-
+ backend/tests/test_api.py      |   4 +-
+ backend/tests/test_fuse.py     |  29 +++++++++
+ src/app/processing/[id].tsx    |  26 ++++++--
+ src/app/viewer/[id].tsx        |   6 +-
+ src/lib/api.ts                 |   3 +-
+ src/lib/prefs.ts               |   4 ++
+ src/lib/scans.ts               |   1 +
+ 16 files changed, 332 insertions(+), 38 deletions(-)
+=== efdb5e1 2026-11-08 11:17:46 +0200
+дупките остават празни
+
+
+ backend/app/fuse.py        | 15 +++++++++++++++
+ backend/tests/test_fuse.py | 22 ++++++++++++++++++++++
+ 2 files changed, 37 insertions(+)
+=== 03ef90e 2026-11-08 11:57:57 +0200
+по-ясни коса и очи
+
+
+ backend/app/fuse.py | 101 +++++++++++++++++++++++++++++++++++++++++++++++++---
+ 1 file changed, 97 insertions(+), 4 deletions(-)
+=== a8aed30 2026-11-08 12:22:51 +0200
+апа само с ai модела
+
+
+ src/app/processing/[id].tsx | 22 ++++------------------
+ src/lib/api.ts              |  2 +-
+ src/lib/scans.ts            |  1 -
+ 3 files changed, 5 insertions(+), 20 deletions(-)
+=== 4377a6a 2026-11-08 12:52:12 +0200
+по-бързо с 2 мин
+
+
+ backend/app/ai.py      |  3 +-
+ backend/app/fuse.py    | 74 ++++++++++++++++++++++++++++++++++++++++++--------
+ backend/app/main.py    |  1 +
+ backend/app/normals.py | 11 ++++++--
+ backend/app/outline.py |  9 +++---
+ 5 files changed, 79 insertions(+), 19 deletions(-)
+=== 8762892 2026-11-08 14:10:37 +0200
+сливането като преди + детайла
+
+
+ backend/app/fuse.py         | 76 ++++++++++++++++++++++++++++++++-------------
+ backend/app/normals.py      |  4 +--
+ src/app/processing/[id].tsx | 18 +++++------
+ src/lib/prefs.ts            |  2 +-
+ 4 files changed, 66 insertions(+), 34 deletions(-)
+=== 7a7b04a 2026-11-08 15:18:30 +0200
+depth anything 3 за лъскавите
+
+
+ backend/app/ai.py                                  |   2 +-
+ backend/app/fuse.py                                |  55 ++++++--
+ backend/app/main.py                                |   1 +
+ backend/app/outline.py                             |  33 ++++-
+ backend/app/pipeline.py                            |   5 +-
+ backend/app/rescue.py                              | 143 +++++++++++++++++++++
+ backend/requirements.txt                           |   5 +
+ backend/scripts/models.ps1                         |  27 ++++
+ backend/tests/test_fuse.py                         |  18 +++
+ ...270\321\206\320\265\320\275\320\267\320\270.md" |   1 +
+ src/app/processing/[id].tsx                        |   2 +
+ 11 files changed, 276 insertions(+), 16 deletions(-)
+=== 52d103d 2026-11-08 15:36:22 +0200
+админ тестовете не броят в лимита
+
+
+ backend/app/jobs.py       | 12 +++++++-----
+ backend/app/main.py       |  2 +-
+ backend/tests/test_api.py | 11 +++++++++++
+ 3 files changed, 19 insertions(+), 6 deletions(-)
+=== 6ee88f0 2026-11-08 16:12:42 +0200
+fix da3 torch
+
+
+ backend/app/rescue.py    | 54 ++++++++++++++++++++++++++++++++++++++++++++++++
+ backend/requirements.txt |  5 ++---
+ 2 files changed, 56 insertions(+), 3 deletions(-)
+=== 6adcf5a 2026-11-08 18:03:21 +0200
+стъклото и чашата (опит)
+
+
+ backend/app/fuse.py | 39 ++++++++++++++++++++++++++++++++++-----
+ 1 file changed, 34 insertions(+), 5 deletions(-)
+=== 800f58f 2026-11-08 19:23:30 +0200
+върнах тежестта, фродо стана по-зле
+
+
+ backend/app/fuse.py | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+=== 6d212e3 2026-11-08 20:20:33 +0200
+върнах по-добрия модел
+
+
+ backend/app/ai.py                                  |  31 +-
+ backend/app/depth.py                               |   2 +-
+ backend/app/fuse.py                                | 562 ++-------------------
+ backend/app/jobs.py                                |  85 +++-
+ backend/app/main.py                                |  66 +--
+ backend/app/mesh.py                                |  89 +++-
+ backend/app/motion.py                              | 287 ++++++++++-
+ backend/app/normals.py                             |  98 ----
+ backend/app/outline.py                             |  64 +--
+ backend/app/pipeline.py                            | 173 ++++++-
+ backend/app/plans.py                               |  15 +-
+ backend/app/rescue.py                              | 197 --------
+ backend/app/texture.py                             |   2 +-
+ backend/app/video.py                               |   3 +
+ backend/requirements.txt                           |   4 -
+ backend/scripts/models.ps1                         |  31 --
+ backend/tests/test_accounts.py                     |   7 +-
+ backend/tests/test_api.py                          |  24 +-
+ backend/tests/test_fuse.py                         | 169 +------
+ backend/tests/test_mesh.py                         |  30 +-
+ backend/tests/test_motion.py                       |  86 +++-
+ ...270\321\206\320\265\320\275\320\267\320\270.md" |   1 -
+ ...200\320\276\320\265\320\272\321\202\320\260.md" |   4 +-
+ src/app/(tabs)/index.tsx                           |  32 +-
+ src/app/(tabs)/profile.tsx                         |   1 +
+ src/app/capture.tsx                                | 154 ++++--
+ src/app/processing/[id].tsx                        | 102 +++-
+ src/app/viewer/[id].tsx                            |   8 +-
+ src/components/OrbitGuide.tsx                      |  62 +++
+ src/lib/api.ts                                     |  16 +-
+ src/lib/importVideo.ts                             |  10 +-
+ src/lib/library.ts                                 |   2 +-
+ src/lib/prefs.ts                                   |  38 +-
+ src/lib/scans.ts                                   |   8 +-
+ src/lib/session.ts                                 |   6 +-
+ src/lib/startScan.ts                               |  17 +-
+ 36 files changed, 1176 insertions(+), 1310 deletions(-)
+=== 0c66038 2026-11-09 00:38:57 +0200
+инженерен режим сървър
+
+
+ backend/app/ai.py          |  18 +-
+ backend/app/cad_check.py   | 182 +++++++++++
+ backend/app/cad_claude.py  | 164 ++++++++++
+ backend/app/cad_local.py   | 796 +++++++++++++++++++++++++++++++++++++++++++++
+ backend/app/engineer.py    | 120 +++++++
+ backend/app/jobs.py        |   6 +-
+ backend/app/main.py        |  65 +++-
+ backend/requirements.txt   |   2 +
+ backend/scripts/update.ps1 |   6 +
+ backend/tests/test_api.py  |  33 ++
+ backend/tests/test_cad.py  |  78 +++++
+ 11 files changed, 1457 insertions(+), 13 deletions(-)
+=== 57124aa 2026-11-09 00:46:33 +0200
+инженерен режим апп
+
+
+ src/app/(tabs)/index.tsx    |   2 +
+ src/app/_layout.tsx         |   1 +
+ src/app/engineer.tsx        | 598 ++++++++++++++++++++++++++++++++++++++++++++
+ src/app/processing/[id].tsx |  47 +++-
+ src/app/viewer/[id].tsx     |   7 +
+ src/components/CadPanel.tsx | 150 +++++++++++
+ src/lib/api.ts              |  43 +++-
+ src/lib/prefs.ts            |   1 +
+ src/lib/scans.ts            |   3 +-
+ src/lib/session.ts          |   2 +-
+ src/lib/startScan.ts        |   8 +-
+ 11 files changed, 852 insertions(+), 10 deletions(-)
+=== 5db5d2a 2026-11-09 17:05:28 +0200
+по-ясна грешка 422
+
+
+ src/lib/api.ts | 11 +++++++++--
+ 1 file changed, 9 insertions(+), 2 deletions(-)
+=== 33e4008 2026-11-09 17:27:03 +0200
+снимките с еднакъв размер
+
+
+ backend/app/engineer.py   | 25 ++++++++++++++++++++++---
+ backend/tests/test_api.py | 14 ++++++++++++++
+ 2 files changed, 36 insertions(+), 3 deletions(-)
+=== 08dbe8c 2026-11-10 23:07:12 +0200
+фенерче
+
+
+ src/app/engineer.tsx | 18 ++++++++++++++++++
+ 1 file changed, 18 insertions(+)
+=== f8d23b7 2026-11-10 23:46:21 +0200
+махнах стария инженерен режим, не работеше
+
+
+ backend/app/ai.py           |  18 +-
+ backend/app/cad_check.py    | 182 ----------
+ backend/app/cad_claude.py   | 164 ---------
+ backend/app/cad_local.py    | 796 --------------------------------------------
+ backend/app/engineer.py     | 139 --------
+ backend/app/jobs.py         |   6 +-
+ backend/app/main.py         |  65 +---
+ backend/tests/test_api.py   |  47 ---
+ backend/tests/test_cad.py   |  78 -----
+ src/app/(tabs)/index.tsx    |   2 -
+ src/app/_layout.tsx         |   1 -
+ src/app/engineer.tsx        | 616 ----------------------------------
+ src/app/processing/[id].tsx |  47 +--
+ src/app/viewer/[id].tsx     |   7 -
+ src/components/CadPanel.tsx | 150 ---------
+ src/lib/api.ts              |  43 +--
+ src/lib/prefs.ts            |   1 -
+ src/lib/scans.ts            |   3 +-
+ src/lib/session.ts          |   2 +-
+ src/lib/startScan.ts        |   8 +-
+ 20 files changed, 23 insertions(+), 2352 deletions(-)
+=== 556ecbd 2026-11-11 00:19:41 +0200
+мерене по указания (сървър)
+
+
+ backend/app/cad/__init__.py     |   9 +
+ backend/app/cad/assemble.py     | 288 ++++++++++++++++++++++++
+ backend/app/cad/build.py        | 390 ++++++++++++++++++++++++++++++++
+ backend/app/cad/design.py       | 485 ++++++++++++++++++++++++++++++++++++++++
+ backend/app/cad/fit.py          | 314 ++++++++++++++++++++++++++
+ backend/app/cad/render.py       | 422 ++++++++++++++++++++++++++++++++++
+ backend/app/cad/service.py      | 259 +++++++++++++++++++++
+ backend/app/cad/vision.py       | 204 +++++++++++++++++
+ backend/app/main.py             |  96 ++++++++
+ backend/requirements.txt        |   2 +-
+ backend/tests/cad_photos.py     |  61 +++++
+ backend/tests/test_cad_api.py   | 114 ++++++++++
+ backend/tests/test_cad_build.py |  90 ++++++++
+ backend/tests/test_cad_read.py  |  88 ++++++++
+ 14 files changed, 2821 insertions(+), 1 deletion(-)
+=== 33ac36e 2026-11-11 00:22:18 +0200
+преглед преди мерките
+
+
+ backend/app/cad/assemble.py | 14 ++++++++++++++
+ backend/app/cad/render.py   | 12 +++++++++---
+ backend/app/cad/service.py  | 34 +++++++++++++++++++++++++++++++++-
+ backend/app/main.py         |  8 ++++++++
+ 4 files changed, 64 insertions(+), 4 deletions(-)
+=== 7cac3dd 2026-11-11 00:30:37 +0200
+мерене по указания (апп)
+
+
+ src/app/(tabs)/index.tsx        |   4 +-
+ src/app/_layout.tsx             |   1 +
+ src/app/engineer.tsx            | 364 ++++++++++++++++++++++++++++++++++++++
+ src/app/processing/[id].tsx     |   2 +-
+ src/app/viewer/[id].tsx         |  13 +-
+ src/components/cad/CadPanel.tsx |  95 ++++++++++
+ src/components/cad/Measure.tsx  | 111 ++++++++++++
+ src/components/cad/Review.tsx   | 374 ++++++++++++++++++++++++++++++++++++++++
+ src/components/cad/Shoot.tsx    | 276 +++++++++++++++++++++++++++++
+ src/components/cad/useLevel.ts  |  35 ++++
+ src/lib/api.ts                  |  92 +++++++++-
+ src/lib/prefs.ts                |   6 +
+ src/lib/scans.ts                |   5 +-
+ src/lib/startScan.ts            |  15 +-
+ 14 files changed, 1378 insertions(+), 15 deletions(-)
+=== 62b3690 2026-11-11 00:44:43 +0200
+по сигурно и по добър чертеж
+
+
+ backend/app/cad/assemble.py    |  18 ++++
+ backend/app/cad/design.py      |   6 +-
+ backend/app/cad/fit.py         |  16 +++-
+ backend/app/cad/render.py      | 209 +++++++++++++++++++++++++++--------------
+ backend/tests/test_cad_read.py |  26 +++++
+ 5 files changed, 200 insertions(+), 75 deletions(-)
+=== 440074e 2026-11-11 00:47:38 +0200
+прегледа се зарежда наново
+
+
+ src/app/engineer.tsx          | 59 ++++++++++++++++++++++++++++++++++---------
+ src/app/viewer/[id].tsx       | 18 +++++++++++--
+ src/components/cad/Review.tsx |  4 +--
+ 3 files changed, 65 insertions(+), 16 deletions(-)
+=== 6365840 2026-11-11 00:48:31 +0200
+мерките остават
+
+
+ src/app/engineer.tsx | 7 ++++++-
+ 1 file changed, 6 insertions(+), 1 deletion(-)
+=== a31fb30 2026-11-11 10:11:58 +0200
+снимки от всички страни
+
+
+ backend/app/cad/__init__.py      |   6 +-
+ backend/app/cad/assemble.py      | 127 +++++---
+ backend/app/cad/build.py         |  26 +-
+ backend/app/cad/design.py        |  17 +-
+ backend/app/cad/fit.py           | 125 ++++++--
+ backend/app/cad/photos.py        | 615 +++++++++++++++++++++++++++++++++++++++
+ backend/app/cad/render.py        | 255 ++++++++++------
+ backend/app/cad/service.py       | 218 +++++++++-----
+ backend/app/cad/vision.py        | 101 ++-----
+ backend/app/main.py              |  32 +-
+ backend/tests/cad_photos.py      |  53 ++++
+ backend/tests/test_cad_api.py    |  52 +++-
+ backend/tests/test_cad_read.py   | 194 ++++++------
+ src/app/engineer.tsx             | 269 ++++++++++-------
+ src/components/cad/CadPanel.tsx  |  22 +-
+ src/components/cad/Measure.tsx   |  19 +-
+ src/components/cad/Photos.tsx    |  89 ++++++
+ src/components/cad/Review.tsx    |  34 ++-
+ src/components/cad/Shoot.tsx     |  69 +++--
+ src/components/cad/ShotGuide.tsx | 155 ++++++++++
+ src/lib/api.ts                   |  37 ++-
+ 21 files changed, 1940 insertions(+), 575 deletions(-)
+=== 2c03859 2026-11-11 10:48:52 +0200
+четене на истински снимки
+
+
+ backend/app/cad/photos.py      | 51 +++++++++++++++++++++++++++++++-----------
+ backend/tests/test_cad_read.py | 11 +++++----
+ 2 files changed, 45 insertions(+), 17 deletions(-)
+=== a04e5ca 2026-11-11 11:38:38 +0200
+заоблени ъгли + отвори
+
+
+ backend/app/cad/assemble.py |  4 +++-
+ backend/app/cad/fit.py      | 32 +++++++++++++++++++++++------
+ backend/app/cad/photos.py   | 49 +++++++++++++++++++++++++++++++++++++++++----
+ backend/app/cad/vision.py   | 37 ++++++++++++++++++++++++++++++++--
+ 4 files changed, 109 insertions(+), 13 deletions(-)
+=== 63dc2aa 2026-11-11 12:17:17 +0200
+капачка и тяло отделно
+
+
+ backend/app/cad/assemble.py |  4 +-
+ backend/app/cad/build.py    | 41 ++++++++++++++++----
+ backend/app/cad/design.py   | 17 +++++++++
+ backend/app/cad/photos.py   | 92 ++++++++++++++++++++++++++++++++++++++++++---
+ backend/app/cad/render.py   | 19 ++++++++++
+ backend/app/cad/service.py  | 48 +++++++++++++++++++++++
+ backend/app/cad/vision.py   | 40 +++++++++++++++++++-
+ src/lib/api.ts              |  2 +-
+ 8 files changed, 248 insertions(+), 15 deletions(-)
+=== 3e1a605 2026-11-11 12:27:01 +0200
+тесен край
+
+
+ backend/app/cad/assemble.py |  2 ++
+ backend/app/cad/build.py    | 13 ++++++--
+ backend/app/cad/design.py   | 29 +++++++++++++----
+ backend/app/cad/fit.py      | 79 +++++++++++++++++++++++++++++++++++++++++++--
+ backend/app/cad/render.py   | 19 ++++++-----
+ backend/app/cad/service.py  | 19 +++++++----
+ 6 files changed, 135 insertions(+), 26 deletions(-)
+=== f753806 2026-11-11 14:16:55 +0200
+заоблени страни
+
+
+ backend/app/cad/fit.py     |  5 +----
+ backend/app/cad/service.py | 44 ++++++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 45 insertions(+), 4 deletions(-)
+=== b9c1129 2026-11-11 14:23:56 +0200
+тесния край по тънък
+
+
+ backend/app/cad/assemble.py | 39 ++++++++++++++++++++++++++-------------
+ 1 file changed, 26 insertions(+), 13 deletions(-)
+=== f5b3ec4 2026-11-11 15:36:39 +0200
+по-добре от сканирането
+
+
+ backend/app/cad/assemble.py |  8 +++--
+ backend/app/cad/photos.py   | 16 +++++-----
+ backend/app/cad/service.py  | 76 +++++++++++++++++++++++++++++++++++++++++++--
+ 3 files changed, 86 insertions(+), 14 deletions(-)
+=== 6fae29e 2026-11-11 16:36:14 +0200
+fix предмет сочи напред
+
+
+ backend/app/cad/assemble.py    | 19 ++++++++++--
+ backend/app/cad/fit.py         |  9 ++++--
+ backend/app/cad/photos.py      | 50 ++++++++++++++++++++++++++++++--
+ backend/app/cad/service.py     | 66 +++++++++++++++++++++++-------------------
+ backend/app/cad/vision.py      | 15 ++++++++--
+ backend/tests/cad_photos.py    | 10 +++++--
+ backend/tests/test_cad_read.py | 21 ++++++++++++--
+ 7 files changed, 146 insertions(+), 44 deletions(-)
+=== 6b21b62 2026-11-11 16:58:40 +0200
+модела като прегледа
+
+
+ backend/app/cad/build.py      | 35 +++++++++++++++++++++--------------
+ backend/app/cad/service.py    | 10 ++++++++--
+ backend/app/main.py           |  9 ++++++++-
+ backend/tests/test_cad_api.py | 24 +++++++++++++++++++++++-
+ 4 files changed, 60 insertions(+), 18 deletions(-)
+=== 76427d2 2026-11-11 17:43:09 +0200
+още по вида
+
+
+ backend/app/cad/build.py        | 10 +++++---
+ backend/app/cad/service.py      | 56 +++++++++++++++++++++++++++++++++--------
+ backend/app/main.py             |  2 ++
+ backend/app/render.py           |  5 +++-
+ backend/tests/test_cad_api.py   | 25 ++++++++++++++----
+ backend/tests/test_cad_build.py | 40 +++++++++++++++++++++++++++++
+ src/app/engineer.tsx            |  3 +--
+ src/app/viewer/[id].tsx         | 15 +++++++----
+ src/lib/scans.ts                |  5 +++-
+ 9 files changed, 133 insertions(+), 28 deletions(-)
+=== 224387d 2026-11-11 19:14:57 +0200
+разпознаване + докосване
+
+
+ backend/app/cad/service.py      | 131 +++++++++++++++++++++++++
+ backend/app/cad/vision.py       | 206 ++++++++++++++++++++++++++++++++++++++--
+ backend/app/main.py             |  48 +++++++++-
+ backend/tests/test_cad_api.py   |  59 +++++++++++-
+ backend/tests/test_cad_sam.py   |  68 +++++++++++++
+ src/app/engineer.tsx            |  55 +++++++++--
+ src/components/cad/Outlines.tsx | 187 ++++++++++++++++++++++++++++++++++++
+ src/lib/api.ts                  |   6 ++
+ 8 files changed, 738 insertions(+), 22 deletions(-)
+=== 0e03135 2026-11-12 00:12:40 +0200
+краища и мярка 0
+
+
+ backend/app/cad/assemble.py     |  66 +++++++++++++-----------
+ backend/app/cad/build.py        |  59 +++++++++++++++++++++-
+ backend/app/cad/design.py       |  73 ++++++++++++++++++++++++---
+ backend/app/cad/fit.py          | 109 ++++++++++++++++++++++++++++++++++++++++
+ backend/app/cad/photos.py       |  82 +++++++++++++++++++++++++-----
+ backend/app/cad/service.py      |  52 ++++++++++++++-----
+ backend/app/cad/vision.py       |  65 ++++++++++++++++++++----
+ backend/app/main.py             |   5 +-
+ backend/tests/test_cad_api.py   |  35 +++++++++++++
+ backend/tests/test_cad_build.py |  94 ++++++++++++++++++++++++++++++++++
+ backend/tests/test_cad_read.py  |  38 ++++++++++++++
+ src/app/engineer.tsx            |  79 ++++++++++++++++++++++-------
+ src/components/cad/Measure.tsx  |  21 +++++---
+ src/components/cad/Photos.tsx   |  11 ++--
+ src/components/cad/Shoot.tsx    |   6 ++-
+ src/lib/api.ts                  |   7 +--
+ 16 files changed, 691 insertions(+), 111 deletions(-)
+=== a1261d6 2026-11-12 10:15:23 +0200
+висок предмет отблизо
+
+
+ backend/app/cad/assemble.py     | 131 ++++++++++++++++++++++++++++++++++------
+ backend/app/cad/photos.py       | 102 +++++++++++++++++++++++++++----
+ backend/tests/test_cad_build.py |  19 ++++++
+ backend/tests/test_cad_read.py  |  25 +++++++-
+ 4 files changed, 247 insertions(+), 30 deletions(-)
+=== cec7525 2026-11-12 11:20:38 +0200
+флашката щепсел
+
+
+ backend/app/cad/fit.py          | 15 +++++++++++++--
+ backend/tests/test_cad_build.py | 23 +++++++++++++++++++++++
+ 2 files changed, 36 insertions(+), 2 deletions(-)
+=== 3bdf421 2026-11-12 12:43:28 +0200
+флашката пак
+
+
+ backend/app/cad/assemble.py     |  3 +-
+ backend/app/cad/fit.py          | 33 ++++++++++++++++++----
+ backend/app/cad/photos.py       | 29 +++++++++++++++++++
+ backend/app/cad/service.py      | 62 +++++++++++++++++++++++++++++++++++++++--
+ backend/tests/test_cad_build.py | 24 ++++++++++++++++
+ 5 files changed, 141 insertions(+), 10 deletions(-)
+=== 201c47c 2026-11-12 14:58:47 +0200
+радиуса сам се свива
+
+
+ backend/app/cad/assemble.py     |   2 +
+ backend/app/cad/build.py        |   9 +-
+ backend/app/cad/design.py       | 247 +++++++++++++++++++++++++++++++++++++---
+ backend/app/cad/render.py       |  26 +----
+ backend/app/cad/service.py      |   3 +-
+ backend/tests/test_cad_build.py |  44 +++++++
+ src/components/cad/CadPanel.tsx |   1 +
+ src/lib/api.ts                  |   1 +
+ 8 files changed, 288 insertions(+), 45 deletions(-)
+=== 93956d9 2026-11-12 15:30:34 +0200
+fix заоблянето
+
+
+ backend/app/cad/build.py        | 51 +++++++++++++++++++++++++++++++++--------
+ backend/app/cad/design.py       |  9 ++++----
+ backend/app/cad/service.py      |  1 +
+ backend/tests/test_cad_build.py | 19 +++++++++++++++
+ 4 files changed, 67 insertions(+), 13 deletions(-)
+=== 43d456d 2026-11-12 16:41:48 +0200
+куката и ключа
+
+
+ backend/app/cad/assemble.py     |   6 +-
+ backend/app/cad/build.py        |  37 +++++++++++++
+ backend/app/cad/design.py       |   2 +
+ backend/app/cad/fit.py          | 120 +++++++++++++++++++++++++++++++++++++---
+ backend/app/cad/photos.py       |   4 +-
+ backend/app/cad/render.py       |   3 +
+ backend/app/cad/vision.py       |  59 +++++++++++++++++++-
+ backend/tests/test_cad_build.py |  41 ++++++++++++++
+ backend/tests/test_cad_read.py  |  25 +++++++++
+ 9 files changed, 284 insertions(+), 13 deletions(-)
+=== c324452 2026-11-12 19:37:13 +0200
+точилката
+
+
+ backend/app/cad/assemble.py     |  64 ++++++++++++++++--
+ backend/app/cad/build.py        |  14 ++++
+ backend/app/cad/design.py       |   6 +-
+ backend/app/cad/fit.py          | 140 +++++++++++++++++++++++++++++++++++++++-
+ backend/app/cad/photos.py       | 132 +++++++++++++++++++++++++++++++++++--
+ backend/app/cad/render.py       |  34 +++++++---
+ backend/app/cad/service.py      |   4 +-
+ backend/app/cad/vision.py       |   9 ++-
+ backend/tests/test_cad_build.py |  77 ++++++++++++++++++++++
+ src/components/cad/Review.tsx   |   6 +-
+ src/lib/api.ts                  |   2 +-
+ 11 files changed, 460 insertions(+), 28 deletions(-)
+=== 7804183 2026-11-12 20:16:03 +0200
+fix грешка 500 с отвора
+
+
+ backend/app/cad/build.py        |  8 +++++-
+ backend/app/cad/render.py       | 62 +++++++++++++++++++++++++++++----------
+ backend/app/cad/service.py      | 26 +++++++++++++++++
+ backend/app/main.py             | 15 ++++++++++
+ backend/tests/test_cad_api.py   |  4 +++
+ backend/tests/test_cad_build.py | 38 ++++++++++++++++++++++++
+ src/components/cad/Review.tsx   | 64 ++++++++++++++++++++++++++++++++++++++---
+ src/lib/api.ts                  |  3 ++
+ 8 files changed, 200 insertions(+), 20 deletions(-)
+=== 21fa8c5 2026-11-12 20:16:26 +0200
+lint
+
+
+ backend/app/cad/build.py | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+=== 0eec266 2026-11-12 23:03:09 +0200
+задната част на флашката
+
+
+ backend/app/cad/build.py        | 54 +++++++++++++++++++++++++--
+ backend/app/cad/design.py       | 56 ++++++++++++++++++++++++++++
+ backend/app/cad/fit.py          |  8 +++-
+ backend/app/cad/photos.py       | 21 +++++++++--
+ backend/app/cad/render.py       | 30 ++++++++++++++-
+ backend/app/cad/vision.py       | 21 +++++++++++
+ backend/tests/test_cad_build.py | 82 +++++++++++++++++++++++++++++++++++++++++
+ 7 files changed, 261 insertions(+), 11 deletions(-)
+=== d1224df 2026-11-13 16:46:02 +0200
+химикалка кръгла
+
+
+ backend/app/cad/build.py        |  43 ++++++++++++-
+ backend/app/cad/design.py       |  24 ++++++-
+ backend/app/cad/fit.py          |  45 +++++++++++++
+ backend/app/cad/service.py      |   8 ++-
+ backend/app/cad/vision.py       |  47 ++++++++++++++
+ backend/tests/test_cad_build.py |  57 +++++++++++++++++
+ src/components/cad/Outlines.tsx |  50 ++++++++-------
+ src/components/cad/Review.tsx   |  26 +++-----
+ src/components/cad/ZoomTap.tsx  | 137 ++++++++++++++++++++++++++++++++++++++++
+ src/lib/lib.test.ts             |  17 +++++
+ src/lib/zoom.ts                 |  25 ++++++++
+ 11 files changed, 435 insertions(+), 44 deletions(-)
+=== da2777e 2026-11-13 16:46:15 +0200
+lint пак
+
+
+ backend/app/cad/design.py | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+=== 8bd1748 2026-11-13 17:43:53 +0200
+камерата на телефона
+
+
+ backend/app/cad/assemble.py     |  21 ++++++
+ backend/app/cad/build.py        |  27 ++++++-
+ backend/app/cad/design.py       |   3 +
+ backend/app/cad/render.py       |  32 +++++++-
+ backend/app/cad/service.py      | 157 +++++++++++++++++++++++++++++++++++++++-
+ backend/tests/test_cad_build.py |  32 ++++++++
+ 6 files changed, 269 insertions(+), 3 deletions(-)
+=== 3c62366 2026-11-13 17:44:30 +0200
+lint...
+
+
+ backend/tests/test_cad_build.py | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+=== d8903bb 2026-11-13 23:16:53 +0200
+екран портове бутон
+
+
+ backend/app/cad/assemble.py     |  32 ++++-
+ backend/app/cad/build.py        |   2 +
+ backend/app/cad/design.py       |   5 +
+ backend/app/cad/details.py      | 261 ++++++++++++++++++++++++++++++++++++++++
+ backend/app/cad/fit.py          |  21 ++++
+ backend/app/cad/photos.py       |  13 +-
+ backend/app/cad/render.py       |   8 +-
+ backend/app/cad/service.py      |  54 ++++++++-
+ backend/app/cad/vision.py       |  14 +++
+ backend/tests/test_cad_build.py |  46 +++++++
+ backend/tests/test_cad_read.py  |   5 +-
+ backend/tests/test_cad_sam.py   |  39 ++++++
+ 12 files changed, 488 insertions(+), 12 deletions(-)
+=== e26a212 2026-11-14 15:46:29 +0200
+fix памет видео
+
+
+ backend/app/ai.py              | 38 ++++++++++++++++-----
+ backend/app/parallel.py        | 27 +++++++++++++--
+ backend/app/pipeline.py        | 21 ++++++++++++
+ backend/tests/test_parallel.py | 77 ++++++++++++++++++++++++++++++++++++++++++
+ 4 files changed, 151 insertions(+), 12 deletions(-)
+=== 302f4bf 2026-11-14 17:10:59 +0200
+научени особености (опит)
+
+
+ backend/app/fuse.py     | 48 +++++++++++++++++++++++++++++++++++++++++++++++
+ backend/app/pipeline.py | 50 +++++++++++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 98 insertions(+)
+=== 5070aed 2026-11-14 21:02:58 +0200
+опит 2
+
+
+ backend/app/pipeline.py      | 141 +++++++++++++++++++++++++++++++++++++++----
+ backend/tests/test_bridge.py |  64 ++++++++++++++++++++
+ 2 files changed, 194 insertions(+), 11 deletions(-)
+=== f6fd7fb 2026-11-14 21:20:52 +0200
+опит 3
+
+
+ backend/app/pipeline.py | 57 +++++++++++++++++++++++++++++++++++--------------
+ 1 file changed, 41 insertions(+), 16 deletions(-)
+=== 4ced03b 2026-11-14 21:43:54 +0200
+по-голям модел за дълбочина
+
+
+ backend/app/depth.py         | 12 +++++++-----
+ backend/app/fuse.py          | 24 +++++++++++++++++++++---
+ backend/scripts/models.ps1   |  5 +++++
+ backend/tests/test_bridge.py | 16 ++++++++++++++++
+ 4 files changed, 49 insertions(+), 8 deletions(-)
+=== bc912e5 2026-11-14 21:45:02 +0200
+загладяне без да трие ръбовете
+
+
+ backend/app/fuse.py        | 45 +++++++++++++++++++++++++++++++++++++++++++--
+ backend/tests/test_fuse.py | 19 +++++++++++++++++++
+ 2 files changed, 62 insertions(+), 2 deletions(-)
+=== c18572c 2026-11-14 23:01:31 +0200
+пътя на камерата
+
+
+ backend/app/pipeline.py      | 133 ++++++++++++++++++++++++++++++-------------
+ backend/tests/test_bridge.py |  18 ++++++
+ 2 files changed, 110 insertions(+), 41 deletions(-)
+=== 6daae0f 2026-11-15 00:06:48 +0200
+обвивката
+
+
+ backend/app/fuse.py | 110 +++++++++++++++++++++++++++++++++++++++++++---------
+ 1 file changed, 92 insertions(+), 18 deletions(-)
+=== 3329046 2026-11-15 08:22:36 +0200
+равнини и цилиндри
+
+
+ backend/app/fuse.py        | 186 ++++++++++++++++++++++++++++++++++++++++++++-
+ backend/tests/test_fuse.py |  39 ++++++++++
+ 2 files changed, 223 insertions(+), 2 deletions(-)
+=== 1b2189c 2026-11-15 08:44:47 +0200
+fix sift
+
+
+ backend/app/pipeline.py | 20 +++++++++++++++-----
+ 1 file changed, 15 insertions(+), 5 deletions(-)
+=== 4ff0360 2026-11-15 09:16:16 +0200
+части по очертанията
+
+
+ backend/app/pipeline.py | 197 +++++++++++++++++++++++++++++++++++++++---------
+ 1 file changed, 162 insertions(+), 35 deletions(-)
+=== 13c71a1 2026-11-15 09:37:39 +0200
+fix обвивката
+
+
+ backend/app/mesh.py        | 27 +++++++++++++++++++++------
+ backend/tests/test_mesh.py | 10 ++++++++++
+ 2 files changed, 31 insertions(+), 6 deletions(-)
+=== ba93cb9 2026-11-15 10:05:00 +0200
+изправяне по оста
+
+
+ backend/app/fuse.py          |  6 +++++-
+ backend/app/outline.py       |  1 +
+ backend/app/pipeline.py      | 35 +++++++++++++++++++++++++++++++++++
+ backend/tests/test_bridge.py | 21 +++++++++++++++++++++
+ 4 files changed, 62 insertions(+), 1 deletion(-)
+=== 45e0c71 2026-11-15 13:08:23 +0200
+1 проход
+
+
+ backend/app/fuse.py | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+=== 8d83e37 2026-11-15 13:36:49 +0200
+по-бързо (да е около 10 мин)
+
+
+ backend/app/pipeline.py | 39 +++++++++++++++++++++++++--------------
+ 1 file changed, 25 insertions(+), 14 deletions(-)
+=== 5182411 2026-11-15 14:18:40 +0200
+обвивката само понякога
+
+
+ backend/app/fuse.py        | 35 ++++++++++++++++++++++++++---------
+ backend/tests/test_fuse.py |  7 +++++++
+ 2 files changed, 33 insertions(+), 9 deletions(-)
+=== e06d918 2026-11-15 18:14:47 +0200
+грешка да не проваля всичко
+
+
+ backend/app/fuse.py     | 24 +++++++++++++++---------
+ backend/app/outline.py  |  5 ++++-
+ backend/app/pipeline.py |  6 +++++-
+ 3 files changed, 24 insertions(+), 11 deletions(-)
+=== cdb6e47 2026-11-15 22:36:03 +0200
+частите една по една
+
+
+ backend/app/pipeline.py      | 133 +++++++++++++++++++++++++++----------------
+ backend/tests/test_bridge.py |  41 +++++++++++++
+ 2 files changed, 126 insertions(+), 48 deletions(-)
+=== de85c94 2026-11-16 09:20:19 +0200
+лицето без кратери
+
+
+ backend/app/depth.py       |   9 +-
+ backend/app/fuse.py        | 219 +++++++++++++++++++++++++++++++++++++++++----
+ backend/tests/test_fuse.py |  64 +++++++++++++
+ 3 files changed, 271 insertions(+), 21 deletions(-)
+=== 2cfde6a 2026-11-16 16:02:38 +0200
+кръгла основа
+
+
+ backend/app/fuse.py        | 258 ++++++++++++++++++++++++++++++++++++++++-----
+ backend/tests/test_fuse.py |  93 +++++++++++++++-
+ 2 files changed, 324 insertions(+), 27 deletions(-)
+=== 5f3ae50 2026-11-16 18:35:02 +0200
+инженерен - ширина и жлеб
+
+
+ backend/app/cad/assemble.py    |  17 +-
+ backend/app/cad/build.py       |  18 +-
+ backend/app/cad/cylinder.py    | 454 +++++++++++++++++++++++++++++++++++++++++
+ backend/app/cad/design.py      |  44 +++-
+ backend/app/cad/photos.py      |  28 ++-
+ backend/app/cad/render.py      | 123 +++++++----
+ backend/app/cad/service.py     | 158 ++++++++++++--
+ backend/app/main.py            |   5 +-
+ backend/tests/test_cad_read.py |  31 +++
+ src/app/engineer.tsx           |  43 +++-
+ src/lib/api.ts                 |   1 +
+ 11 files changed, 845 insertions(+), 77 deletions(-)
+=== 92b081e 2026-11-17 17:40:10 +0200
+махнах стандартното сканиране пак
+
+
+ backend/app/main.py            |  10 ++-
+ backend/tests/test_accounts.py |   6 +-
+ src/app/(tabs)/index.tsx       |  44 +++++--------
+ src/app/(tabs)/scans.tsx       |   2 +-
+ src/app/capture.tsx            | 146 +++++++++--------------------------------
+ src/app/processing/[id].tsx    |  43 +++++-------
+ src/app/viewer/[id].tsx        |  13 ++--
+ src/components/OrbitGuide.tsx  |  62 -----------------
+ src/lib/importVideo.ts         |  12 ++--
+ src/lib/prefs.ts               |   6 +-
+ src/lib/startScan.ts           |  11 ++--
+ 11 files changed, 96 insertions(+), 259 deletions(-)
+=== 8633ae5 2026-11-17 18:07:39 +0200
+махнах pro
+
+
+ app.json                                           |   3 +-
+ backend/app/accounts.py                            |  62 ++--------
+ backend/app/billing.py                             | 126 ---------------------
+ backend/app/community.py                           |  10 +-
+ backend/app/main.py                                |  37 ++----
+ backend/app/plans.py                               |  70 ------------
+ backend/tests/test_accounts.py                     |  32 ++++++
+ ...212\321\200\320\262\321\212\321\200\320\260.md" |  10 +-
+ package-lock.json                                  |  36 ------
+ package.json                                       |   1 -
+ src/app/(tabs)/index.tsx                           |  10 +-
+ src/app/(tabs)/profile.tsx                         |  39 +------
+ src/app/_layout.tsx                                |   4 +-
+ src/app/owner.tsx                                  | 109 ------------------
+ src/app/pro.tsx                                    | 108 ------------------
+ src/app/processing/[id].tsx                        |   8 +-
+ src/app/viewer/[id].tsx                            |  17 +--
+ src/lib/api.ts                                     |  23 +---
+ src/lib/billing.ts                                 | 108 ------------------
+ src/lib/plan.ts                                    |  27 -----
+ src/lib/prefs.ts                                   |  18 +--
+ src/lib/scans.ts                                   |   2 +-
+ src/lib/session.ts                                 |  11 +-
+ 23 files changed, 76 insertions(+), 795 deletions(-)
+=== 802cb09 2026-11-17 18:16:24 +0200
+нов екран за снимане
+
+
+ src/app/capture.tsx        | 305 ++++++++++++++++++++++++++-------------------
+ src/components/ScanHud.tsx | 153 +++++++++++++++++++++++
+ src/lib/lib.test.ts        |  26 ++++
+ src/lib/orbit.ts           |  10 ++
+ src/lib/scanHud.ts         |  62 +++++++++
+ 5 files changed, 426 insertions(+), 130 deletions(-)
+=== a1c1dc8 2026-11-17 18:29:05 +0200
+точките с формата на предмета
+
+
+ backend/app/main.py        |  24 +++++++++
+ backend/app/silhouette.py  |  42 ++++++++++++++++
+ backend/tests/test_api.py  |  27 ++++++++++
+ src/app/capture.tsx        | 120 +++++++++++++++++++++++++++++++++++++++------
+ src/components/ScanHud.tsx |  66 +++++++++++++++++++------
+ src/lib/api.ts             |  20 ++++++++
+ src/lib/lib.test.ts        |   8 ++-
+ src/lib/scanHud.ts         |  12 +++++
+ 8 files changed, 286 insertions(+), 33 deletions(-)
+=== 7a9bdb8 2026-11-17 18:33:19 +0200
+50 кадъра
+
+
+ backend/app/ai.py  | 5 +++--
+ src/lib/scanHud.ts | 2 +-
+ 2 files changed, 4 insertions(+), 3 deletions(-)
+=== 6170c56 2026-11-17 19:37:34 +0200
+кадрите и съвети (wip)
+
+
+ backend/app/pipeline.py     | 46 ++++++++++++++++++++++++++++++++++-----------
+ backend/app/video.py        | 18 +++++++++++++++---
+ backend/tests/test_video.py | 11 +++++++++++
+ src/app/capture.tsx         | 24 ++++++++++++++++++++++-
+ 4 files changed, 84 insertions(+), 15 deletions(-)
+=== 72ce906 2026-11-17 19:39:00 +0200
+784 вместо 518
+
+
+ backend/app/depth.py | 8 ++++++--
+ 1 file changed, 6 insertions(+), 2 deletions(-)
+=== e1d0708 2026-11-17 20:53:14 +0200
+дизайн - палитра
+
+
+ src/theme.ts | 151 ++++++++++++++++++++++++++++++-----------------------------
+ 1 file changed, 78 insertions(+), 73 deletions(-)
+=== 0d41b21 2026-11-17 20:56:04 +0200
+шрифтове
+
+
+ package-lock.json   | 20 ++++++++++----------
+ package.json        |  4 ++--
+ src/app/_layout.tsx | 14 +++++++-------
+ 3 files changed, 19 insertions(+), 19 deletions(-)
+=== f5cf41d 2026-11-17 21:00:33 +0200
+дизайн компоненти
+
+
+ src/app/(tabs)/_layout.tsx    |  28 +++--
+ src/components/Avatar.tsx     |  42 ++++---
+ src/components/Logo.tsx       |  25 +++--
+ src/components/ScanChoice.tsx |  57 +++++-----
+ src/components/ui.tsx         | 252 +++++++++++++++++++++++++++++++++---------
+ src/theme.ts                  |   3 -
+ 6 files changed, 280 insertions(+), 127 deletions(-)
+=== 7889085 2026-11-17 21:02:54 +0200
+дизайн цветове
+
+
+ src/components/ScanHud.tsx       | 22 ++++++----
+ src/components/Stage.tsx         | 56 +++++++++--------------
+ src/components/cad/Measure.tsx   | 10 ++---
+ src/components/cad/Shoot.tsx     | 95 +++++++++++++++++++++++-----------------
+ src/components/cad/ShotGuide.tsx | 18 +++++---
+ 5 files changed, 105 insertions(+), 96 deletions(-)
+=== 61fd73d 2026-11-17 21:06:04 +0200
+дизайн библиотека
+
+
+ src/app/(tabs)/index.tsx    | 114 +++++++++++++++++++++++++-------------------
+ src/app/(tabs)/scans.tsx    |  39 ++++++---------
+ src/components/ScanCard.tsx |  62 ++++++++++++++++++++----
+ 3 files changed, 133 insertions(+), 82 deletions(-)
+=== c450a60 2026-11-17 21:06:51 +0200
+дизайн снимане
+
+
+ src/app/capture.tsx | 74 +++++++++++++++++++++++++++++++----------------------
+ 1 file changed, 44 insertions(+), 30 deletions(-)
+=== 3435297 2026-11-17 21:08:18 +0200
+дизайн обработка
+
+
+ src/app/processing/[id].tsx | 91 ++++++++++++++++++++++++++++-----------------
+ 1 file changed, 57 insertions(+), 34 deletions(-)
+=== f9bb797 2026-11-17 21:11:04 +0200
+дизайн преглед
+
+
+ src/app/viewer/[id].tsx            | 150 ++++++++++++++++++++++++++++++++-----
+ src/components/FullscreenModel.tsx |   2 +-
+ src/components/MeasureTool.tsx     |  15 +++-
+ src/components/ModelView.tsx       |  38 +++++++---
+ 4 files changed, 169 insertions(+), 36 deletions(-)
+=== da711cf 2026-11-17 21:12:34 +0200
+дизайн тест здравина
+
+
+ src/app/stress/[id].tsx | 56 ++++++++++++++++++++++++-------------------------
+ src/lib/stress.test.ts  |  2 +-
+ src/lib/stress.ts       | 14 ++++++-------
+ 3 files changed, 35 insertions(+), 37 deletions(-)
+=== dc4000d 2026-11-17 21:14:04 +0200
+дизайн общност
+
+
+ src/app/(tabs)/community.tsx | 45 +++++++++++++++++++++++++++++++++++---------
+ src/components/PostCard.tsx  | 27 +++++++++++++-------------
+ 2 files changed, 49 insertions(+), 23 deletions(-)
+=== fbbed05 2026-11-17 21:15:16 +0200
+дизайн профил
+
+
+ src/app/(tabs)/profile.tsx  |  8 +++++---
+ src/components/Progress.tsx | 40 ++++++++++++++++++++++++++++------------
+ 2 files changed, 33 insertions(+), 15 deletions(-)
+=== cac5a8a 2026-11-17 21:15:59 +0200
+дизайн вход
+
+
+ src/app/sign-in.tsx | 31 +++++++++++++++++--------------
+ 1 file changed, 17 insertions(+), 14 deletions(-)
+=== dbe9959 2026-11-17 21:17:20 +0200
+дизайн останалото
+
+
+ src/app/engineer.tsx            |  6 +++---
+ src/components/Celebration.tsx  | 13 ++++---------
+ src/components/SpotPicker.tsx   |  6 +++---
+ src/components/cad/Outlines.tsx |  4 ++--
+ src/components/cad/Review.tsx   |  8 ++++----
+ src/components/cad/ZoomTap.tsx  |  4 ++--
+ src/components/motion.tsx       | 11 ++++-------
+ 7 files changed, 22 insertions(+), 30 deletions(-)
+=== 91ebf09 2026-11-17 21:17:32 +0200
+фон на иконата
+
+
+ app.json | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+=== 7f62859 2026-11-17 23:37:01 +0200
+свои прозорци вместо системните
+
+
+ src/app/(tabs)/index.tsx       |  15 +++--
+ src/app/(tabs)/profile.tsx     |  16 +++--
+ src/app/(tabs)/scans.tsx       |   5 +-
+ src/app/_layout.tsx            |   2 +
+ src/app/capture.tsx            |   5 +-
+ src/app/community/[id].tsx     |   9 +--
+ src/app/engineer.tsx           |   5 +-
+ src/app/viewer/[id].tsx        |  23 ++++---
+ src/components/DialogHost.tsx  | 134 +++++++++++++++++++++++++++++++++++++++++
+ src/components/PrintPhotos.tsx |   7 ++-
+ src/components/Progress.tsx    |   5 +-
+ src/components/cad/Review.tsx  |   5 +-
+ src/lib/afterTransition.ts     |   8 +++
+ src/lib/dialog.ts              |  46 ++++++++++++++
+ src/lib/library.ts             |  15 ++++-
+ src/lib/model.ts               |  15 +++++
+ src/lib/progress.ts            |   5 +-
+ src/lib/scans.ts               |  34 ++++++++---
+ src/lib/session.ts             |   6 +-
+ src/lib/startScan.ts           |  17 ++++--
+ 20 files changed, 323 insertions(+), 54 deletions(-)
+=== 4a89894 2026-11-18 01:13:15 +0200
+отблясъка не е отвор
+
+
+ backend/app/cad/details.py                     |  25 ++++++++--
+ backend/app/cad/vision.py                      |  52 ++++++++++++++++++--
+ backend/app/pipeline.py                        |  65 ++++++++++++++++++++++++-
+ backend/tests/photos/powerbank_front_glare.jpg | Bin 0 -> 266782 bytes
+ backend/tests/photos/powerbank_ports.jpg       | Bin 0 -> 138259 bytes
+ backend/tests/test_cad_real.py                 |  59 ++++++++++++++++++++++
+ backend/tests/test_tips.py                     |  51 +++++++++++++++++++
+ src/app/viewer/[id].tsx                        |   5 ++
+ src/lib/api.ts                                 |   1 +
+ 9 files changed, 249 insertions(+), 9 deletions(-)
+=== 428bbfb 2026-11-18 11:00:02 +0200
+камерите от научения модел
+
+
+ backend/app/pipeline.py      | 44 +++++++++++++++++++++++++++++++++++++----
+ backend/tests/test_bridge.py | 47 ++++++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 87 insertions(+), 4 deletions(-)
+=== 5d03473 2026-11-18 11:22:21 +0200
+предупреждение за шарка под предмета
+
+
+ backend/app/silhouette.py                     |  47 ++++++++++++++++++++--
+ backend/tests/photos/surface_black_box.jpg    | Bin 0 -> 42573 bytes
+ backend/tests/photos/surface_pastry_plate.jpg | Bin 0 -> 52080 bytes
+ backend/tests/test_silhouette.py              |  54 ++++++++++++++++++++++++++
+ src/app/capture.tsx                           |  42 ++++++++++++++++----
+ src/lib/api.ts                                |   9 +++--
+ 6 files changed, 138 insertions(+), 14 deletions(-)
+=== b749a78 2026-11-18 16:29:21 +0200
+3д изгледа + раздели
+
+
+ src/app/viewer/[id].tsx            | 372 ++++++++++++++++++++-----------------
+ src/components/FullscreenModel.tsx |   7 +-
+ src/components/ModelView.tsx       | 331 ++++++++++++++++++++++++++-------
+ 3 files changed, 463 insertions(+), 247 deletions(-)
+=== 44c13c2 2026-11-18 16:40:36 +0200
+начален екран + обиколка
+
+
+ src/app/(tabs)/_layout.tsx  |  71 +++++++++------
+ src/app/(tabs)/index.tsx    | 216 ++++++++++++++++++++++++++++++++++++++------
+ src/app/(tabs)/profile.tsx  |  21 ++++-
+ src/app/(tabs)/scans.tsx    | 169 +++++++++++++++++++++++++++-------
+ src/components/ScanCard.tsx |  11 ++-
+ src/components/Tour.tsx     | 183 +++++++++++++++++++++++++++++++++++++
+ src/lib/tour.ts             | 126 ++++++++++++++++++++++++++
+ 7 files changed, 702 insertions(+), 95 deletions(-)
+=== 48902d7 2026-11-18 16:48:20 +0200
+fix sift пак
+
+
+ backend/app/pipeline.py      | 37 +++++++++++++++++++++++++++++++------
+ backend/tests/test_bridge.py | 21 +++++++++++++++++++++
+ 2 files changed, 52 insertions(+), 6 deletions(-)
+=== 822b7f8 2026-11-18 16:48:20 +0200
+изправяне до 5 градуса
+
+
+ backend/app/mesh.py | 8 +++++++-
+ 1 file changed, 7 insertions(+), 1 deletion(-)
+=== ead8241 2026-11-18 16:48:21 +0200
+код по имейла при регистрация
+
+
+ backend/app/accounts.py        | 90 +++++++++++++++++++++++++++++++++++++++--
+ backend/app/db.py              |  8 +++-
+ backend/app/mail.py            | 56 +++++++++++++++++++++++++
+ backend/tests/test_accounts.py | 48 ++++++++++++++++++++++
+ src/app/sign-in.tsx            | 92 +++++++++++++++++++++++++++++++++++++++---
+ src/lib/api.ts                 | 10 +++--
+ src/lib/auth.ts                | 27 +++++++++----
+ 7 files changed, 310 insertions(+), 21 deletions(-)
+=== e996bbc 2026-11-18 16:54:59 +0200
+докоснатото винаги влиза
+
+
+ backend/app/cad/vision.py      | 39 ++++++++++++++++++++++++-------
+ backend/tests/test_cad_taps.py | 53 ++++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 84 insertions(+), 8 deletions(-)
+=== 1dd181c 2026-11-18 16:55:00 +0200
+видеото по-бързо + .env.example
+
+
+ backend/.env.example  |  8 ++++++++
+ backend/app/render.py | 18 ++++++++++++++----
+ 2 files changed, 22 insertions(+), 4 deletions(-)
+=== 97605fb 2026-11-18 16:55:01 +0200
+картите на половин ред
+
+
+ src/app/(tabs)/scans.tsx | 13 +++++++------
+ 1 file changed, 7 insertions(+), 6 deletions(-)
+=== 8e06804 2026-11-24 15:16:38 +0200
+fix шейдъра
+
+
+ src/components/ModelView.tsx | 20 ++++++++++++++++----
+ 1 file changed, 16 insertions(+), 4 deletions(-)
+=== a76ecd0 2026-11-24 15:26:44 +0200
+махнах note картите
+
+
+ src/app/engineer.tsx            |  6 +-----
+ src/app/stress/[id].tsx         |  6 +-----
+ src/app/viewer/[id].tsx         | 14 --------------
+ src/components/cad/CadPanel.tsx |  6 +-----
+ src/components/cad/Outlines.tsx |  8 ++------
+ src/components/cad/Photos.tsx   |  3 +--
+ src/components/cad/Review.tsx   |  7 +------
+ src/components/ui.tsx           | 23 -----------------------
+ 8 files changed, 7 insertions(+), 66 deletions(-)
+=== 99172cf 2026-11-24 16:48:55 +0200
+по-бързо четене на снимките
+
+
+ backend/app/cad/details.py | 11 +++++++++--
+ backend/app/cad/service.py |  4 +++-
+ backend/app/cad/vision.py  | 13 +++++++++++--
+ backend/app/refine.py      |  5 ++++-
+ backend/app/segment.py     |  9 +++++++--
+ 5 files changed, 34 insertions(+), 8 deletions(-)
+=== 44f3de6 2026-11-24 18:26:15 +0200
+florence-2 + sam 2.1
+
+
+ backend/app/cad/locate.py                          | 197 +++++++++++++++++++++
+ backend/app/cad/vision.py                          |  48 ++++-
+ backend/requirements.txt                           |   4 +-
+ backend/scripts/models.ps1                         |  28 +++
+ backend/tests/test_cad_locate.py                   |  36 ++++
+ backend/tests/test_cad_real.py                     |   5 +-
+ ...270\321\206\320\265\320\275\320\267\320\270.md" |   5 +-
+ 7 files changed, 316 insertions(+), 7 deletions(-)
+=== f2c3464 2026-11-24 19:41:30 +0200
+листа под детайла не е детайла
+
+
+ backend/app/cad/__init__.py      |  3 ++-
+ backend/app/cad/locate.py        | 45 +++++++++++++++++++++++++++++++++-------
+ backend/app/cad/vision.py        | 10 +++++----
+ backend/tests/test_cad_locate.py | 22 ++++++++++++++++++++
+ 4 files changed, 68 insertions(+), 12 deletions(-)
+=== 6218c10 2026-11-24 22:34:10 +0200
+махнах ar и ai текста
+
+
+ modules/scene-viewer/android/build.gradle          |  22 ---
+ .../android/src/main/AndroidManifest.xml           |  11 --
+ .../java/expo/modules/sceneviewer/ArActivity.kt    | 180 ---------------------
+ .../expo/modules/sceneviewer/SceneViewerModule.kt  |  57 -------
+ modules/scene-viewer/expo-module.config.json       |   6 -
+ modules/scene-viewer/index.ts                      |  10 --
+ src/components/SpotPicker.tsx                      |  84 ----------
+ src/lib/ar.ts                                      |  40 -----
+ 8 files changed, 410 deletions(-)
+=== cc2197e 2026-11-24 22:34:19 +0200
+довърших махането на ar
+
+
+ README.md                                          |   5 +-
+ ...200\320\276\320\265\320\272\321\202\320\260.md" |   9 +-
+ ...276\320\264\321\201\321\202\320\262\320\276.md" |   2 -
+ src/app/viewer/[id].tsx                            | 181 +--------------------
+ src/lib/api.ts                                     |  22 +--
+ src/lib/prefs.ts                                   |   2 +-
+ 6 files changed, 14 insertions(+), 207 deletions(-)
+=== 7c07b52 2026-11-25 08:03:20 +0200
+админ в апа + миниатюри
+
+
+ backend/app/accounts.py                            |  64 +++-
+ backend/app/admin.py                               | 307 +++++++++++++++++++
+ backend/app/community.py                           |   8 +-
+ backend/app/db.py                                  |   8 +-
+ backend/app/mail.py                                |  68 ++++-
+ backend/app/main.py                                |   2 +
+ backend/tests/test_admin.py                        | 109 +++++++
+ ...212\321\200\320\262\321\212\321\200\320\260.md" |   6 +-
+ ...276\320\264\321\201\321\202\320\262\320\276.md" |  17 ++
+ src/app/(tabs)/profile.tsx                         |  16 +-
+ src/app/_layout.tsx                                |   6 +
+ src/app/admin/index.tsx                            | 137 +++++++++
+ src/app/admin/jobs.tsx                             | 181 +++++++++++
+ src/app/admin/mail.tsx                             | 149 +++++++++
+ src/app/admin/reports.tsx                          | 135 ++++++++
+ src/app/admin/user/[id].tsx                        | 338 +++++++++++++++++++++
+ src/app/admin/users.tsx                            | 129 ++++++++
+ src/components/Progress.tsx                        |  43 +--
+ src/components/ScanCard.tsx                        |   4 +-
+ src/components/admin.tsx                           | 146 +++++++++
+ src/lib/api.ts                                     |  75 +++++
+ src/lib/session.ts                                 |   4 +-
+ 22 files changed, 1899 insertions(+), 53 deletions(-)
+=== 034cad9 2026-11-25 08:07:40 +0200
+версия на сървъра
+
+
+ backend/app/accounts.py        | 2 +-
+ backend/tests/test_accounts.py | 4 ++--
+ 2 files changed, 3 insertions(+), 3 deletions(-)
+=== 7c01e1c 2026-11-25 15:54:33 +0200
+пощата само в .env
+
+
+ backend/app/admin.py                               |  30 +----
+ backend/app/mail.py                                |  49 ++------
+ backend/tests/test_admin.py                        |  32 +++--
+ ...212\321\200\320\262\321\212\321\200\320\260.md" |  15 ++-
+ ...276\320\264\321\201\321\202\320\262\320\276.md" |   4 +-
+ src/app/admin/mail.tsx                             | 135 ++++-----------------
+ src/lib/api.ts                                     |   4 +-
+ 7 files changed, 69 insertions(+), 200 deletions(-)
+=== 7ccbfef 2026-11-25 16:52:41 +0200
+сайта
+
+
+ .gitignore                                         |    1 +
+ README.md                                          |    9 +-
+ backend/app/main.py                                |   39 +
+ backend/scripts/update.ps1                         |    4 +-
+ backend/tests/test_web.py                          |   31 +
+ backend/web/404.html                               |   35 +
+ backend/web/account.html                           |  151 +
+ backend/web/admin.html                             |   24 +
+ backend/web/assets/admin.js                        |  273 ++
+ backend/web/assets/app.js                          |  526 +++
+ backend/web/assets/config.js                       |  116 +
+ backend/web/assets/engineer.js                     |  481 +++
+ .../web/assets/fonts/IBMPlexMono_400Regular.ttf    |  Bin 0 -> 133500 bytes
+ backend/web/assets/fonts/IBMPlexMono_500Medium.ttf |  Bin 0 -> 134660 bytes
+ .../web/assets/fonts/IBMPlexSans_400Regular.ttf    |  Bin 0 -> 218236 bytes
+ backend/web/assets/fonts/IBMPlexSans_500Medium.ttf |  Bin 0 -> 218268 bytes
+ .../web/assets/fonts/IBMPlexSans_600SemiBold.ttf   |  Bin 0 -> 218248 bytes
+ backend/web/assets/icon-180.png                    |  Bin 0 -> 4777 bytes
+ backend/web/assets/icon-192.png                    |  Bin 0 -> 7717 bytes
+ backend/web/assets/icon-512.png                    |  Bin 0 -> 20202 bytes
+ backend/web/assets/icon.svg                        |    5 +
+ backend/web/assets/og.png                          |  Bin 0 -> 98567 bytes
+ backend/web/assets/post.js                         |  252 ++
+ backend/web/assets/scan.js                         | 1003 +++++
+ backend/web/assets/split.js                        |  354 ++
+ backend/web/assets/style.css                       |  966 +++++
+ backend/web/assets/supports.js                     |  615 +++
+ backend/web/assets/vendor/manifold-3.5.4/LICENSE   |  201 +
+ .../web/assets/vendor/manifold-3.5.4/manifold.js   |    2 +
+ .../web/assets/vendor/manifold-3.5.4/manifold.wasm |  Bin 0 -> 541470 bytes
+ .../web/assets/vendor/model-viewer-4.0.0/LICENSE   |  202 +
+ .../vendor/model-viewer-4.0.0/model-viewer.min.js  | 1093 +++++
+ backend/web/assets/vendor/three-0.186.1/LICENSE    |   21 +
+ .../web/assets/vendor/three-0.186.1/three.min.js   | 4230 ++++++++++++++++++++
+ backend/web/community.html                         |  171 +
+ backend/web/engineer.html                          |   25 +
+ backend/web/index.html                             |  158 +
+ backend/web/login.html                             |  207 +
+ backend/web/post.html                              |   29 +
+ backend/web/privacy.html                           |  116 +
+ backend/web/scan.html                              |   30 +
+ backend/web/scans.html                             |  186 +
+ backend/web/site.webmanifest                       |   15 +
+ backend/web/terms.html                             |   51 +
+ ...270\321\206\320\265\320\275\320\267\320\270.md" |    3 +
+ 45 files changed, 11620 insertions(+), 5 deletions(-)
+=== 93296dc 2026-11-25 17:02:12 +0200
+сайта отделно за iis
+
+
+ README.md                                          |   4 +-
+ backend/.env.example                               |   3 ++
+ backend/app/main.py                                |  51 +++++--------------
+ backend/scripts/update-website.ps1                 |  31 ++++++++++++
+ backend/scripts/update.ps1                         |   4 +-
+ backend/tests/test_cors.py                         |  21 ++++++++
+ backend/tests/test_web.py                          |  31 ------------
+ ...212\321\200\320\262\321\212\321\200\320\260.md" |  13 +++++
+ ...270\321\206\320\265\320\275\320\267\320\270.md" |   2 +-
+ {backend/web => website}/404.html                  |   0
+ {backend/web => website}/account.html              |   0
+ {backend/web => website}/admin.html                |   0
+ {backend/web => website}/assets/admin.js           |   0
+ {backend/web => website}/assets/app.js             |   0
+ {backend/web => website}/assets/config.js          |   5 +-
+ {backend/web => website}/assets/engineer.js        |   0
+ .../assets/fonts/IBMPlexMono_400Regular.ttf        | Bin
+ .../assets/fonts/IBMPlexMono_500Medium.ttf         | Bin
+ .../assets/fonts/IBMPlexSans_400Regular.ttf        | Bin
+ .../assets/fonts/IBMPlexSans_500Medium.ttf         | Bin
+ .../assets/fonts/IBMPlexSans_600SemiBold.ttf       | Bin
+ {backend/web => website}/assets/icon-180.png       | Bin
+ {backend/web => website}/assets/icon-192.png       | Bin
+ {backend/web => website}/assets/icon-512.png       | Bin
+ {backend/web => website}/assets/icon.svg           |   0
+ {backend/web => website}/assets/og.png             | Bin
+ {backend/web => website}/assets/post.js            |   0
+ {backend/web => website}/assets/scan.js            |   0
+ {backend/web => website}/assets/split.js           |   0
+ {backend/web => website}/assets/style.css          |   0
+ {backend/web => website}/assets/supports.js        |   0
+ .../assets/vendor/manifold-3.5.4/LICENSE           |   0
+ .../assets/vendor/manifold-3.5.4/manifold.js       |   0
+ .../assets/vendor/manifold-3.5.4/manifold.wasm     | Bin
+ .../assets/vendor/model-viewer-4.0.0/LICENSE       |   0
+ .../vendor/model-viewer-4.0.0/model-viewer.min.js  |   0
+ .../assets/vendor/three-0.186.1/LICENSE            |   0
+ .../assets/vendor/three-0.186.1/three.min.js       |   0
+ {backend/web => website}/community.html            |   0
+ {backend/web => website}/engineer.html             |   0
+ {backend/web => website}/index.html                |   4 +-
+ {backend/web => website}/login.html                |   0
+ {backend/web => website}/post.html                 |   0
+ {backend/web => website}/privacy.html              |   0
+ {backend/web => website}/scan.html                 |   0
+ {backend/web => website}/scans.html                |   0
+ {backend/web => website}/site.webmanifest          |   0
+ {backend/web => website}/terms.html                |   0
+ website/web.config                                 |  56 +++++++++++++++++++++
+ 49 files changed, 147 insertions(+), 78 deletions(-)
+=== 57f73a8 2026-11-25 18:22:12 +0200
+регистрация само с код, махнах google
+
+
+ README.md                                          |  2 +-
+ backend/app/accounts.py                            | 60 +++++++++++++------
+ backend/app/mail.py                                |  2 +-
+ backend/tests/test_accounts.py                     | 67 ++++++++++++++++++++--
+ ...212\321\200\320\262\321\212\321\200\320\260.md" |  4 +-
+ ...276\320\264\321\201\321\202\320\262\320\276.md" |  7 ++-
+ src/app/admin/index.tsx                            |  8 +--
+ src/app/sign-in.tsx                                | 60 ++++---------------
+ website/404.html                                   |  8 +--
+ website/account.html                               | 10 ++--
+ website/admin.html                                 | 12 ++--
+ website/assets/admin.js                            |  3 +-
+ website/assets/style.css                           |  3 +-
+ website/community.html                             | 10 ++--
+ website/engineer.html                              | 12 ++--
+ website/index.html                                 | 12 ++--
+ website/login.html                                 | 40 ++-----------
+ website/post.html                                  | 14 ++---
+ website/privacy.html                               | 10 ++--
+ website/scan.html                                  | 16 +++---
+ website/scans.html                                 | 10 ++--
+ website/site.webmanifest                           |  6 +-
+ website/terms.html                                 | 10 ++--
+ 23 files changed, 198 insertions(+), 188 deletions(-)
+=== ae19f2e 2026-11-25 18:46:29 +0200
+сайта на orbitize.bg046.com
+
+
+ backend/.env.example                                     |  2 +-
+ backend/app/main.py                                      |  2 +-
+ backend/tests/test_cors.py                               |  5 ++++-
+ ...1\321\212\321\200\320\262\321\212\321\200\320\260.md" | 10 ++++++++--
+ website/404.html                                         |  8 ++++----
+ website/account.html                                     | 10 +++++-----
+ website/admin.html                                       | 12 ++++++------
+ website/assets/app.js                                    |  7 +++++++
+ website/community.html                                   | 10 +++++-----
+ website/engineer.html                                    | 12 ++++++------
+ website/index.html                                       | 14 +++++++-------
+ website/login.html                                       | 10 +++++-----
+ website/post.html                                        | 14 +++++++-------
+ website/privacy.html                                     | 10 +++++-----
+ website/scan.html                                        | 16 ++++++++--------
+ website/scans.html                                       | 10 +++++-----
+ website/site.webmanifest                                 |  6 +++---
+ website/terms.html                                       | 10 +++++-----
+ website/web.config                                       |  8 +++++++-
+ 19 files changed, 99 insertions(+), 77 deletions(-)
+=== d32913a 2026-11-25 19:21:58 +0200
+сайта сваля новия apk
+
+
+ website/assets/config.js | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+=== 216ba77 2026-11-25 23:12:50 +0200
+пощата от .env + рестарт
+
+
+ backend/app/accounts.py          |  6 ++++--
+ backend/app/mail.py              | 29 ++++++++++++++++++++++++-----
+ backend/scripts/install-task.ps1 | 15 +++++++++++++--
+ backend/tests/test_accounts.py   | 30 ++++++++++++++++++++++++++++--
+ 4 files changed, 69 insertions(+), 11 deletions(-)
+=== 933fe8a 2026-11-26 15:32:27 +0200
+сигурност
+
+
+ backend/.env.example              |   5 +
+ backend/Dockerfile                |   2 +-
+ backend/app/accounts.py           | 190 ++++++++++++++++++++++++++++++++------
+ backend/app/ar.py                 |  14 ++-
+ backend/app/community.py          |   5 +-
+ backend/app/main.py               |  35 ++++++-
+ backend/scripts/run-server.ps1    |   2 +-
+ backend/tests/test_accounts.py    |  44 ++++-----
+ backend/tests/test_admin.py       |   4 +-
+ backend/tests/test_security.py    | 131 ++++++++++++++++++++++++++
+ src/app/sign-in.tsx               |   9 +-
+ website/404.html                  |  15 ++-
+ website/account.html              | 140 ++--------------------------
+ website/admin.html                |  14 +--
+ website/assets/app.js             |   2 +-
+ website/assets/pages/404.js       |   2 +
+ website/assets/pages/account.js   | 125 +++++++++++++++++++++++++
+ website/assets/pages/community.js | 135 +++++++++++++++++++++++++++
+ website/assets/pages/index.js     |  18 ++++
+ website/assets/pages/login.js     | 105 +++++++++++++++++++++
+ website/assets/pages/privacy.js   |   6 ++
+ website/assets/pages/scans.js     | 141 ++++++++++++++++++++++++++++
+ website/assets/pages/terms.js     |   1 +
+ website/assets/theme.js           |   2 +
+ website/community.html            | 150 ++----------------------------
+ website/engineer.html             |  14 +--
+ website/index.html                |  35 ++-----
+ website/login.html                | 121 ++----------------------
+ website/post.html                 |  16 ++--
+ website/privacy.html              |  21 ++---
+ website/scan.html                 |  18 ++--
+ website/scans.html                | 156 ++-----------------------------
+ website/terms.html                |  14 +--
+ website/web.config                |   2 +-
+ 34 files changed, 1002 insertions(+), 692 deletions(-)
+=== ec87571 2026-11-28 18:15:50 +0200
+нов apk
+
+
+ website/assets/config.js | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+=== 93297e7 2026-11-28 18:27:16 +0200
+махнах стария код (claude, meshy, ar, текстови промени), оправих readme и docs
+
+
+ README.md                                          |  91 +-
+ backend/app/accounts.py                            |  25 -
+ backend/app/ai.py                                  | 434 +---------
+ backend/app/ar.py                                  | 197 -----
+ backend/app/edit.py                                | 940 +--------------------
+ backend/app/edit_llm.py                            | 102 ---
+ backend/app/jobs.py                                |   2 +-
+ backend/app/main.py                                |  89 --
+ backend/app/recolor.py                             | 585 -------------
+ backend/scripts/models.ps1                         |  24 +-
+ backend/tests/test_accounts.py                     |  26 +-
+ ...270\321\206\320\265\320\275\320\267\320\270.md" |  15 +-
+ ...200\320\276\320\265\320\272\321\202\320\260.md" | 225 ++---
+ ...276\320\264\321\201\321\202\320\262\320\276.md" |  26 +-
+ src/app/processing/[id].tsx                        |  17 -
+ src/lib/api.ts                                     |  11 +-
+ src/lib/prefs.ts                                   |  10 +-
+ 17 files changed, 211 insertions(+), 2608 deletions(-)
+=== 0e389f0 2026-11-28 18:37:12 +0200
+скрипт за смяна на парола на сървъра
+
+
+ backend/app/set_password.py      | 33 +++++++++++++++++++++++++++++++++
+ backend/scripts/set-password.ps1 |  7 +++++++
+ backend/tests/test_security.py   | 17 +++++++++++++++++
+ 3 files changed, 57 insertions(+)
+=== 37a9928 2026-11-28 18:49:41 +0200
+пак нов apk
+
+
+ website/assets/config.js | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+=== 975a3ec 2026-11-28 19:51:10 +0200
+сигурност: cad в отделен процес, лимити, по-строги проверки
+
+
+ backend/app/accounts.py                            | 21 +++++++-
+ backend/app/cad/build.py                           | 41 ++++++++++++++--
+ backend/app/cad/design.py                          |  2 +-
+ backend/app/cad/locate.py                          |  8 +--
+ backend/app/cad/service.py                         | 41 ++++++++++++++--
+ backend/app/community.py                           |  6 ++-
+ backend/app/main.py                                | 53 ++++++++++++--------
+ backend/app/notify.py                              |  2 +-
+ backend/tests/test_security.py                     | 57 ++++++++++++++++++++++
+ ...200\320\276\320\265\320\272\321\202\320\260.md" |  2 +-
+ 10 files changed, 197 insertions(+), 36 deletions(-)
+=== 823c19e 2026-11-28 19:57:50 +0200
+бекъп всеки ден, проверка на сървъра на 5 мин, профил за google play
+
+
+ .gitignore                       |   2 +
+ backend/.env.example             |   9 +++
+ backend/app/backup.py            | 122 +++++++++++++++++++++++++++++++++++++++
+ backend/app/watchdog.py          |  67 +++++++++++++++++++++
+ backend/scripts/backup.ps1       |  14 +++++
+ backend/scripts/install-task.ps1 |   9 +++
+ backend/scripts/watch.ps1        |   6 ++
+ backend/tests/test_backup.py     |  45 +++++++++++++++
+ backend/tests/test_watchdog.py   |  36 ++++++++++++
+ eas.json                         |  15 +++++
+ src/lib/lib.test.ts              |   4 +-
+ 11 files changed, 327 insertions(+), 2 deletions(-)
+=== 25e84b9 2026-12-02 16:28:14 +0200
+cad: първото четене да не пада (повтаря при прекъсната връзка, без ии модела ако не се зареди)
+
+
+ backend/app/cad/locate.py        | 11 +++++++--
+ backend/app/cad/vision.py        | 15 +++++++++++-
+ backend/tests/test_cad_locate.py | 51 ++++++++++++++++++++++++++++++++++++++++
+ src/lib/api.ts                   | 22 +++++++++++------
+ 4 files changed, 89 insertions(+), 10 deletions(-)
+=== 4f01eda 2026-12-02 16:43:05 +0200
+версия 2026-12-02
+
+
+ backend/app/accounts.py        | 2 +-
+ backend/tests/test_accounts.py | 4 ++--
+ 2 files changed, 3 insertions(+), 3 deletions(-)
+=== 0df69fa 2026-12-02 17:53:29 +0200
+нов apk на сайта
+
+
+ website/assets/config.js | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+=== 69d6280 2026-12-02 20:29:48 +0200
+игнорирай записите на екрана
+
+
+ .gitignore | 3 +++
+ 1 file changed, 3 insertions(+)
+=== 69e7955 2026-12-06 21:10:51 +0200
+трети режим: ии модел със SAM 3 в облака (само за админ, ако не стане - MobileSAM)
+
+
+ backend/app/accounts.py        |   2 +-
+ backend/app/ai.py              |  17 ++++--
+ backend/app/main.py            |   4 +-
+ backend/app/pipeline.py        |  13 ++++-
+ backend/app/refine.py          |  51 +++++++++++-------
+ backend/app/sam3.py            | 118 +++++++++++++++++++++++++++++++++++++++++
+ backend/tests/test_accounts.py |  21 +++++++-
+ backend/tests/test_sam3.py     | 102 +++++++++++++++++++++++++++++++++++
+ src/app/(tabs)/index.tsx       |  16 +++++-
+ src/app/capture.tsx            |   5 +-
+ src/app/processing/[id].tsx    |  47 ++++++++--------
+ src/components/admin.tsx       |   2 +-
+ src/lib/api.ts                 |   5 +-
+ src/lib/prefs.ts               |   7 +++
+ 14 files changed, 354 insertions(+), 56 deletions(-)
+=== 44b3992 2026-12-06 23:16:13 +0200
+sam3: админът в приложението също може да го пусне (беше само за ключа на сървъра)
+
+
+ backend/app/main.py            |  4 +++-
+ backend/tests/test_accounts.py | 21 +++++++++++++--------
+ 2 files changed, 16 insertions(+), 9 deletions(-)
+=== 0f7f744 2026-12-08 21:57:26 +0200
+и двата режима режат със SAM 3 в облака (ии модел + инженерен), махнах третия бутон
+
+
+ backend/app/ai.py                |  7 +++--
+ backend/app/cad/locate.py        | 35 +++++++++++++++++++----
+ backend/app/cad/vision.py        | 28 ++++++++++++------
+ backend/app/main.py              |  4 ---
+ backend/app/sam3.py              | 35 ++++++++++++++---------
+ backend/tests/test_accounts.py   | 22 ---------------
+ backend/tests/test_cad_locate.py | 61 ++++++++++++++++++++++++++++++++++++++++
+ backend/tests/test_sam3.py       | 18 ++++++++++++
+ src/app/(tabs)/index.tsx         | 16 +----------
+ src/app/capture.tsx              |  5 ++--
+ src/app/processing/[id].tsx      | 13 ++++-----
+ src/lib/api.ts                   |  4 +--
+ src/lib/prefs.ts                 |  8 +-----
+ 13 files changed, 165 insertions(+), 91 deletions(-)
+=== 8cc2019 2026-12-09 13:26:30 +0200
+по-добра дълбочина (depth anything v2 large) + релеф от снимките в инженерния режим (монети, надписи)
+
+
+ backend/app/cad/relief.py        | 262 +++++++++++++++++++++++++++++++++++++++
+ backend/app/cad/service.py       |  79 ++++++++++++
+ backend/app/depth.py             |  15 ++-
+ backend/scripts/models.ps1       |   5 +
+ backend/tests/test_cad_api.py    |   1 +
+ backend/tests/test_cad_relief.py | 126 +++++++++++++++++++
+ 6 files changed, 482 insertions(+), 6 deletions(-)
+=== 6c41e52 2026-12-09 17:15:28 +0200
+ota ъпдейти (expo-updates), да не чакам апк за всяка промяна
+
+
+ app.json          |   6 +++
+ eas.json          |   6 ++-
+ package-lock.json | 110 +++++++++++++++++++++++++++++++++++++-----------------
+ package.json      |   1 +
+ 4 files changed, 86 insertions(+), 37 deletions(-)
+=== c9367ae 2026-12-09 22:40:43 +0200
+линиите за мерене: снимката изправена, линията права, точки на краищата на детайла; питам при 10% разлика от снимката
+
+
+ backend/app/cad/render.py        | 58 ++++++++++++++++++++++++++++++++++------
+ backend/app/cad/service.py       |  7 +++--
+ backend/tests/test_cad_render.py | 50 ++++++++++++++++++++++++++++++++++
+ src/app/engineer.tsx             |  2 +-
+ 4 files changed, 106 insertions(+), 11 deletions(-)
+=== 1cbc951 2026-12-09 23:22:41 +0200
+версията в профила (от апк-то или от кое обновление)
+
+
+ src/app/(tabs)/profile.tsx | 13 ++++++++++++-
+ 1 file changed, 12 insertions(+), 1 deletion(-)
