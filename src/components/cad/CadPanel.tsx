@@ -48,11 +48,6 @@ export function CadPanel({ scanId, jobId, cad, stamp }: { scanId: string; jobId:
         <Row label="Измерени с шублер" value={String(cad.measured)} />
         <Row label="Оценени от снимките" value={String(cad.estimated)} last />
       </Card>
-      <Card style={s.box}>
-        {cad.elements.map((e, i) => (
-          <Small key={`${i}-${e}`}>{`${i + 1}. ${e}`}</Small>
-        ))}
-      </Card>
       <View style={s.files}>
         {FILES.map((f) => (
           <Button

@@ -13,11 +13,6 @@ import {
   cadTap,
   downloadCadPreview,
   errorText,
-  type CadAdd,
-  type CadEdges,
-  type CadFace,
-  type CadFeatureType,
-  type CadItem,
   type CadOp,
   type CadPhoto,
   type CadState,
@@ -71,10 +66,8 @@ export function Review({
 }) {
   const s = useStyles();
   const c = useColors();
-  const [adding, setAdding] = useState(false);
   const turned = state.design.kind === 'turned';
   const left = state.questions.filter((q) => q.src !== 'measured').length;
-  const feature = (id: string) => state.design.features.find((f) => f.id === id);
   const canFlip = flippable(state.views);
 
   return (
@@ -105,27 +98,6 @@ export function Review({
             </Card>
             <Small>Изпъкналото по лицата отгоре и отдолу (монета, надпис) от снимките. Изключете го, ако шарката е само цвят: стикер, печат, дърво.</Small>
           </>
-        )}
-      </Section>
-
-      <Section label="Разпознато">
-        <Card style={s.list}>
-          {state.items.map((item, k) => (
-            <ItemRow key={item.id} item={item} last={k === state.items.length - 1} busy={busy} through={!feature(item.id)?.depth} channel={!!feature(item.id)?.open} onOp={onOp} />
-          ))}
-        </Card>
-        {!adding ? (
-          <Button title="Добави елемент" sub="отвор, джоб, канал, заобляне, фаска" icon="add" variant="secondary" onPress={() => setAdding(true)} disabled={busy} />
-        ) : (
-          <AddFeature
-            turned={turned}
-            busy={busy}
-            onCancel={() => setAdding(false)}
-            onAdd={(add) => {
-              setAdding(false);
-              onOp({ add });
-            }}
-          />
         )}
       </Section>
 
@@ -212,46 +184,6 @@ function TapPhoto({ jobId, photo, stamp, busy, onRemove }: { jobId: string; phot
   );
 }
 
-function ItemRow({ item, last, busy, through, channel, onOp }: { item: CadItem; last: boolean; busy: boolean; through: boolean; channel: boolean; onOp: (op: CadOp) => void }) {
-  const s = useStyles();
-  const c = useColors();
-  const isFeature = item.kind !== 'body' && item.kind !== 'view';
-  const plain = item.kind === 'view' && item.text.includes('правоъгълник') && !item.text.includes('заобл');
-  const cut = (item.kind === 'hole' || item.kind === 'rect' || item.kind === 'slot') && !channel; // каналът до стената е по цялата дължина
-  return (
-    <View style={[s.item, !last && s.itemLine]}>
-      <Ionicons name={ICON[item.kind] ?? 'ellipse-outline'} size={18} color={c.accent} />
-      <Text style={s.itemText}>{item.text}</Text>
-      {cut && (
-        <Pressable style={s.chip} onPress={() => onOp({ through: [item.id, !through] })} disabled={busy} accessibilityRole="button">
-          <Text style={s.chipText}>{through ? 'проходен' : 'глух'}</Text>
-        </Pressable>
-      )}
-      {(isFeature || (item.kind === 'view' && !plain)) && (
-        <Pressable
-          style={s.chip}
-          onPress={() => onOp({ remove: item.id })}
-          disabled={busy}
-          accessibilityRole="button"
-          accessibilityLabel={isFeature ? 'Махни' : 'Опрости до правоъгълник'}
-        >
-          <Ionicons name={isFeature ? 'trash-outline' : 'square-outline'} size={16} color={c.text2} />
-        </Pressable>
-      )}
-    </View>
-  );
-}
-
-const ICON: Partial<Record<CadItem['kind'], 'cube-outline' | 'scan-outline' | 'ellipse-outline' | 'square-outline' | 'remove-outline' | 'radio-button-off-outline' | 'triangle-outline'>> = {
-  body: 'cube-outline',
-  view: 'scan-outline',
-  hole: 'radio-button-off-outline',
-  rect: 'square-outline',
-  slot: 'remove-outline',
-  fillet: 'ellipse-outline',
-  chamfer: 'triangle-outline',
-};
-
 /* 3D по оценките: създава се наново (key) при всяка промяна на описанието. */
 function Preview({ jobId, stamp }: { jobId: string; stamp: string }) {
   const s = useStyles();
@@ -294,137 +226,6 @@ function Preview({ jobId, stamp }: { jobId: string; stamp: string }) {
 }
 
 // --- Добавяне на елемент -------------------------------------------------------------------------------------------
-
-const TYPES: { value: CadFeatureType; label: string }[] = [
-  { value: 'hole', label: 'Отвор' },
-  { value: 'rect', label: 'Правоъгълен изрез' },
-  { value: 'slot', label: 'Канал' },
-  { value: 'fillet', label: 'Заобляне' },
-  { value: 'chamfer', label: 'Фаска' },
-];
-const FACES: { value: CadFace; label: string }[] = [
-  { value: 'top', label: 'Отгоре' },
-  { value: 'front', label: 'Отпред' },
-  { value: 'left', label: 'Отляво' },
-  { value: 'bottom', label: 'Отдолу' },
-  { value: 'back', label: 'Отзад' },
-  { value: 'right', label: 'Отдясно' },
-];
-const EDGES: { value: CadEdges; label: string }[] = [
-  { value: 'vertical', label: 'Вертикалните' },
-  { value: 'top', label: 'Горните' },
-  { value: 'bottom', label: 'Долните' },
-  { value: 'all', label: 'Всички' },
-];
-// Осите в равнината на всяка стена (за "в средата по ..."), както ги брои сървърът (design.plane_axes).
-const ALONG: Record<CadFace, [string, string]> = {
-  top: ['дължината', 'ширината'],
-  bottom: ['дължината', 'ширината'],
-  front: ['дължината', 'височината'],
-  back: ['дължината', 'височината'],
-  left: ['ширината', 'височината'],
-  right: ['ширината', 'височината'],
-};
-const THREADS = ['', 'M3', 'M4', 'M5', 'M6', 'M8', 'M10', 'M12'];
-
-function AddFeature({ turned, busy, onAdd, onCancel }: { turned: boolean; busy: boolean; onAdd: (a: CadAdd) => void; onCancel: () => void }) {
-  const s = useStyles();
-  const [t, setT] = useState<CadFeatureType>('hole');
-  const [face, setFace] = useState<CadFace>(turned ? 'left' : 'top');
-  const [through, setThrough] = useState(true);
-  const [centered, setCentered] = useState<[boolean, boolean]>([true, true]);
-  const [edges, setEdges] = useState<CadEdges>(turned ? 'ends' : 'vertical');
-  const [thread, setThread] = useState('');
-  const edgeType = t === 'fillet' || t === 'chamfer';
-  const faces = turned ? FACES.filter((f) => f.value === 'left' || f.value === 'top') : FACES;
-  const along = turned ? (face === 'left' ? ['', ''] : ['дължината', '']) : ALONG[face];
-  return (
-    <Card style={s.add}>
-      <Text style={s.addTitle}>Нов елемент</Text>
-      <Chips options={TYPES} value={t} onChange={setT} />
-      {edgeType ? (
-        <>
-          <Small>Кои ръбове</Small>
-          <Chips options={turned ? [{ value: 'ends', label: 'Краищата' }, { value: 'all', label: 'Всички' }] : EDGES} value={edges} onChange={setEdges} />
-        </>
-      ) : (
-        <>
-          <Small>{turned ? 'Къде' : 'От коя страна започва'}</Small>
-          <Chips options={turned ? faces.map((f) => ({ value: f.value, label: f.value === 'left' ? 'По оста' : 'Напречно' })) : faces} value={face} onChange={setFace} />
-          <Chips
-            options={[
-              { value: 'through', label: 'Проходен' },
-              { value: 'blind', label: 'Глух (с дълбочина)' },
-            ]}
-            value={through ? 'through' : 'blind'}
-            onChange={(v) => setThrough(v === 'through')}
-          />
-          {along.map(
-            (a, k) =>
-              !!a && (
-                <Chips
-                  key={a + k}
-                  options={[
-                    { value: 'c', label: `В средата по ${a}` },
-                    { value: 'm', label: 'Ще го измеря' },
-                  ]}
-                  value={centered[k] ? 'c' : 'm'}
-                  onChange={(v) => setCentered((cur) => (k === 0 ? [v === 'c', cur[1]] : [cur[0], v === 'c']))}
-                />
-              ),
-          )}
-          {t === 'hole' && (
-            <>
-              <Small>Резба (по желание; в модела отворът е с диаметъра, който измерите)</Small>
-              <Chips options={THREADS.map((v) => ({ value: v, label: v || 'Без' }))} value={thread} onChange={setThread} />
-            </>
-          )}
-        </>
-      )}
-      <View style={s.addButtons}>
-        <Button title="Отказ" variant="ghost" onPress={onCancel} style={s.flex} />
-        <Button
-          title="Добави"
-          icon="add"
-          loading={busy}
-          style={s.flex}
-          onPress={() =>
-            onAdd(
-              edgeType
-                ? { t, edges }
-                : {
-                    t,
-                    face,
-                    through,
-                    centered: turned ? [face === 'left', true] : centered,
-                    ...(t === 'hole' && thread && { thread }),
-                  },
-            )
-          }
-        />
-      </View>
-    </Card>
-  );
-}
-
-function Chips<T extends string>({ options, value, onChange }: { options: { value: T; label: string }[]; value: T; onChange: (v: T) => void }) {
-  const s = useStyles();
-  return (
-    <View style={s.chips}>
-      {options.map((o) => (
-        <Pressable
-          key={o.value}
-          style={[s.pick, o.value === value && s.pickOn]}
-          onPress={() => onChange(o.value)}
-          accessibilityRole="button"
-          accessibilityState={{ selected: o.value === value }}
-        >
-          <Text style={[s.pickText, o.value === value && s.pickTextOn]}>{o.label}</Text>
-        </Pressable>
-      ))}
-    </View>
-  );
-}
 
 const useStyles = makeStyles((c) => ({
   flex: { flex: 1 },

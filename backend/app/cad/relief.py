@@ -31,8 +31,15 @@ RES = 240  # точки на мрежата по по-дългата стран�
 # на портрета беше едно изпъкнало петно с ров около него, при 3% се виждат косата и надписите, при 2% - и шумът.
 DETAIL = 0.03
 EDGE = 0.035  # релефът изчезва плавно в толкова (от по-късата страна) до ръба на плоското лице и до отворите
-AMPLITUDE = (0.006, 0.15, 0.8)  # височината на релефа: толкова от по-късата страна на лицето, между мм
-THICK = 0.12  # и не повече от толкова от дебелината на детайла
+# Височината на релефа: толкова от по-късата страна на лицето, между мм, и не повече от THICK от дебелината. Монета от
+# 27 мм: 0,4 мм, ключ: 0,35 мм. Преди 0,15 мм: под един слой при печат, на ключа не се виждаше нищо (2026-12-10).
+AMPLITUDE = (0.015, 0.3, 1.0)
+THICK = 0.25
+# Толкова (от по-дългата страна на лицето) навътре от ръба и отворите моделът за дълбочина смесва детайла с масата
+# зад него: тъмни ями по зъбите на ключа, които взимаха целия релеф. Там е гладко (височината е най-близката отвътре,
+# за да не влиза ивицата в изглаждането), а релефът започва плавно след нея.
+BAND = 0.02
+LOCAL, FLOOR = 0.08, 0.35
 # Истински релеф или измислен от печата (виж shading), само по вътрешната част на лицето (GATE_EDGE от по-късата
 # страна от ръба навътре: там и при гладко лице има ивици от заоблените ръбове и сянката). Напасването е главното:
 # монети (20 евроцента, 2 евро) 0,16-0,41; пи от пластмаса, шперплат, куки, USB със стикери, поставка с карта:
@@ -92,8 +99,15 @@ def heights(image: Image.Image, A: np.ndarray, region, depth_fn, cache: Path | N
     pts = shapely.points(X.ravel(), Y.ravel())
     inside = shapely.contains(region, pts).reshape(X.shape)
     dist = shapely.distance(region.boundary, pts).reshape(X.shape)
+    band = BAND * max(x1 - x0, y1 - y0)
+    solid = inside & (dist >= band)
+    if solid.sum() >= 100:
+        _, (iy, ix) = ndimage.distance_transform_edt(~solid, return_indices=True)
+        d = d[iy, ix]
+    else:
+        band = 0.0
     edge = EDGE * min(x1 - x0, y1 - y0)
-    t = np.clip(dist / edge, 0, 1) * inside
+    t = np.clip((dist - band) / edge, 0, 1) * inside
     w = t * t * (3 - 2 * t)  # плавно от 0 на ръба до 1 навътре
     core = w > 0.99
     if core.sum() < 100:
@@ -109,6 +123,11 @@ def heights(image: Image.Image, A: np.ndarray, region, depth_fn, cache: Path | N
 
     r = detail(d, 0.7)
     s = float(np.percentile(np.abs(r[core]), SPREAD)) or 1.0
+    # Мащабът и според околността (LOCAL от по-дългата страна): плиткият надпис до дълбоките канали на ключа иначе
+    # оставаше почти гладък. Не по-малко от FLOOR от общия, за да не се надува шумът по гладкото.
+    loc = np.sqrt(ndimage.gaussian_filter(r * r * w, LOCAL * max(len(xs), len(ys)))
+                  / np.maximum(ndimage.gaussian_filter(w, LOCAL * max(len(xs), len(ys))), 1e-6))
+    s = np.maximum(2.5 * loc, FLOOR * s)
     h = (np.clip(r / s, -1, 1) if COMPRESS == "clip" else np.tanh(r / s)) * inside
     gray = np.asarray(image.convert("L"), np.float64)
     bright = detail(ndimage.map_coordinates(gray, [py, px], order=1, mode="nearest"))
