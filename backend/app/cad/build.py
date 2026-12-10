@@ -54,6 +54,8 @@ def clean(raw: dict) -> dict:
          "notes": [_txt(n, 300) for n in (raw.get("notes") or [])[:20]]}  # fmt: skip
     if raw.get("flat"):
         d["flat"] = True
+    if raw.get("relief") in ("on", "off"):  # релефът по лицата, избран на ръка (без него: автоматично, relief.py)
+        d["relief"] = raw["relief"]
     if raw.get("upright") and raw["kind"] == "turned":  # изправен цилиндър (cylinder.py): файловете стоят на дъното
         d["upright"] = True
     if len(raw.get("dims") or {}) > 400 or len(raw.get("levels") or {}) > 400:

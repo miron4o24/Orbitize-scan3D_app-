@@ -725,3 +725,10 @@ def test_height_is_asked_on_the_end_photo_next_to_the_width():
     orient.pop("right")
     h = next(q for q in P.overall({"orient": orient, "round": {"top": False, "end": False}}) if q["id"] == "H")
     assert h["photo"] == "front" and h["known"] == "L"
+
+
+def test_the_relief_choice_from_the_app_is_kept_and_nothing_else():
+    d = D.new("block", 30, 30, 2)
+    assert B.clean(d | {"relief": "on"})["relief"] == "on"
+    assert B.clean(d | {"relief": "off"})["relief"] == "off"
+    assert "relief" not in B.clean(d | {"relief": "maybe"})

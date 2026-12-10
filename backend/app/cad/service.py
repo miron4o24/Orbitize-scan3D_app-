@@ -1152,8 +1152,9 @@ def relief_faces(job: Path, d: dict) -> list[dict]:
 def relief(job: Path, d: dict, work: Path) -> list[dict]:
     """Релефът от снимките отгоре и отдолу върху построения детайл в `work`: само part.stl и прегледът (part.glb,
     display.ply), не STEP и part.py. В отделен процес (моделът за дълбочина е голям); при грешка или без релеф
-    детайлът остава както е построен. Връща за всяко лице дали е с релеф (за отчета)."""
-    if not RELIEF:
+    детайлът остава както е построен. Връща за всяко лице дали е с релеф (за отчета). d["relief"]: "on" - релефът
+    от снимките и без проверката по сенките (тя не различава релеф при равна светлина), "off" - гладки лица."""
+    if not RELIEF or d.get("relief") == "off":
         return []
     try:
         faces = relief_faces(job, d)
@@ -1164,7 +1165,8 @@ def relief(job: Path, d: dict, work: Path) -> list[dict]:
         return []
     req = work.with_name(work.name + ".relief.json")
     out = work / "part.relief.stl"
-    req.write_text(json.dumps({"stl": str(work / "part.stl"), "out": str(out), "faces": faces}), encoding="utf-8")
+    req.write_text(json.dumps({"stl": str(work / "part.stl"), "out": str(out), "faces": faces,
+                               "force": d.get("relief") == "on"}), encoding="utf-8")
     if not _builds.acquire(timeout=BUILD_WAIT_S):
         req.unlink(missing_ok=True)
         return []

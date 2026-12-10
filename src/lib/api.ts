@@ -527,6 +527,7 @@ export type CadDesign = {
   features: CadFeature[];
   notes: string[];
   flips?: Partial<Record<'side' | 'end', [boolean, boolean]>>; // обръщане на ръка на изгледите отпред и отстрани
+  relief?: 'on' | 'off'; // релефът от снимките, избран на ръка (без него: сървърът решава по сенките)
   [key: string]: unknown; // нивата и изгледите: приложението само ги връща на сървъра
 };
 export type CadQuestion = {
@@ -575,6 +576,7 @@ export type CadReport = {
   estimated_names: string[];
   elements: string[];
   adjusted?: string[]; // радиусите, свити, за да се съберат дъгите (по-старите отчети нямат)
+  relief?: { name: string; relief: boolean; height_mm?: number }[]; // горното и долното лице (празно: няма снимки или е изключен)
 };
 export type CadFile = 'part.step' | 'part.py' | 'part.stl' | 'part.glb' | 'drawing.png';
 

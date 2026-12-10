@@ -136,3 +136,13 @@ def test_a_plain_face_stays_flat(tmp_path):
     face = {"name": "top", "side": "+", "A": A, "photo": str(save(tmp_path, "top", np.full(bump().shape, 128.0)))}
     rep, m = run(tmp_path, [face], brightness)
     assert not rep["faces"][0]["relief"] and len(m.faces) == 12
+
+
+def test_relief_asked_for_in_the_app_is_made_even_when_the_shading_does_not_prove_it(tmp_path):
+    """Монета при равна светлина: сенките не доказват релефа, но потребителят го избира ("force")."""
+    face = {"name": "top", "side": "+", "A": A, "photo": str(printed_photo(tmp_path, "top"))}
+    out = tmp_path / "out.stl"
+    rep = RL.run({"stl": str(part(tmp_path)), "out": str(out), "faces": [face], "force": True}, brightness)
+    m = trimesh.load(out, force="mesh")
+    assert rep["faces"][0]["relief"] and rep["watertight"]
+    assert m.bounds[1][2] > H
