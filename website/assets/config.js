@@ -5,7 +5,7 @@ window.ORBITIZE = {
   appName: "Orbitize",
   apiUrl: "https://ustyle.tail7978cf.ts.net",
   // The newest Android build (EAS). Change it after every new build.
-  apkUrl: "https://expo.dev/artifacts/eas/qdHYuE3SCBs6QJZhoScijDdbyMmvB18Spk8nCKOdUGs.apk",
+  apkUrl: "https://expo.dev/artifacts/eas/ngTGrUN3ms2Lx3NuE-W_pE-W5LV4p0sONJpGJ8D_2z0.apk",
   googleClientId: "814464272568-p3lknkud9vg4alfcn1beq695bjtffc8u.apps.googleusercontent.com",
   // Shown on the Privacy and Terms pages. Fill it in before asking Google to verify the sign-in.
   contactEmail: "",
