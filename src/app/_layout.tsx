@@ -84,6 +84,7 @@ export default function RootLayout() {
           <Stack.Screen name="capture" options={{ headerShown: false, animation: 'fade_from_bottom' }} />
           <Stack.Screen name="engineer" options={{ headerShown: false, animation: 'fade_from_bottom' }} />
           <Stack.Screen name="box" options={{ headerShown: false, animation: 'fade_from_bottom' }} />
+          <Stack.Screen name="photo" options={{ headerShown: false, animation: 'fade_from_bottom' }} />
           <Stack.Screen name="processing/[id]" options={{ title: '' }} />
           <Stack.Screen name="viewer/[id]" options={{ headerShown: false }} />
           <Stack.Screen name="community/[id]" options={{ headerShown: false }} />

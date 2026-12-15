@@ -17,7 +17,7 @@ import { errorText } from '@/lib/api';
 import { refreshProfile } from '@/lib/auth';
 import { shortDate } from '@/lib/dates';
 import { importVideo } from '@/lib/importVideo';
-import { aiAvailable, BOX_INFO, CAD_INFO, PRO_INFO } from '@/lib/prefs';
+import { aiAvailable, BOX_INFO, CAD_INFO, photoAvailable, PRO_INFO } from '@/lib/prefs';
 import { badgeOf, isAi, openEntry, useLibrary, type Entry } from '@/lib/library';
 import { checkProgress, useProgress } from '@/lib/progress';
 import { useSession } from '@/lib/session';
@@ -64,6 +64,7 @@ export default function Home() {
   const progress = useProgress();
 
   const canAi = !!user && aiAvailable(); // прочита се отново при всяка промяна на сесията (профила)
+  const canPhoto = !!user && photoAvailable(); // само когато сървърът има ключа (платената услуга)
 
   useFocusEffect(
     useCallback(() => {
@@ -162,6 +163,18 @@ export default function Home() {
                   />
                 </TourTarget>
               </View>
+              {canPhoto && (
+                <PressScale onPress={() => router.push('/photo')} style={s.wide} accessibilityRole="button" accessibilityLabel="ИИ модел от една снимка">
+                  <View style={s.wideIcon}>
+                    <Ionicons name="image-outline" size={20} color={c.accent} />
+                  </View>
+                  <View style={s.flex}>
+                    <Text style={s.modeTitle}>ИИ модел от снимка</Text>
+                    <Text style={s.modeSub}>Една снимка отпред: ИИ предполага гърба</Text>
+                  </View>
+                  <Text style={s.modeTime}>{PRO_INFO.photo.time}</Text>
+                </PressScale>
+              )}
               <PressScale onPress={() => router.push('/box')} style={s.wide} accessibilityRole="button" accessibilityLabel="Кутия за предмет: снимка отгоре и мерки">
                 <View style={s.wideIcon}>
                   <Ionicons name="archive-outline" size={20} color={c.accent} />

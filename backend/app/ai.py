@@ -19,6 +19,7 @@ from scipy import ndimage
 
 from . import mesh as M
 from . import outline as OL
+from . import photo3d
 from . import pipeline as P
 from . import sam3 as SAM3
 from . import segment as S
@@ -28,14 +29,15 @@ from . import texture as TX
 # single: ИИ моделът. Очертанията от 3D се изрязват от SAM 3 в облака на Roboflow (app/sam3.py), когато сървърът има
 # ключа, иначе (и за всеки кадър, за който облакът не отговори) от MobileSAM. sam3: старият тестов трети режим от
 # приложения от 06.12.2026, вече същото като single.
-METHODS = ("single", "sam3")
+METHODS = ("single", "sam3", "photo")  # photo: от една снимка (app/photo3d.py, Hunyuan3D през fal.ai, платено)
 CANDIDATES = 120  # кадри, прочетени от видеото за резервния път
 
 
 def available() -> dict:
     """Какво може да се използва на този сървър; express: сканирането (app/pipeline.py), edit: нов модел от
     съществуващ (табелка с име, app/edit.py)."""
-    return {"express": True, "edit": True, "single": single3d.ready(), "sam3": single3d.ready() and SAM3.ready()}
+    return {"express": True, "edit": True, "single": single3d.ready(), "sam3": single3d.ready() and SAM3.ready(),
+            "photo": photo3d.ready()}  # fmt: skip
 
 
 # --- Кадри ----------------------------------------------------------------------------------------------------------
@@ -334,6 +336,8 @@ def run(job: Path, method: str, flat_base: bool, set_state: Callable[[str], None
     set_state("reconstructing")
     if method not in METHODS:
         raise P.Failed("Непознат начин за модел.")
+    if method == "photo":
+        return photo3d.run(job, flat_base, set_state, step)
     P.OUTLINES.model = "sam3" if SAM3.ready() else None
     try:
         return single(job, work, flat_base, set_state, sh, tune) | {"ai": method}

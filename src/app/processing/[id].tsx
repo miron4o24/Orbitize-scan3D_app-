@@ -62,6 +62,7 @@ const SUBSTEPS: Record<string, string> = {
   'shape from motion sensors': 'Изграждане на формата',
   // AI модели
   'ai modelling': 'AI изгражда модела',
+  'downloading the model': 'Изтегляне на модела',
   'understanding the request': 'Разчитане на промяната',
   'finding the part': 'Намиране на частта от модела',
 };
@@ -138,6 +139,13 @@ const PRO_PLANS: Record<ProMethod, [string, number][]> = {
     ['texturing', 20],
   ],
   single: SINGLE_PLAN,
+  // От една снимка (сървър app/photo3d.py): изрязване, Hunyuan3D в облака (опашка и изграждане), изтегляне, печат.
+  photo: [
+    ['finding the object', 45],
+    ['ai modelling', 120],
+    ['downloading the model', 10],
+    ['cleaning', 25],
+  ],
   sam3: SINGLE_PLAN, // старият тестов трети режим: същото като single
 };
 
@@ -316,7 +324,7 @@ export default function Processing() {
       const now = getScan(id) ?? scan!;
       // Само AI моделът: стандартното сканиране е премахнато, затова и по-старо сканиране се опитва отново с него
       // (и тестовото със SAM 3: ИИ моделът вече изрязва кадрите със SAM 3 в облака).
-      const method = 'single';
+      const method = now.method === 'photo' ? 'photo' : 'single';
       update({ method, quality: undefined });
       const started = await retrying(() =>
         startJob(job.id, {

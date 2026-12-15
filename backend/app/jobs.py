@@ -172,6 +172,15 @@ def summaries() -> list[dict]:
     return [{k: s.get(k) for k in ("id", "state", "error", "step", "created", "report")} for s in out]
 
 
+def recent(owner: str | None, method: str, seconds: float = 86_400) -> int:
+    """Колко задачи с този начин е пуснал профилът през последните `seconds` (за платените услуги)."""
+    since, n = time.time() - seconds, 0
+    for d in DATA.iterdir():
+        s = read(d.name) or {}
+        n += s.get("owner") == owner and (s.get("params") or {}).get("method") == method and s.get("created", 0) >= since
+    return n
+
+
 def count() -> int:
     """Задачи, които се броят към MAX_JOBS: всички освен завършените сканирания в профили (те имат собствено
     ограничение)."""
