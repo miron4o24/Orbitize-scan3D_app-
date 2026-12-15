@@ -133,6 +133,9 @@ def make(job: Path, longest_mm: float) -> bytes:
             textured = None
     if not textured and len(mesh.faces) > FACES and not cad:
         mesh = M.decimate(mesh, FACES, keep_closed=False)
+    if (job / "box" / "box.json").exists():  # кутия (app/box.py): острите ръбове остават остри
+        mesh = trimesh.graph.smooth_shade(mesh, angle=math.radians(30), facet_minarea=None)
+        return M.export(mesh, "glb", longest_mm / 1000)
     if not textured and mesh.visual.kind == "vertex":
         textured = [baked(mesh)]
     return M.export(mesh, "glb", longest_mm / 1000, textured, unlit=not cad)

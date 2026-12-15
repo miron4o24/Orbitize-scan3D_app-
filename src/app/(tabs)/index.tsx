@@ -17,7 +17,7 @@ import { errorText } from '@/lib/api';
 import { refreshProfile } from '@/lib/auth';
 import { shortDate } from '@/lib/dates';
 import { importVideo } from '@/lib/importVideo';
-import { aiAvailable, CAD_INFO, PRO_INFO } from '@/lib/prefs';
+import { aiAvailable, BOX_INFO, CAD_INFO, PRO_INFO } from '@/lib/prefs';
 import { badgeOf, isAi, openEntry, useLibrary, type Entry } from '@/lib/library';
 import { checkProgress, useProgress } from '@/lib/progress';
 import { useSession } from '@/lib/session';
@@ -162,6 +162,16 @@ export default function Home() {
                   />
                 </TourTarget>
               </View>
+              <PressScale onPress={() => router.push('/box')} style={s.wide} accessibilityRole="button" accessibilityLabel="Кутия за предмет: снимка отгоре и мерки">
+                <View style={s.wideIcon}>
+                  <Ionicons name="archive-outline" size={20} color={c.accent} />
+                </View>
+                <View style={s.flex}>
+                  <Text style={s.modeTitle}>Кутия за предмет</Text>
+                  <Text style={s.modeSub}>Снимка отгоре и мерки: гнездо по формата, изрези за пръстите, капак</Text>
+                </View>
+                <Text style={s.modeTime}>{BOX_INFO.time}</Text>
+              </PressScale>
               <TourTarget id="home-upload" style={s.uploadWrap}>
                 <ArrowLink label={importing ? 'Отваряне…' : 'Качи готово видео'} onPress={upload} />
               </TourTarget>
@@ -321,6 +331,26 @@ const useStyles = makeStyles((c) => ({
   modeTitle: { fontFamily: font.semibold, fontSize: 16, color: c.text },
   modeSub: { fontFamily: font.regular, fontSize: 13, lineHeight: 18, color: c.text2 },
   modeTime: { fontFamily: font.monoMedium, fontSize: 12, color: c.muted, marginTop: 'auto' },
+  wide: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.md,
+    padding: space.md,
+    borderWidth: 1,
+    borderColor: c.line,
+    borderRadius: radius.md,
+    backgroundColor: c.surface,
+    marginTop: space.sm,
+  },
+  wideIcon: {
+    width: 40,
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: radius.sm,
+    borderWidth: 1,
+    borderColor: c.accentLine,
+  },
   uploadWrap: { alignSelf: 'center', marginTop: space.md },
   stats: { flexDirection: 'row', borderWidth: 1, borderColor: c.line, borderRadius: radius.md, backgroundColor: c.surface },
   stat: { flex: 1, paddingVertical: space.md, paddingHorizontal: space.md, gap: 4 },

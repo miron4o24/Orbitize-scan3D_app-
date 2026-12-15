@@ -24,6 +24,7 @@ from . import accounts as A
 from . import admin
 from . import ai as AI
 from . import ar as AR
+from . import box as BX
 from . import community
 from . import edit as ED
 from . import jobs
@@ -556,6 +557,31 @@ def cad_build(job_id: str, body: CadBuild, p: Principal = Depends(A.heavy)):
     return jobs.public(job_id)
 
 
+class BoxParams(BaseModel):
+    L: float = Field(gt=0, le=2000)  # дължина, ширина и височина на предмета (мм)
+    W: float = Field(gt=0, le=2000)
+    H: float = Field(gt=0, le=2000)
+
+
+@app.post("/jobs/{job_id}/box")
+def box_build(job_id: str, body: BoxParams, p: Principal = Depends(A.heavy)):
+    """Кутия за предмета (app/box.py) от снимката отгоре (качена като top.jpg и прочетена с cad/read) и мерките;
+    задачата става готова модел (в историята, с основата и капака един до друг)."""
+    job = cad_job(job_id, p)
+    outer = cad_call(CAD.shots, job)["top"]["outer"]
+    try:
+        report = BX.make(job, outer, body.L, body.W, body.H)
+    except BX.BoxError as e:
+        raise HTTPException(400, str(e)) from e
+    jobs.write(job_id, state="done", report=report, error=None, step=None, params={"method": "box"})
+    try:
+        (job / jobs.THUMB).unlink(missing_ok=True)
+        jobs.thumbnail(job_id)
+    except OSError:
+        pass
+    return jobs.public(job_id)
+
+
 @app.get("/jobs/{job_id}/cad/file/{name}")
 def cad_file(job_id: str, name: str, p: Principal = Depends(principal)):
     """Файловете на построения детайл: part.step (за CAD програмите), part.py (кодът), part.stl (в мм), part.glb
@@ -620,10 +646,11 @@ def result(job_id: str, fmt: str, longest_mm: float | None = Query(None, gt=0, l
         CAD.refresh(job)  # построен преди цветните части: същото тяло с новия вид (и нова картинка в историята)
     cad = (out / "display.ply").exists() and fmt == "glb"
     mesh = trimesh.load(job / "model.ply", force="mesh", process=not cad)
-    if fmt == "glb" and not cad and (out / "part.stl").exists():  # построен преди display.ply: само острите ръбове
+    sharp = (out / "part.stl").exists() or BX.is_box(job)  # кутия: острите ръбове остават остри
+    if fmt == "glb" and not cad and sharp:  # построен преди display.ply: само острите ръбове
         mesh = trimesh.graph.smooth_shade(mesh, angle=math.radians(30), facet_minarea=None)
     textured = TX.load(job) if fmt == "glb" and texture else None
-    if textured is None:
+    if textured is None and not BX.is_box(job):  # кутията е от равни стени: заглаждането само заобля ръбовете
         mesh = M.smooth(mesh, smooth)
     return Response(
         M.export(mesh, fmt, longest_mm, textured),

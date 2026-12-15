@@ -37,7 +37,7 @@ export type Report = {
   seconds?: number;
   object_width?: number; // медианният дял от ширината на кадъра, който заема предметът
   tips?: string[]; // съвети от сървъра, ако видеото е заснето така, че моделът страда (гладка повърхност, отблясъци)
-  ai?: AiMethod | 'cad'; // създаден от AI или в инженерния режим, а не сканиран
+  ai?: AiMethod | 'cad' | 'box'; // създаден от AI, в инженерния режим или кутия за предмет (box), а не сканиран
   object?: string; // какво е видял AI, на български
   real_mm?: number | null; // реалната най-дълга страна: оценка на AI или резултат от текстова промяна
   // при размер 100 мм, за оценката на печата (lib/printEstimate.ts); за по-стари сканирания: getGeometry
@@ -45,6 +45,7 @@ export type Report = {
   area_mm2?: number;
   edit?: { prompt: string; changes: string[]; source: string | null }; // създаден чрез текстова промяна
   cad?: CadReport; // инженерният режим: детайлът, построен от измерените размери
+  box?: { size_mm: [number, number, number]; item_mm: [number, number, number]; clearance_mm: number }; // кутия за предмет
 };
 
 export type Geometry = { dimensions_mm: [number, number, number]; volume_mm3: number; area_mm2: number };
@@ -56,7 +57,7 @@ export type Geometry = { dimensions_mm: [number, number, number]; volume_mm3: nu
 // изрязват кадрите със SAM 3 в облака, сървър app/sam3.py).
 export type AiMethod = 'single' | 'sam3';
 export type ProMethod = 'express' | 'edit' | AiMethod;
-export type Method = 'scan' | 'cad' | ProMethod; // cad: инженерният режим (безплатен, не е сканиране)
+export type Method = 'scan' | 'cad' | 'box' | ProMethod; // cad: инженерният режим, box: кутия за предмет (не са сканирания)
 
 export type ResultFormat = 'glb' | 'stl' | 'obj' | '3mf';
 
@@ -603,6 +604,10 @@ export const cadEdit = (jobId: string, design: CadDesign, op: CadOp) =>
   cadCall<CadState>('POST', `/jobs/${jobId}/cad/edit`, { design, op });
 export const cadBuild = (jobId: string, design: CadDesign) =>
   cadCall<Job>('POST', `/jobs/${jobId}/cad/build`, { design });
+// Кутия за предмет (сървър app/box.py) от снимката отгоре (качена и прочетена като в инженерния режим) и мерките на
+// предмета в мм: задачата става готов модел с основата и капака един до друг.
+export const boxBuild = (jobId: string, sizes: { L: number; W: number; H: number }) =>
+  cadCall<Job>('POST', `/jobs/${jobId}/box`, sizes);
 export const cadQuestionUrl = (jobId: string, dim: string, stamp: string) => `${API_URL}/jobs/${jobId}/cad/question/${dim}.png?s=${stamp}`;
 export const cadPhotoUrl = (jobId: string, photo: CadPhoto, stamp: string) => `${API_URL}/jobs/${jobId}/cad/photo/${photo}.jpg?s=${stamp}`;
 // Снимката с очертанието, изрязано от нея (за проверка преди мерките), и поправката му с докосване: точки x, y от 0 до 1

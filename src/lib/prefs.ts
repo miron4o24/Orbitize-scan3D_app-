@@ -19,8 +19,11 @@ export const PRO_INFO: Record<ProMethod, { label: string; time: string; minutes:
 // Инженерният режим (сървър app/cad): безплатен, детайлът се строи от измерените размери.
 export const CAD_INFO = { label: 'Инженерен CAD', time: '~5 мин' };
 
+// Кутия за предмет (сървър app/box.py): от една снимка отгоре и три мерки.
+export const BOX_INFO = { label: 'Кутия', time: '~2 мин' };
+
 /* Как е създаден моделът, за етикета в прегледа. */
-export const madeWith = (ai: ProMethod | 'cad') => (ai === 'cad' ? CAD_INFO.label : PRO_INFO[ai].label);
+export const madeWith = (ai: ProMethod | 'cad' | 'box') => (ai === 'cad' ? CAD_INFO.label : ai === 'box' ? BOX_INFO.label : PRO_INFO[ai].label);
 
 /* Дали може да се създаде AI модел: всеки влязъл профил, освен ако сървърът няма AI модела. */
 export function aiAvailable(): boolean {
