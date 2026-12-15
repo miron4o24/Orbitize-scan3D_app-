@@ -789,16 +789,20 @@ def claim_scans(body: Claim, p: Principal = Depends(signed_in)):
 # --- Публични линкове -----------------------------------------------------------------------------------------------
 
 
+class ShareParams(BaseModel):
+    longest_mm: float | None = Field(None, gt=0, le=2000)  # реалният размер от приложението, за AR на страницата
+
+
 @router.post("/me/scans/{job_id}/share")
-def share_scan(job_id: str, p: Principal = Depends(signed_in)):
+def share_scan(job_id: str, body: ShareParams | None = None, p: Principal = Depends(signed_in)):
+    """Публичният линк (и QR кодът в приложението). Повторна заявка връща същия линк и обновява реалния размер."""
     row = owned_row(job_id, p.user_id)
     if jobs.read(job_id).get("state") != "done":
         raise HTTPException(409, "Може да се сподели само готов модел.")
-    if row.share:
-        return {"share": row.share}
-    slug = secrets.token_urlsafe(9)  # 72 случайни бита: линковете не могат да се познаят
+    slug = row.share or secrets.token_urlsafe(9)  # 72 случайни бита: линковете не могат да се познаят
+    values = {"share": slug} | ({"longest_mm": body.longest_mm} if body and body.longest_mm else {})
     with need_db().begin() as c:
-        c.execute(sa.update(db.scans).where(db.scans.c.job_id == job_id).values(share=slug))
+        c.execute(sa.update(db.scans).where(db.scans.c.job_id == job_id).values(**values))
     return {"share": slug}
 
 
@@ -823,74 +827,6 @@ def shared(slug: str) -> sa.Row:
     return row
 
 
-SHARE_PAGE = """<!doctype html>
-<html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{title} · Orbitize</title>
-<meta property="og:title" content="{title}">
-<meta property="og:description" content="A 3D scan by {owner}. Open it to turn it around.">
-<meta property="og:image" content="{base}/s/{slug}/thumb.jpg">
-<style>
-  :root {{ color-scheme: light; --bg: #f5f7fb; --card: #fff; --text: #0f172a; --muted: #64748b; --accent: #2563eb; }}
-  * {{ box-sizing: border-box; }}
-  body {{ margin: 0; font: 16px/1.4 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: var(--bg);
-         color: var(--text); }}
-  main {{ max-width: 960px; margin: 0 auto; padding: 16px; }}
-  .view {{ position: relative; height: min(70vh, 640px); background: var(--card); border-radius: 20px;
-          box-shadow: 0 1px 3px rgba(15,23,42,.08), 0 8px 24px rgba(15,23,42,.06); overflow: hidden; }}
-  canvas {{ display: block; width: 100%; height: 100%; touch-action: none; }}
-  #status {{ position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); }}
-  h1 {{ font-size: 22px; margin: 18px 4px 4px; }}
-  p {{ margin: 4px; color: var(--muted); }}
-  .hint {{ font-size: 14px; }}
-</style></head>
-<body><main>
-  <div class="view"><canvas id="c"></canvas><div id="status">Loading the model…</div></div>
-  <h1>{title}</h1>
-  <p>Scanned by {owner} · {size}</p>
-  <p class="hint">Drag to turn it, pinch or scroll to zoom.</p>
-</main>
-<script type="importmap" nonce="{nonce}">
-{{"imports": {{"three": "https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.js",
-              "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/"}}}}
-</script>
-<script type="module" nonce="{nonce}">
-import * as THREE from 'three';
-import {{ GLTFLoader }} from 'three/addons/loaders/GLTFLoader.js';
-import {{ OrbitControls }} from 'three/addons/controls/OrbitControls.js';
-const canvas = document.getElementById('c'), status = document.getElementById('status');
-const renderer = new THREE.WebGLRenderer({{ canvas, antialias: true }});
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-const scene = new THREE.Scene();
-scene.background = new THREE.Color('#ffffff');
-const camera = new THREE.PerspectiveCamera(40, 1, 0.01, 100);
-scene.add(new THREE.HemisphereLight(0xffffff, 0xdde3ee, 2.2));
-const key = new THREE.DirectionalLight(0xffffff, 1.4); key.position.set(3, 5, 4); scene.add(key);
-const controls = new OrbitControls(camera, canvas);
-controls.enableDamping = true;
-function resize() {{
-  const w = canvas.clientWidth, h = canvas.clientHeight;
-  renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
-}}
-addEventListener('resize', resize); resize();
-new GLTFLoader().load('/s/{slug}/model.glb', (gltf) => {{
-  const model = gltf.scene, box = new THREE.Box3().setFromObject(model);
-  const size = box.getSize(new THREE.Vector3()), centre = box.getCenter(new THREE.Vector3());
-  model.position.sub(centre); scene.add(model);
-  const r = size.length() / 2;
-  camera.position.set(r * 1.4, r * 0.9, r * 1.9); camera.near = r / 100; camera.far = r * 20;
-  camera.updateProjectionMatrix(); controls.update();
-  status.remove();
-}}, undefined, () => {{ status.textContent = 'The model could not be loaded.'; }});
-renderer.setAnimationLoop(() => {{ controls.update(); renderer.render(scene, camera); }});
-</script></body></html>"""
-
-
-SHARE_CSP = ("default-src 'none'; script-src 'nonce-{nonce}' https://cdn.jsdelivr.net; style-src 'unsafe-inline'; "
-              "img-src 'self' data: blob:; connect-src 'self' blob: data:; base-uri 'none'; form-action 'none'; "
-              "frame-ancestors 'none'")
-
-
 def base_url(request: Request) -> str:
     """Адресът, използван от посетителя. Зад Tailscale Funnel заявката пристига по обикновен HTTP на localhost, но
     публичният адрес е HTTPS."""
@@ -902,35 +838,42 @@ def base_url(request: Request) -> str:
     return str(request.base_url).rstrip("/")
 
 
+def real_mm(row: sa.Row) -> float:
+    """Реалната най-дълга страна на модела: точната от инженерния режим, иначе зададената от автора в приложението."""
+    report = (jobs.read(row.job_id) or {}).get("report") or {}
+    return float(report.get("real_mm") or row.longest_mm or 100.0)
+
+
 @router.get("/s/{slug}")
 def share_page(slug: str, request: Request):
+    """Страницата на публичния линк и на QR кода: моделът в 3D и в AR в реалния му размер (app/ar.py), в браузъра,
+    без приложение и без профил."""
+    from . import ar as AR
+
     row = shared(slug)
     report = (jobs.read(row.job_id) or {}).get("report") or {}
-    dims = report.get("dimensions_mm")
-    size = "proportions " + " : ".join(f"{d / max(dims):.2f}" for d in dims) if dims else ""
+    base, title = base_url(request), row.title or "3D model"
+    meta = (f'<meta property="og:title" content="{html.escape(title)}">\n'
+            f'<meta property="og:description" content="A 3D model by {html.escape(row.owner_name)}. Open it to turn it '
+            f'around or see it in your room.">\n'
+            f'<meta property="og:image" content="{html.escape(base)}/s/{html.escape(slug)}/thumb.jpg">')  # fmt: skip
     nonce = secrets.token_urlsafe(16)
-    page = SHARE_PAGE.format(
-        nonce=nonce,
-        title=html.escape(row.title or "3D scan"),
-        owner=html.escape(row.owner_name),
-        size=html.escape(size),
-        slug=html.escape(slug),
-        base=html.escape(base_url(request)),
-    )
-    return Response(page, media_type="text/html; charset=utf-8", headers={"Content-Security-Policy": SHARE_CSP.format(nonce=nonce)})
+    page = AR.page(title, f"/s/{slug}/model.glb", AR.size_text(report.get("dimensions_mm"), real_mm(row)), nonce,
+                   byline=f"Made by {row.owner_name} with Orbitize", meta=meta)  # fmt: skip
+    return Response(page, media_type="text/html; charset=utf-8",
+                    headers={"Content-Security-Policy": AR.CSP.format(nonce=nonce),
+                             "Permissions-Policy": AR.PERMISSIONS, "Cache-Control": "no-store"})  # fmt: skip
 
 
-@router.get("/s/{slug}/model.glb")
+@router.api_route("/s/{slug}/model.glb", methods=["GET", "HEAD"])
 def share_model(slug: str):
+    """Моделът в реален размер, в метри (app/ar.py): за страницата и за Scene Viewer/Quick Look, които го теглят сами."""
+    from . import ar as AR
     from . import mesh as M
-    from . import texture as TX
-    import trimesh
 
     row = shared(slug)
-    job = jobs.job_dir(row.job_id)
-    mesh = trimesh.load(job / "model.ply", force="mesh")
-    return Response(M.export(mesh, "glb", None, TX.load(job)), media_type=M.MEDIA_TYPES["glb"],
-                    headers={"Cache-Control": "public, max-age=300"})  # fmt: skip
+    path = AR.cached(jobs.job_dir(row.job_id), AR.tenths_of(real_mm(row)))
+    return Response(path.read_bytes(), media_type=M.MEDIA_TYPES["glb"], headers={"Cache-Control": "public, max-age=300"})
 
 
 @router.get("/s/{slug}/thumb.jpg")

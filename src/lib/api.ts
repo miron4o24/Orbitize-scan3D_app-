@@ -349,7 +349,13 @@ export type ServerScan = {
 
 export const listMyScans = () => call<ServerScan[]>('GET', '/me/scans');
 export const renameScan = (jobId: string, title: string) => call<ServerScan>('PATCH', `/me/scans/${jobId}`, { title });
-export const shareScan = (jobId: string) => call<{ share: string }>('POST', `/me/scans/${jobId}/share`);
+// longestMm: реалният размер, в който страницата на линка показва модела в AR (детайл от инженерния режим: точният).
+export const shareScan = (jobId: string, longestMm?: number) =>
+  call<{ share: string }>('POST', `/me/scans/${jobId}/share`, longestMm ? { longest_mm: longestMm } : undefined);
+// Подписани линкове към модела в реален размер за AR (сървър app/ar.py): `url` е самият GLB за Scene Viewer, `page` е
+// страницата с model-viewer в браузъра. Изтичат след няколко часа.
+export const arLink = (jobId: string, longestMm: number) =>
+  call<{ url: string; page: string; expires: number; longest_mm: number }>('POST', `/jobs/${jobId}/ar`, { longest_mm: longestMm });
 export const unshareScan = (jobId: string) => call<{ share: null }>('DELETE', `/me/scans/${jobId}/share`);
 export const claimScans = (jobIds: string[]) => call<{ claimed: string[] }>('POST', '/me/scans/claim', { job_ids: jobIds });
 

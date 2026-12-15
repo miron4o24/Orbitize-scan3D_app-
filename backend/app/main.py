@@ -1,3 +1,5 @@
+import hashlib
+import hmac
 import io
 import json
 import logging
@@ -6,6 +8,7 @@ import os
 import re
 import shutil
 import threading
+import time
 import zipfile
 from contextlib import asynccontextmanager
 from typing import Annotated, Literal
@@ -20,6 +23,7 @@ from pydantic import BaseModel, Field
 from . import accounts as A
 from . import admin
 from . import ai as AI
+from . import ar as AR
 from . import community
 from . import edit as ED
 from . import jobs
@@ -641,6 +645,62 @@ def get_geometry(job_id: str, p: Principal = Depends(principal)):
         report = report | M.geometry(mesh)
         jobs.write(job_id, report=report)
     return {k: report[k] for k in ("dimensions_mm", "volume_mm3", "area_mm2") if k in report}
+
+
+# --- Добавена реалност в приложението (app/ar.py)
+# ------------------------------------------------------------------
+
+AR_KEY = hmac.new(API_TOKEN.encode(), b"ar links", hashlib.sha256).digest()
+AR_LINK_SECONDS = 6 * 3600
+
+
+def ar_signature(job_id: str, tenths: int, expires: int) -> str:
+    return hmac.new(AR_KEY, f"{job_id}/{tenths}/{expires}".encode(), hashlib.sha256).hexdigest()[:32]
+
+
+class ArParams(BaseModel):
+    longest_mm: float = Field(100.0, gt=0, le=2000)
+
+
+@app.post("/jobs/{job_id}/ar")
+def ar_link(job_id: str, params: ArParams, request: Request, p: Principal = Depends(principal)):
+    """Линкове към модела в реален размер за AR: `url`, самият GLB, който приложението дава на Scene Viewer, и `page`,
+    страницата с model-viewer (резервният път в браузъра). Scene Viewer и браузърът ги зареждат без ключа на
+    приложението, затова са подписани и изтичат. Файлът се създава тук, така че чака приложението, а не Scene Viewer.
+    Детайл от инженерния режим е в точния си размер, каквото и да изпрати приложението."""
+    s = existing(job_id, p)
+    if s["state"] != "done":
+        raise HTTPException(409, "Моделът още не е готов.")
+    real = (s.get("report") or {}).get("real_mm") if (s.get("params") or {}).get("method") == "cad" else None
+    tenths = AR.tenths_of(real or params.longest_mm)
+    AR.cached(jobs.job_dir(job_id), tenths)
+    expires = int(time.time()) + AR_LINK_SECONDS
+    base = f"{A.base_url(request)}/ar/{job_id}/{tenths}/{expires}/{ar_signature(job_id, tenths, expires)}"
+    return {"page": f"{base}/view", "url": f"{base}/model.glb", "expires": expires, "longest_mm": tenths / 10}
+
+
+def ar_checked(job_id: str, tenths: int, expires: int, sig: str):
+    ok = ID_RE.match(job_id) and hmac.compare_digest(sig, ar_signature(job_id, tenths, expires))
+    if not ok or expires < time.time() or (jobs.read(job_id) or {}).get("state") != "done":
+        raise HTTPException(404, "Линкът е изтекъл. Отворете модела отново в приложението.")
+
+
+@app.get("/ar/{job_id}/{tenths}/{expires}/{sig}/view")
+def ar_page(job_id: str, tenths: int, expires: int, sig: str, title: str = Query("", max_length=100)):
+    ar_checked(job_id, tenths, expires, sig)
+    report = (jobs.read(job_id) or {}).get("report") or {}
+    nonce = A.secrets.token_urlsafe(16)
+    page = AR.page(title, "model.glb", AR.size_text(report.get("dimensions_mm"), tenths / 10), nonce)
+    return Response(page, media_type="text/html; charset=utf-8",
+                    headers={"Cache-Control": "no-store", "Content-Security-Policy": AR.CSP.format(nonce=nonce),
+                             "Permissions-Policy": AR.PERMISSIONS})  # fmt: skip
+
+
+@app.api_route("/ar/{job_id}/{tenths}/{expires}/{sig}/model.glb", methods=["GET", "HEAD"])
+def ar_model(job_id: str, tenths: int, expires: int, sig: str):
+    ar_checked(job_id, tenths, expires, sig)
+    path = AR.cached(jobs.job_dir(job_id), tenths)
+    return Response(path.read_bytes(), media_type=M.MEDIA_TYPES["glb"], headers={"Cache-Control": "private, max-age=3600"})
 
 
 # --- Помощ за печат (app/printing.py)

@@ -2,6 +2,8 @@
 
 import io
 import os
+import json
+import struct
 import time
 
 import pytest
@@ -131,20 +133,30 @@ def test_profile_scans_and_privacy(client):
     assert client.get("/me", headers=h_again).status_code == 200  # другият телефон остава влязъл
 
 
+def glb_size_m(data: bytes) -> float:
+    """Най-дългата страна на модела в GLB (метри) от min/max на позициите."""
+    n = struct.unpack("<I", data[12:16])[0]
+    doc = json.loads(data[20:20 + n])
+    acc = next(a for a in doc["accessors"] if "max" in a)
+    return max(hi - lo for lo, hi in zip(acc["min"], acc["max"]))
+
+
 def test_share_link(client):
     client.put("/admin/settings", json={"google_client_id": CLIENT_ID}, headers=ADMIN)
     h, _ = sign_in(client)
     job_id = finished_scan(client, h)
     client.patch(f"/me/scans/{job_id}", json={"title": "<b>Drill</b>"}, headers=h)
     slug = client.post(f"/me/scans/{job_id}/share", headers=h).json()["share"]
-    assert client.post(f"/me/scans/{job_id}/share", headers=h).json()["share"] == slug  # същият линк отново
+    assert client.post(f"/me/scans/{job_id}/share", json={"longest_mm": 250}, headers=h).json()["share"] == slug  # същият линк
 
     page = client.get(f"/s/{slug}", headers={"host": "myserver.tail1234.ts.net"})
     assert page.status_code == 200 and "&lt;b&gt;Drill&lt;/b&gt;" in page.text and "<b>Drill" not in page.text
     assert f"https://myserver.tail1234.ts.net/s/{slug}/thumb.jpg" in page.text  # прегледите на линкове се нуждаят от целия адрес
-    assert f"'/s/{slug}/model.glb'" in page.text
+    assert f'src="/s/{slug}/model.glb"' in page.text and 'ar-scale="fixed"' in page.text and "quick-look" in page.text
+    assert "xr-spatial-tracking=(self)" in page.headers["permissions-policy"] and "camera" not in page.headers["permissions-policy"]
     glb = client.get(f"/s/{slug}/model.glb")  # без ключ: публично
     assert glb.status_code == 200 and glb.content[:4] == b"glTF"
+    assert abs(glb_size_m(glb.content) - 0.25) < 1e-3  # в метри, в реалния размер от приложението
     assert client.get(f"/s/{slug}/thumb.jpg").content[:3] == b"\xff\xd8\xff"
     assert client.get("/me", headers=h).json()["stats"]["shared"] == 1
 
@@ -152,6 +164,23 @@ def test_share_link(client):
     assert client.get(f"/s/{slug}").status_code == 404
     assert client.get(f"/s/{slug}/model.glb").status_code == 404
     assert client.get("/s/nope").status_code == 404
+
+
+def test_ar_link(client):
+    client.put("/admin/settings", json={"google_client_id": CLIENT_ID}, headers=ADMIN)
+    h, _ = sign_in(client)
+    other, _ = sign_in(client, "g2", "b@example.com")
+    job_id = finished_scan(client, h)
+    assert client.post(f"/jobs/{job_id}/ar", json={"longest_mm": 120}, headers=other).status_code == 404
+    links = client.post(f"/jobs/{job_id}/ar", json={"longest_mm": 120}, headers=h).json()
+    path = links["url"].split("://", 1)[1].split("/", 1)[1]
+    glb = client.get("/" + path)  # Scene Viewer го тегли без ключа на приложението
+    assert glb.status_code == 200 and glb.content[:4] == b"glTF" and abs(glb_size_m(glb.content) - 0.12) < 1e-3
+    assert "content-encoding" not in glb.headers
+    page = client.get("/" + links["page"].split("://", 1)[1].split("/", 1)[1])
+    assert page.status_code == 200 and 'src="model.glb"' in page.text
+    forged = path.rsplit("/", 2)[0] + "/" + "0" * 32 + "/model.glb"
+    assert client.get("/" + forged).status_code == 404
 
 
 def test_claim_old_scans_and_delete_account(client):
@@ -229,8 +258,8 @@ def test_every_account_can_use_everything(client, monkeypatch):
     while any(client.get(f"/jobs/{j}", headers=h).json()["state"] != "done" for j in made):
         assert time.time() < end
         time.sleep(0.05)
-    for job_id in made:  # добавената реалност (AR) е махната
-        assert client.post(f"/jobs/{job_id}/ar", json={"longest_mm": 100}, headers=h).status_code in (404, 405)
+    for job_id in made:  # AR е за всеки профил
+        assert client.post(f"/jobs/{job_id}/ar", json={"longest_mm": 100}, headers=h).status_code == 200
     assert client.get("/owner/users", headers=h).status_code == 404  # страницата за Pro я няма
 
 

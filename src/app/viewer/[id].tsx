@@ -14,6 +14,7 @@ import { MeasureTool } from '@/components/MeasureTool';
 import { ModelView } from '@/components/ModelView';
 import { Appear, fade, PressScale, Skeleton, swap } from '@/components/motion';
 import { PrintHelper } from '@/components/PrintHelper';
+import { QrCode } from '@/components/QrCode';
 import {
   Badge,
   Brackets,
@@ -48,6 +49,7 @@ import {
   unshareScan,
   type Report,
 } from '@/lib/api';
+import { viewInRoom } from '@/lib/ar';
 import { duration, shortDate } from '@/lib/dates';
 import { exportForPrint } from '@/lib/exportModel';
 import { badgeOf, deleteEntry } from '@/lib/library';
@@ -303,11 +305,29 @@ export default function Viewer() {
 
   const sendLink = (slug: string) => Share.share({ message: shareUrl(slug) }).catch(() => {});
 
+  // Линкът и QR кодът: страницата показва модела в 3D и в AR в реалния размер оттук (сървър app/ar.py).
   const share = () =>
     run('share', async () => {
-      const { share: slug } = await shareScan(jobId!);
-      setScan(updateScan(id, { share: slug }));
-      await sendLink(slug);
+      const { share: slug } = await shareScan(jobId!, mmValid ? mm : undefined);
+      setScan(updateScan(id, { share: slug, longestMm: mmValid ? mm : scan?.longestMm }));
+    });
+
+  // Споделеният линк показва AR в размера, зададен при създаването му: при промяна на размера се обновява.
+  const sharedMm = useRef<number | null>(null);
+  useEffect(() => {
+    if (tab !== 'share' || !scan?.share || !jobId || !mmValid || sharedMm.current === mm) return;
+    const t = setTimeout(() => {
+      sharedMm.current = mm;
+      shareScan(jobId, mm).catch(() => (sharedMm.current = null));
+    }, 600);
+    return () => clearTimeout(t);
+  }, [tab, scan?.share, jobId, mm, mmValid]);
+
+  const viewAr = () =>
+    run('ar', async () => {
+      if (!mmValid || !scan) return;
+      setScan(updateScan(id, { longestMm: mm }));
+      await viewInRoom(jobId!, mm, scanTitle(scan));
     });
 
   const unshare = () =>
@@ -449,10 +469,12 @@ export default function Viewer() {
               disabled={!model || !mmValid || (!!busy && busy !== 'stl')}
             />
             <ActionTile icon="resize-outline" label="Измери" onPress={() => setMeasuring(true)} disabled={!model || !mmValid} />
+            {!!jobId && <ActionTile icon="cube-outline" label="AR" onPress={viewAr} loading={busy === 'ar'} disabled={!mmValid || (!!busy && busy !== 'ar')} />}
             {account && <ActionTile icon="videocam-outline" label="Видео" onPress={shareVideo} loading={busy === 'spin'} disabled={!!busy && busy !== 'spin'} />}
           </Appear>
         )}
         {busy === 'spin' && <Small>Видеото се подготвя…</Small>}
+        {busy === 'ar' && <Small>Моделът се подготвя за AR в реален размер…</Small>}
 
         {error && <ErrorText>{error}</ErrorText>}
 
@@ -589,14 +611,25 @@ export default function Viewer() {
                 <Button title="Видео за споделяне" icon="videocam-outline" variant="secondary" onPress={shareVideo} loading={busy === 'spin'} disabled={!!busy && busy !== 'spin'} />
               </Section>
 
-              <Section label="Линк">
+              <Section label="Линк и QR код">
                 {scan.share ? (
-                  <View style={s.buttons}>
-                    <Button title="Изпрати линк" icon="share-outline" onPress={() => sendLink(scan.share!)} style={s.flex} />
-                    <Button title="Спри" variant="danger" onPress={unshare} loading={busy === 'share'} />
-                  </View>
+                  <>
+                    <Card style={s.qrCard}>
+                      <View style={s.qr}>
+                        <QrCode value={shareUrl(scan.share)} size={196} />
+                      </View>
+                      <Small style={s.qrText}>
+                        Сканирайте с камерата на телефон: моделът се отваря в браузъра, в 3D и в AR в реален размер
+                        {report?.real_mm ? '' : mmValid ? ` (${mmText(mm)} мм)` : ''}. Без приложение и без профил.
+                      </Small>
+                    </Card>
+                    <View style={s.buttons}>
+                      <Button title="Изпрати линк" icon="share-outline" onPress={() => sendLink(scan.share!)} style={s.flex} />
+                      <Button title="Спри" variant="danger" onPress={unshare} loading={busy === 'share'} />
+                    </View>
+                  </>
                 ) : (
-                  <Button title="Създай линк" icon="link-outline" variant="secondary" onPress={share} loading={busy === 'share'} />
+                  <Button title="Създай линк и QR код" icon="qr-code-outline" variant="secondary" onPress={share} loading={busy === 'share'} disabled={!mmValid} />
                 )}
               </Section>
 
@@ -895,6 +928,9 @@ const useStyles = makeStyles((c) => ({
   mmInvalid: { borderColor: c.danger },
   mm: { flex: 1, minWidth: 0, textAlign: 'right', fontFamily: font.monoMedium, fontSize: 16, backgroundColor: 'transparent', borderWidth: 0, paddingRight: 6 },
   mmUnit: { fontFamily: font.mono, fontSize: 13, color: c.muted },
+  qrCard: { alignItems: 'center', gap: space.md },
+  qr: { padding: 8, backgroundColor: '#ffffff', borderRadius: radius.sm },
+  qrText: { textAlign: 'center' },
   danger: { color: c.danger, paddingBottom: space.sm },
   dims: { flexDirection: 'row', borderTopWidth: 1, borderTopColor: c.line, marginHorizontal: -space.lg },
   dim: { flex: 1, alignItems: 'center', gap: space.xs, paddingVertical: space.md },
