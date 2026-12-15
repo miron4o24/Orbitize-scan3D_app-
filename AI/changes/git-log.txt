@@ -2628,3 +2628,172 @@ ota ъпдейти (expo-updates), да не чакам апк за всяка �
 
  src/app/(tabs)/profile.tsx | 13 ++++++++++++-
  1 file changed, 12 insertions(+), 1 deletion(-)
+=== 4afbd50 2026-12-10 06:41:54 +0200
+почнах документацията за ии (декларацията за НОИТ)
+
+
+ .gitignore                                     |    3 +
+ AI/A-tools.md                                  |   94 +
+ AI/B-records.md                                |   77 +
+ AI/README.md                                   |   48 +
+ AI/V-evidence.md                               |   32 +
+ AI/changes/git-log.txt                         | 2630 ++++++++++++++++++++++++
+ AI/declaration.md                              |   25 +
+ AI/inputs/claude-memory/MEMORY.md              |    5 +
+ AI/inputs/claude-memory/laptop-ram-limit.md    |   14 +
+ AI/inputs/claude-memory/no-drive-updates.md    |   14 +
+ AI/inputs/claude-memory/no-phantom-features.md |   14 +
+ AI/inputs/claude-memory/presentation-design.md |   16 +
+ AI/inputs/claude-memory/test-runs-locally.md   |   18 +
+ AI/tools/export_chat.py                        |  151 ++
+ 14 files changed, 3141 insertions(+)
+=== 5312190 2026-12-10 08:47:54 +0200
+релефа: снимката в същия размер като очертанието (беше отместен с 10% и монетата излизаше гладка)
+
+
+ backend/app/cad/relief.py        |  6 +++++-
+ backend/app/cad/service.py       |  3 ++-
+ backend/tests/test_cad_relief.py | 12 ++++++++++++
+ 3 files changed, 19 insertions(+), 2 deletions(-)
+=== a57003a 2026-12-10 09:09:11 +0200
+релефа: старата запазена дълбочина не важи, проверката само навътре от ръба (монетата от 20 цента минава, пи и куките не)
+
+
+ backend/app/cad/relief.py | 19 +++++++++++--------
+ 1 file changed, 11 insertions(+), 8 deletions(-)
+=== e6dd90f 2026-12-10 09:28:16 +0200
+релефа: ако stl-ът се отвори при записа, пак с побутнати с под микрон височини (долната страна на монетата)
+
+
+ backend/app/cad/relief.py | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+=== 97c53c8 2026-12-10 14:53:00 +0200
+релефа: бутон в приложението да го добавиш или махнеш (на равна светлина монетата излизаше гладка, а дълбочината я вижда)
+
+
+ backend/app/cad/build.py         |  2 ++
+ backend/app/cad/relief.py        |  6 ++--
+ backend/app/cad/service.py       |  8 +++--
+ backend/tests/test_cad_build.py  |  7 +++++
+ backend/tests/test_cad_relief.py | 10 +++++++
+ src/app/viewer/[id].tsx          | 12 +++++++-
+ src/components/cad/CadPanel.tsx  | 64 ++++++++++++++++++++++++++++++++++++++--
+ src/lib/api.ts                   |  2 ++
+ 8 files changed, 102 insertions(+), 9 deletions(-)
+=== 390fd1e 2026-12-10 15:25:24 +0200
+gitignore-а за ии папката е вътре в нея (главния сменяше отпечатъка и телефона не взимаше обновлението)
+
+
+ .gitignore    | 3 ---
+ AI/.gitignore | 2 ++
+ 2 files changed, 2 insertions(+), 3 deletions(-)
+=== 8549260 2026-12-10 15:34:51 +0200
+релефа винаги при правенето и в 3д прегледа преди мерките, превключвател там (без картата след строенето)
+
+
+ backend/app/cad/relief.py       |  5 ++--
+ backend/app/cad/service.py      | 19 ++++++++----
+ backend/tests/test_cad_api.py   |  6 ++++
+ src/app/viewer/[id].tsx         | 12 +-------
+ src/components/cad/CadPanel.tsx | 64 ++---------------------------------------
+ src/components/cad/Review.tsx   | 26 +++++++++++++++--
+ src/lib/api.ts                  |  5 ++--
+ 7 files changed, 54 insertions(+), 83 deletions(-)
+=== 6a2f164 2026-12-10 16:06:17 +0200
+отвора по снимката (не канал при 90%), релефа на ключа без ямите по зъбите и по-висок, махнах разпознато и списъка с елементите
+
+
+ backend/app/cad/fit.py          |   3 +-
+ backend/app/cad/relief.py       |  25 ++++-
+ src/components/cad/CadPanel.tsx |   5 -
+ src/components/cad/Review.tsx   | 199 ----------------------------------------
+ 4 files changed, 24 insertions(+), 208 deletions(-)
+=== 265a41f 2026-12-10 18:06:05 +0200
+ръката вече не влиза в очертанието (sam3 я намира), ъглите под пръста са огледални, портовете usb-a/usb-c/micro usb се познават със стандартните размери и езичето
+
+
+ backend/app/cad/assemble.py     |  99 +++++++++++++++++++++++-
+ backend/app/cad/build.py        |  59 +++++++++++++--
+ backend/app/cad/design.py       |  11 ++-
+ backend/app/cad/details.py      |  48 +++++++++++-
+ backend/app/cad/fit.py          |  54 +++++++++++++
+ backend/app/cad/photos.py       |   7 +-
+ backend/app/cad/ports.py        |  95 +++++++++++++++++++++++
+ backend/app/cad/render.py       |   6 +-
+ backend/app/cad/service.py      |   6 +-
+ backend/app/cad/vision.py       | 147 ++++++++++++++++++++++++++++++++++-
+ backend/app/sam3.py             |  40 ++++++++++
+ backend/tests/test_cad_build.py |  27 +++++--
+ backend/tests/test_cad_ports.py | 164 ++++++++++++++++++++++++++++++++++++++++
+ 13 files changed, 733 insertions(+), 30 deletions(-)
+=== 031c01b 2026-12-10 22:05:10 +0200
+махнах готовите форми (кръг, заоблен правоъгълник, канал): очертанията и отворите са по снимката, монетата с 7те вдлъбнатини вече не става кръг
+
+
+ backend/app/cad/assemble.py      |  27 ++-------
+ backend/app/cad/fit.py           | 118 +++++++++++++--------------------------
+ backend/app/cad/photos.py        |  41 ++++++++++++++
+ backend/tests/test_cad_api.py    |  33 ++++++-----
+ backend/tests/test_cad_build.py  |  29 ++++++----
+ backend/tests/test_cad_read.py   |  33 ++++++++---
+ backend/tests/test_cad_shapes.py |  56 +++++++++++++++++++
+ 7 files changed, 200 insertions(+), 137 deletions(-)
+=== 8643ae0 2026-12-15 22:30:55 +0200
+qr код и ar: линка отваря модела в браузъра в 3d и ar в реален размер (без апп и профил), бутон ar в приложението през scene viewer, цветовете се изпичат в текстура щото scene viewer не ги приема
+
+
+ backend/app/accounts.py        | 129 ++++++---------------
+ backend/app/ar.py              | 248 +++++++++++++++++++++++++++++++++++++++++
+ backend/app/main.py            |  60 ++++++++++
+ backend/tests/test_accounts.py |  37 +++++-
+ backend/tests/test_ar.py       |  83 ++++++++++++++
+ package-lock.json              |  15 +++
+ package.json                   |   2 +
+ src/app/viewer/[id].tsx        |  54 +++++++--
+ src/components/QrCode.tsx      |  27 +++++
+ src/lib/api.ts                 |   8 +-
+ src/lib/ar.ts                  |  26 +++++
+ 11 files changed, 582 insertions(+), 107 deletions(-)
+=== 65fdc1e 2026-12-15 22:41:51 +0200
+кутия за предмет: снимка отгоре + 3 мерки -> основа с гнездо по формата, 2 полукръгли изреза за пръстите и капак, излиза като нормален модел (stl, ar, линк)
+
+
+ backend/app/ar.py           |   3 +
+ backend/app/box.py          | 149 +++++++++++++++++++++++
+ backend/app/main.py         |  31 ++++-
+ backend/tests/test_box.py   | 117 ++++++++++++++++++
+ src/app/(tabs)/index.tsx    |  32 ++++-
+ src/app/_layout.tsx         |   1 +
+ src/app/box.tsx             | 287 ++++++++++++++++++++++++++++++++++++++++++++
+ src/app/processing/[id].tsx |   2 +-
+ src/components/ScanCard.tsx |   2 +-
+ src/lib/api.ts              |   9 +-
+ src/lib/prefs.ts            |   5 +-
+ src/lib/scans.ts            |   1 +
+ 12 files changed, 631 insertions(+), 8 deletions(-)
+=== 9934529 2026-12-15 22:49:01 +0200
+ии модел от 1 снимка: изрязвам предмета и hunyuan3d 3.1 pro (fal.ai) прави целия модел с текстура, гърба го предполага. трябва FAL_KEY в backend/.env, без ключ бутона го няма, 5 на ден на профил
+
+
+ backend/app/ai.py              |   8 +-
+ backend/app/jobs.py            |   9 ++
+ backend/app/main.py            |   5 +-
+ backend/app/photo3d.py         | 246 +++++++++++++++++++++++++++++++++++++++++
+ backend/tests/test_accounts.py |  28 +++++
+ backend/tests/test_photo3d.py  | 114 +++++++++++++++++++
+ src/app/(tabs)/index.tsx       |  15 ++-
+ src/app/_layout.tsx            |   1 +
+ src/app/photo.tsx              | 165 +++++++++++++++++++++++++++
+ src/app/processing/[id].tsx    |  10 +-
+ src/lib/api.ts                 |   3 +-
+ src/lib/prefs.ts               |   7 ++
+ 12 files changed, 605 insertions(+), 6 deletions(-)
+=== 7bd4607 2026-12-15 22:49:53 +0200
+readme, лицензи и ии картите: ar, qr, кутията и модела от снимка (hunyuan3d през fal.ai), махнах moge-2 и лъжата че няма облачни услуги
+
+
+ AI/A-tools.md                                      | 25 ++++++++++++++++++----
+ README.md                                          | 11 ++++++++--
+ ...270\321\206\320\265\320\275\320\267\320\270.md" | 15 ++++++++++---
+ ...200\320\276\320\265\320\272\321\202\320\260.md" |  9 ++++----
+ 4 files changed, 47 insertions(+), 13 deletions(-)
