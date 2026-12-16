@@ -61,21 +61,21 @@
 
 ---
 
-## А10: Hunyuan3D v3.1 Pro през fal.ai (облачна услуга), част от работещия проект
+## А10: TRELLIS на безплатните видеокарти на Hugging Face (облачна услуга), част от работещия проект
 
 | | |
 |---|---|
-| Инструмент и доставчик | Hunyuan3D v3.1 Pro (Tencent), изпълняван от fal.ai като облачна услуга |
-| Модел и версия | `fal-ai/hunyuan-3d/v3.1/pro/image-to-3d`; `generate_type` Normal, без PBR, броят стени по подразбиране (500 хил.) |
-| Адрес | `https://queue.fal.run/fal-ai/hunyuan-3d/v3.1/pro/image-to-3d` (API с опашка) |
-| Начин на използване | API, извиква се от сървъра на проекта |
-| Период | От 15.12.2026 |
+| Инструмент и доставчик | TRELLIS (Microsoft, MIT), в публичното демо `trellis-community/TRELLIS` на Hugging Face (ZeroGPU) |
+| Модел и версия | TRELLIS-image-large (версията на демото); `mesh_simplify` 0.9, текстура 2048, seed 0 |
+| Адрес | `https://huggingface.co/spaces/trellis-community/TRELLIS` (API на Gradio, през `gradio_client`) |
+| Начин на използване | API, извиква се от сървъра на проекта; безплатно |
+| Период | Hunyuan3D v3.1 Pro през fal.ai (платен) на 15.12.2026, заменен на 16.12.2026 с TRELLIS по искане на участника: услугата трябва да е напълно безплатна |
 | Роля | ☒ работеща ИИ функционалност: 3D модел с текстура от една снимка; невидимият гръб е предположен |
-| Избор | Сравнени през 12.2026: SAM 3D Objects (Meta), TRELLIS.2 (Microsoft), Tripo, Meshy, Rodin. Избран е заради най-чистите затворени мрежи и най-високата оценка за форма сред моделите с API; предметът така или иначе се изрязва от сървъра (А06, А07) |
-| Интеграция | `backend/app/photo3d.py` (изрязване, заявка, превръщане в модел за печат с текстура), `src/app/photo.tsx` |
-| Конфигурация | Ключът е в `backend/.env` на сървъра (`FAL_KEY`) и не е в хранилището. Без ключ режимът е изключен и бутонът не се показва. До 5 модела на профил за денонощие |
-| Тестове | `backend/tests/test_photo3d.py` (с подправени отговори, без истински заявки), `backend/tests/test_accounts.py` |
-| Изисквания за достъп | Регистрация във fal.ai, кредит и API ключ; около 0,375 USD за модел |
+| Избор | Безплатните демота, проверени на 16.12.2026: Hunyuan3D-2 (лицензът изключва ЕС), TRELLIS.2 (иска 6 минути видеокарта, над безплатния лимит), TripoSG (без текстура в една заявка), TRELLIS (MIT, около 35 с, с текстура) |
+| Ограничения | Безплатната квота е малка: всяко изграждане запазва 2 минути видеокарта; без профил след един модел адресът чака до 24 часа, с безплатен ключ (`HF_TOKEN`, по желание в `backend/.env`) около 2 модела на ден. После, или когато демото е заето или спряно, моделът се прави от TripoSR (А08) на сървъра |
+| Интеграция | `backend/app/photo3d.py` (изрязване с IS-Net, А03; заявка; превръщане в модел за печат с текстура), `src/app/photo.tsx` |
+| Тестове | `backend/tests/test_photo3d.py` (с подправено демо и подправен TripoSR), `backend/tests/test_accounts.py` |
+| Изисквания за достъп | Няма; по желание безплатен профил в Hugging Face и ключ само за четене |
 
 ---
 
@@ -87,12 +87,12 @@
 
 | Карта | Модел и версия | Доставчик / източник | За какво | Код | От – до |
 |---|---|---|---|---|---|
-| А03 | IS-Net (`isnet-general-use.onnx`) | rembg (D. Gatis), модел на X. Qin | Намира предмета в кадъра | `backend/app/segment.py`, `backend/app/cad/vision.py` | 04.11.2026 – |
+| А03 | IS-Net (`isnet-general-use.onnx`) | rembg (D. Gatis), модел на X. Qin | Намира предмета в кадъра | `backend/app/segment.py`, `backend/app/cad/vision.py`, `backend/app/photo3d.py` | 04.11.2026 – |
 | А04 | MobileSAM (ONNX, Acly/MobileSAM, ревизия 0d3b403) | Hugging Face | Точно очертание, резервен вариант на А02 | `backend/app/refine.py` | 04.11.2026 – |
 | А05 | Depth Anything V2 Small / Base / Large (ONNX, onnx-community) | Hugging Face | Дълбочина от един кадър; Large от 09.12.2026 за релефа | `backend/app/depth.py` (използва се и от `backend/app/cad/relief.py`) | 04.11.2026 – |
 | А06 | SAM 2.1 hiera-large (ревизия 665f8e2) | Meta, Hugging Face | Инженерен режим: очертанието на детайла, резервен вариант на А02 | `backend/app/cad/locate.py` | 24.11.2026 – |
 | А07 | Florence-2 base (ревизия 00921df) | Microsoft, Hugging Face | Инженерен режим: кой е детайлът на снимката | `backend/app/cad/locate.py`, `backend/app/cad/vision.py` | 24.11.2026 – |
-| А08 | TripoSR (ревизия 5b52193) | Stability AI и Tripo AI, Hugging Face | 3D модел от един кадър | `backend/app/single3d.py`, `backend/app/ai.py` | 04.11.2026 – |
+| А08 | TripoSR (ревизия 5b52193) | Stability AI и Tripo AI, Hugging Face | 3D модел от един кадър; от 16.12.2026 и моделът от снимка, когато А10 не е достъпен | `backend/app/single3d.py`, `backend/app/ai.py`, `backend/app/photo3d.py` | 04.11.2026 – |
 | А09 | MoGe-2 small | Ruicheng Wang, Hugging Face | Посоките на повърхността | (премахнат) | 05.11 – 08.11.2026 |
 
 Тестове: `backend/tests/test_segment.py`, `test_depth.py`, `test_cad_sam.py`, `test_cad_relief.py` и др.

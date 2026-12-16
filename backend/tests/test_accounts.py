@@ -417,10 +417,10 @@ def test_nameplate_under_a_model_still_works_and_text_changes_are_gone(client):
     assert job["report"]["edit"]["changes"] == ["Табелка с надпис „Иван“"]
 
 
-def test_photo_model_needs_the_key_and_has_a_daily_limit(client, monkeypatch):
-    """Модел от снимка (app/photo3d.py): без ключ е изключен; с ключ до PHOTO_PER_DAY на профил за денонощие (всеки
-    струва пари). Задачите не се пускат наистина: само се записват като пуснати."""
-    from app import ai, main, photo3d
+def test_photo_model_is_free_and_on_when_triposr_is_installed(client, monkeypatch):
+    """Модел от снимка (app/photo3d.py): безплатен, без ключ и без дневен лимит; включен, щом TripoSR е на сървъра.
+    Задачите не се пускат наистина: само се записват като пуснати."""
+    from app import ai, main, single3d
 
     client.put("/admin/settings", json={"google_client_id": CLIENT_ID}, headers=ADMIN)
     h, _ = sign_in(client)
@@ -431,15 +431,12 @@ def test_photo_model_needs_the_key_and_has_a_daily_limit(client, monkeypatch):
         client.put(f"/jobs/{job_id}/photos/photo.jpg", content=jpeg(), headers=h)
         return job_id
 
-    monkeypatch.setattr(photo3d, "ready", lambda: False)
+    monkeypatch.setattr(single3d, "ready", lambda: False)
     assert client.get("/me", headers=h).json()["ai"]["photo"] is False
     assert client.post(f"/jobs/{photo_job()}/start", json={"method": "photo"}, headers=h).status_code == 503
-    monkeypatch.setattr(photo3d, "ready", lambda: True)
+    monkeypatch.setattr(single3d, "ready", lambda: True)
     assert client.get("/me", headers=h).json()["ai"]["photo"] is True
-    for _ in range(main.PHOTO_PER_DAY):
+    for _ in range(7):
         r = client.post(f"/jobs/{photo_job()}/start", json={"method": "photo"}, headers=h)
         assert r.status_code == 200 and r.json()["state"] == "queued"
-    r = client.post(f"/jobs/{photo_job()}/start", json={"method": "photo"}, headers=h)
-    assert r.status_code == 429 and "утре" in r.json()["detail"]
-    assert client.post(f"/jobs/{photo_job()}/start", json={"method": "photo"}, headers=ADMIN).status_code == 200
     assert ai.METHODS.count("photo") == 1

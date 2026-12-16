@@ -55,7 +55,7 @@ export type Geometry = { dimensions_mm: [number, number, number]; volume_mm3: nu
 // express: старото сканиране, за вече направени с него модели. edit: нов модел от съществуващ (табелка с име, сървър
 // app/edit.py), направен от екрана за преглед. sam3: старият тестов трети режим, вече същото като single (и двата
 // изрязват кадрите със SAM 3 в облака, сървър app/sam3.py).
-// photo: от една снимка (сървър app/photo3d.py: Hunyuan3D през fal.ai, гърбът е предположен).
+// photo: от една снимка (сървър app/photo3d.py: TRELLIS безплатно, иначе TripoSR; гърбът е предположен).
 export type AiMethod = 'single' | 'sam3' | 'photo';
 export type ProMethod = 'express' | 'edit' | AiMethod;
 export type Method = 'scan' | 'cad' | 'box' | ProMethod; // cad: инженерният режим, box: кутия за предмет (не са сканирания)

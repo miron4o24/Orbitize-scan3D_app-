@@ -295,7 +295,7 @@ class StartParams(BaseModel):
     flat_base: bool = True
     video_bytes: int | None = None  # размерът на файла в приложението, за да не се обработва никога наполовина качено видео
     quality: Literal["detailed", "quick"] = "detailed"  # quick: по-малко и по-малки кадри (pipeline.run)
-    # single: AI моделът от видео; photo: от една снимка (платен ключ, app/photo3d.py); claude: старо. scan: стандартното
+    # single: AI моделът от видео; photo: от една снимка (безплатно, app/photo3d.py); claude: старо. scan: стандартното
     # сканиране, премахнато от приложението: само с API ключа на сървъра (тестове, сравнения). quick или express от
     # по-старо приложение е scan (start_job).
     method: Literal["scan", "express", "single", "sam3", "claude", "photo"] = "scan"
@@ -325,7 +325,6 @@ async def outline(request: Request, p: Principal = Depends(A.heavy)):
     return await run_in_threadpool(work)
 
 
-PHOTO_PER_DAY = 5  # модели от снимка на профил за денонощие: всеки струва около 0,4 USD (app/photo3d.py)
 NO_SCAN = "Стандартното сканиране вече го няма. Използвайте AI модел или инженерния режим (обновете приложението)."
 
 
@@ -354,8 +353,6 @@ def start_job(job_id: str, params: StartParams, p: Principal = Depends(A.heavy))
         raise HTTPException(503, "Тази AI услуга още не е включена.")
     if not status["video_bytes"] and n < (1 if params.method in AI.METHODS else MIN_PHOTOS):
         raise HTTPException(400, f"Нужно е видео или поне {MIN_PHOTOS} снимки.")
-    if params.method == "photo" and not p.admin and jobs.recent(p.user_id, "photo") >= PHOTO_PER_DAY:
-        raise HTTPException(429, f"Днес вече направихте {PHOTO_PER_DAY} модела от снимка. Опитайте утре.")
     if (worker.ai_q if pro else worker.q).qsize() >= MAX_QUEUED:
         raise HTTPException(503, "Твърде много сканирания чакат в момента. Опитайте по-късно.")
     if params.extend:

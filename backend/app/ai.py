@@ -29,7 +29,7 @@ from . import texture as TX
 # single: ИИ моделът. Очертанията от 3D се изрязват от SAM 3 в облака на Roboflow (app/sam3.py), когато сървърът има
 # ключа, иначе (и за всеки кадър, за който облакът не отговори) от MobileSAM. sam3: старият тестов трети режим от
 # приложения от 06.12.2026, вече същото като single.
-METHODS = ("single", "sam3", "photo")  # photo: от една снимка (app/photo3d.py, Hunyuan3D през fal.ai, платено)
+METHODS = ("single", "sam3", "photo")  # photo: от една снимка (app/photo3d.py: TRELLIS безплатно, иначе TripoSR)
 CANDIDATES = 120  # кадри, прочетени от видеото за резервния път
 
 
@@ -337,7 +337,7 @@ def run(job: Path, method: str, flat_base: bool, set_state: Callable[[str], None
     if method not in METHODS:
         raise P.Failed("Непознат начин за модел.")
     if method == "photo":
-        return photo3d.run(job, flat_base, set_state, step)
+        return photo3d.run(job, flat_base, set_state, step, sh)
     P.OUTLINES.model = "sam3" if SAM3.ready() else None
     try:
         return single(job, work, flat_base, set_state, sh, tune) | {"ai": method}

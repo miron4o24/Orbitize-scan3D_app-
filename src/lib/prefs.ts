@@ -14,7 +14,7 @@ export const PRO_INFO: Record<ProMethod, { label: string; time: string; minutes:
   edit: { label: 'Табелка с име', time: '~1–3 мин', minutes: 2 },
   single: { label: 'ИИ модел', time: '~12 мин', minutes: 12 },
   sam3: { label: 'ИИ модел', time: '~12 мин', minutes: 12 }, // старият тестов трети режим: вече същото като single
-  photo: { label: 'ИИ от снимка', time: '~3 мин', minutes: 3 },
+  photo: { label: 'ИИ от снимка', time: '~3 мин', minutes: 3 }, // TRELLIS ~1 мин, TripoSR на сървъра ~3 мин
 };
 
 // Инженерният режим (сървър app/cad): безплатен, детайлът се строи от измерените размери.
@@ -26,7 +26,7 @@ export const BOX_INFO = { label: 'Кутия', time: '~2 мин' };
 /* Как е създаден моделът, за етикета в прегледа. */
 export const madeWith = (ai: ProMethod | 'cad' | 'box') => (ai === 'cad' ? CAD_INFO.label : ai === 'box' ? BOX_INFO.label : PRO_INFO[ai].label);
 
-/* Дали сървърът има ключа за модел от една снимка (само ясно "да": услугата е платена и изключена без ключ). */
+/* Дали сървърът може да прави модел от една снимка (TripoSR е инсталиран; само ясно "да" от по-нов сървър). */
 export function photoAvailable(): boolean {
   const s = getSession();
   return s?.kind === 'account' && s.user.ai?.photo === true;

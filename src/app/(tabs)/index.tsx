@@ -64,7 +64,7 @@ export default function Home() {
   const progress = useProgress();
 
   const canAi = !!user && aiAvailable(); // прочита се отново при всяка промяна на сесията (профила)
-  const canPhoto = !!user && photoAvailable(); // само когато сървърът има ключа (платената услуга)
+  const canPhoto = !!user && photoAvailable(); // само когато сървърът го поддържа
 
   useFocusEffect(
     useCallback(() => {

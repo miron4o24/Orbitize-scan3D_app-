@@ -62,7 +62,6 @@ const SUBSTEPS: Record<string, string> = {
   'shape from motion sensors': 'Изграждане на формата',
   // AI модели
   'ai modelling': 'AI изгражда модела',
-  'downloading the model': 'Изтегляне на модела',
   'understanding the request': 'Разчитане на промяната',
   'finding the part': 'Намиране на частта от модела',
 };
@@ -139,12 +138,11 @@ const PRO_PLANS: Record<ProMethod, [string, number][]> = {
     ['texturing', 20],
   ],
   single: SINGLE_PLAN,
-  // От една снимка (сървър app/photo3d.py): изрязване, Hunyuan3D в облака (опашка и изграждане), изтегляне, печат.
+  // От една снимка (сървър app/photo3d.py): изрязване, TRELLIS на безплатна видеокарта (иначе TripoSR на сървъра), печат.
   photo: [
-    ['finding the object', 45],
+    ['finding the object', 10],
     ['ai modelling', 120],
-    ['downloading the model', 10],
-    ['cleaning', 25],
+    ['cleaning', 40],
   ],
   sam3: SINGLE_PLAN, // старият тестов трети режим: същото като single
 };

@@ -35,6 +35,8 @@ transformers>=4.57,<5
 omegaconf
 einops
 huggingface-hub
+# Модел от една снимка (app/photo3d.py): TRELLIS на безплатните видеокарти на Hugging Face (Apache-2.0)
+gradio_client>=1.10,<2  # 2.x иска huggingface-hub 1.x, а transformers 4.57 (TripoSR, инженерният режим) иска под 1.0
 imageio
 # Инженерният режим (app/cad): CAD модел от измерените размери, STEP (OpenCascade)
 cadquery==2.8.0

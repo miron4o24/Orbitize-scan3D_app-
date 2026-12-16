@@ -1,50 +1,62 @@
-"""3D модел от една снимка: предметът се изрязва от снимката (изрязването на инженерния режим, cad/vision.segment), на
-бял фон, и Hunyuan3D v3.1 Pro на Tencent (през fal.ai) изгражда целия предмет с текстура, като предполага невидимия
-гръб. Избран от сравненията през 12.2026: най-чистите и затворени мрежи и най-високата оценка за форма сред моделите
-с API (SAM 3D Objects на Meta е по-евтин и е за снимки със заобикаляща обстановка, но мрежите му са по-груби; ние
-така или иначе изрязваме предмета). Цена: около 0,375 USD за модел (fal.ai, без PBR и без собствен брой стени).
+"""3D модел от една снимка, безплатно: предметът се изрязва от снимката (изрязването на инженерния режим,
+cad/vision.segment) и ИИ изгражда целия предмет, като предполага невидимия гръб.
+
+1. TRELLIS (Microsoft, MIT) на безплатните видеокарти на Hugging Face (ZeroGPU, демото trellis-community/TRELLIS,
+   през gradio_client): модел с текстура за около 35 с. Безплатната квота е малка: всяко изграждане запазва 2 минути
+   видеокарта, а без профил след едно изграждане адресът чака до 24 часа; с безплатен ключ HF_TOKEN (backend/.env)
+   стига за около 2 на ден. Hunyuan3D-2 не се ползва: лицензът му изключва ЕС. TRELLIS.2 иска 6 минути видеокарта,
+   повече от позволеното без платен профил.
+2. Когато квотата свърши, демото е заето или спряно, или няма връзка: TripoSR (app/single3d.py, MIT) на процесора на
+   сървъра, без ограничение, с цветове по върховете вместо текстура и по-груб гръб.
 
 Моделът за печат (model.ply) минава през mesh.make_printable като всеки AI модел (плоска основа по желание,
-затворен, най-дълга страна 100); текстурата е тази на Hunyuan, върху същата повърхност (texture.load), олекотена до
-TEXTURE_FACES стени за телефона. Ключът е FAL_KEY от средата на процеса или от backend/.env, никога в git; без ключ
-режимът е изключен."""
+затворен, най-дълга страна 100); текстурата на TRELLIS е върху същата повърхност (texture.load)."""
 
-import base64
 import io
 import json
 import os
 import re
+import shutil
+import sys
 import time
 from pathlib import Path
 from typing import Callable
 
 import numpy as np
 import trimesh
-from PIL import Image, ImageDraw
+from PIL import Image
 from scipy.spatial import cKDTree
 
 from . import mesh as M
 from . import pipeline as P
+from . import single3d
 from . import texture as TX
 
-ENDPOINT = "fal-ai/hunyuan-3d/v3.1/pro/image-to-3d"
-QUEUE = "https://queue.fal.run"
-KEY_NAME = "FAL_KEY"
+SPACE = "trellis-community/TRELLIS"
+ENDPOINT = "/generate_and_extract_glb"
+KEY_NAME = "HF_TOKEN"  # по желание: повече безплатна квота (huggingface.co/settings/tokens, само за четене)
 ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
-SEND_SIDE = 1024  # пиксели на изпратената снимка (Hunyuan приема 128-5000)
+SEND_SIDE = 1024  # пиксели на изпратената снимка
 MARGIN = 0.12  # празно около предмета, като дял от по-дългата му страна
-POLL_S = 3.0
-WAIT_S = 15 * 60  # опашка + изграждане; обикновено 1-3 минути
-TEXTURE_FACES = 200_000  # Hunyuan дава около 500 хил. стени: толкова за прегледа на телефона
-DOWNLOAD_MAX = 200 * 1024 * 1024
+TRIPOSR_MARGIN = (1 / single3d.FOREGROUND - 1) / 2
+POLL_S = 1.0
+WAIT_S = 6 * 60  # опашка + изграждане (обикновено под минута); после TripoSR
+SIMPLIFY = 0.9  # най-малкото олекотяване, което демото позволява (0.9-0.98)
+TEXTURE_SIDE = 2048
+TEXTURE_FACES = 200_000
 
 
 class PhotoError(P.Failed):
     pass
 
 
+class Unavailable(Exception):
+    """Безплатната видеокарта не даде модел: квота, заето или спряно демо, мрежа. Тогава TripoSR."""
+
+
 def key() -> str:
-    """Ключът от средата на процеса, иначе от backend/.env; "" без ключ."""
+    """Ключът за Hugging Face от средата на процеса, иначе от backend/.env; "" без ключ (пак работи, с по-малка
+    квота)."""
     if v := os.environ.get(KEY_NAME, "").strip():
         return v
     try:
@@ -58,120 +70,108 @@ def key() -> str:
 
 
 def ready() -> bool:
-    return bool(key())
+    """Винаги, когато TripoSR е на сървъра: безплатната видеокарта е само по-добрият начин."""
+    return single3d.ready()
 
 
 # --- Снимката -------------------------------------------------------------------------------------------------------
 
 
 def framed(im: Image.Image, mask: np.ndarray | None) -> Image.Image:
-    """Предметът на бял фон в средата на квадрат, с MARGIN празно около него; без маска: цялата снимка."""
+    """Предметът върху прозрачен фон (RGBA, както го иска TRELLIS) в средата на квадрат, с MARGIN празно около
+    него; без маска: цялата снимка (RGB, демото само маха фона)."""
     if mask is None or not mask.any():
         out = im.convert("RGB")
         out.thumbnail((SEND_SIDE, SEND_SIDE), Image.LANCZOS)
         return out
-    white = Image.new("RGB", im.size, (255, 255, 255))
-    cut = Image.composite(im.convert("RGB"), white, Image.fromarray(mask.astype(np.uint8) * 255))
+    cut = im.convert("RGBA")
+    cut.putalpha(Image.fromarray(mask.astype(np.uint8) * 255))
     ys, xs = np.nonzero(mask)
     x0, x1, y0, y1 = xs.min(), xs.max() + 1, ys.min(), ys.max() + 1
     side = max(x1 - x0, y1 - y0) * (1 + 2 * MARGIN)
     cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
     box = [round(cx - side / 2), round(cy - side / 2), round(cx + side / 2), round(cy + side / 2)]
-    square = Image.new("RGB", (box[2] - box[0], box[3] - box[1]), (255, 255, 255))
-    square.paste(cut, (-box[0], -box[1]))  # извън снимката остава бяло
+    square = Image.new("RGBA", (box[2] - box[0], box[3] - box[1]), (0, 0, 0, 0))
+    square.paste(cut, (-box[0], -box[1]))  # извън снимката остава прозрачно
     return square.resize((SEND_SIDE, SEND_SIDE), Image.LANCZOS) if square.width > SEND_SIDE else square
 
 
-FULL_SIDE = 2048  # снимката за изрязването: очертанието е от смалената (vision.load), а Hunyuan получава детайла
+FULL_SIDE = 2048  # снимката: маската е от смалена до 1024, а ИИ получава детайла
 
 
-def outline_mask(seg: dict, size: tuple[int, int]) -> np.ndarray:
-    """Очертанието (в пикселите на смалената снимка) като маска с размер `size`."""
-    k = size[0] / seg["size"][0]
-    m = Image.new("L", size, 0)
-    d = ImageDraw.Draw(m)
-    d.polygon([(x * k, y * k) for x, y in seg["outer"]], fill=255)
-    for hole in seg["holes"]:
-        d.polygon([(x * k, y * k) for x, y in hole], fill=0)
-    return np.asarray(m) > 127
-
-
-def cutout(photo: Path) -> tuple[Image.Image, str]:
-    """Снимката за Hunyuan и как е изрязан предметът. Ако изрязването не успее (предметът стига до ръба на
-    снимката, няма модел), се изпраща цялата снимка: Hunyuan сам маха простия фон."""
-    from .cad import service as CAD
-    from .cad import vision as VI
-
+def cutout(photo: Path) -> tuple[Image.Image, np.ndarray | None, str]:
+    """Снимката (до FULL_SIDE), маската на предмета в нея и как е изрязан. IS-Net (app/segment.py) намира целия
+    главен предмет; изрязването на инженерния режим (Florence-2 и SAM 2.1) търси един детайл и отрязваше главата на
+    фигурка. Без предмет: без маска, тогава се изпраща цялата снимка."""
     from PIL import ImageOps
+
+    from . import segment as SEG
 
     with Image.open(photo) as raw:
         im = ImageOps.exif_transpose(raw).convert("RGB")
     im.thumbnail((FULL_SIDE, FULL_SIDE), Image.LANCZOS)
     try:
-        with CAD._busy:
-            seg = VI.segment(CAD.session(), photo)
-        return framed(im, outline_mask(seg, im.size)), seg.get("by", "")
-    except (ValueError, SystemExit, OSError) as e:
-        return framed(im, None), f"whole photo ({e})"
+        small = im.copy()
+        small.thumbnail((SEG.SIZE, SEG.SIZE), Image.LANCZOS)
+        m = SEG.predict(SEG.session(), small, small.size)
+        part = SEG.central_part(m, m.shape[1] / 2, m.shape[0] / 2)
+    except (SystemExit, OSError, ValueError) as e:
+        return im, None, f"whole photo ({e})"
+    if part is None or part.mean() < 0.005:
+        return im, None, "whole photo (no object found)"
+    full = Image.fromarray(part.astype(np.uint8) * 255).resize(im.size, Image.BILINEAR)
+    return im, np.asarray(full) > 127, "isnet"
 
 
-# --- fal.ai ---------------------------------------------------------------------------------------------------------
+# --- TRELLIS на безплатната видеокарта -----------------------------------------------------------------------------
 
 
-def generate(image: Image.Image, step: Callable[[str], None], http=None) -> tuple[bytes, dict]:
-    """GLB от Hunyuan3D и сведенията за заявката. step: показва стъпката и хвърля Cancelled при отказ. http: за
-    тестовете (requests)."""
-    k = key()
-    if not k:
-        raise PhotoError("Моделът от снимка още не е включен на сървъра.")
-    if http is None:
-        import requests as http
-    buf = io.BytesIO()
-    image.save(buf, "JPEG", quality=93)
-    body = {"input_image_url": "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode(),
-            "generate_type": "Normal", "enable_pbr": False}  # fmt: skip
-    auth = {"Authorization": f"Key {k}"}
-    step("ai modelling")
-    r = http.post(f"{QUEUE}/{ENDPOINT}", headers=auth, json=body, timeout=60)
-    if r.status_code == 402 or (r.status_code in (401, 403) and "balance" in r.text.lower()):
-        raise PhotoError("Кредитът на услугата за модел от снимка свърши.")
-    if r.status_code in (401, 403):
-        raise PhotoError("Услугата за модел от снимка отказа ключа на сървъра.")
-    if r.status_code >= 400:
-        raise PhotoError(f"Услугата за модел от снимка не прие заявката ({r.status_code}). Опитайте отново.")
-    sub = r.json()
-    status_url, response_url = sub["status_url"], sub["response_url"]
+def free_model(image: Path, work: Path, step: Callable[[str], None], client=None) -> bytes:
+    """GLB от TRELLIS или Unavailable. step: показва стъпката и хвърля Cancelled при отказ (тогава заявката се
+    отказва и в демото). client: за тестовете."""
+    try:
+        if client is None:
+            from gradio_client import Client
+
+            client = Client(SPACE, key() or None, verbose=False, download_files=str(work))  # 2. аргумент: ключът (по желание)
+        from gradio_client import handle_file
+
+        client.predict(api_name="/start_session")
+        prompt = client.predict(handle_file(str(image)), api_name="/preprocess_image")  # изрязва и центрира като TRELLIS
+        job = client.submit(image=handle_file(prompt), multiimages=[], seed=0, ss_guidance_strength=7.5,
+                            ss_sampling_steps=12, slat_guidance_strength=3.0, slat_sampling_steps=12,
+                            multiimage_algo="stochastic", mesh_simplify=SIMPLIFY, texture_size=TEXTURE_SIDE,
+                            api_name=ENDPOINT)  # fmt: skip
+    except Exception as e:  # noqa: BLE001 - няма връзка, демото е спряно или с друг API
+        raise Unavailable(f"start: {e}") from e
     started = time.time()
-    while True:
-        step("ai modelling")
-        s = http.get(status_url, headers=auth, timeout=30)
-        state = s.json().get("status") if s.status_code < 400 else None
-        if state == "COMPLETED":
-            break
-        if time.time() - started > WAIT_S:
-            raise PhotoError("Услугата за модел от снимка не отговори навреме. Опитайте отново.")
-        time.sleep(POLL_S)
-    out = http.get(response_url, headers=auth, timeout=60)
-    data = out.json() if out.status_code < 400 else {}
-    url = ((data.get("model_glb") or {}).get("url")) or (((data.get("model_urls") or {}).get("glb") or {}).get("url"))
-    if not url:
-        detail = data.get("detail") or out.text[:200]
-        raise PhotoError(f"Услугата не можа да направи модел от тази снимка: {detail}")
-    step("downloading the model")
-    glb = http.get(url, timeout=300)
-    if glb.status_code >= 400 or len(glb.content) > DOWNLOAD_MAX or glb.content[:4] != b"glTF":
-        raise PhotoError("Моделът не се изтегли от услугата. Опитайте отново.")
-    return glb.content, {"request": sub.get("request_id"), "seconds": round(time.time() - started), "seed": data.get("seed")}
+    try:
+        while not job.done():
+            step("ai modelling")
+            if time.time() - started > WAIT_S:
+                raise Unavailable("no answer in time")
+            time.sleep(POLL_S)
+    except BaseException:
+        job.cancel()
+        raise
+    try:
+        out = job.result()
+        data = Path(out[2]).read_bytes()
+    except Exception as e:  # noqa: BLE001 - квотата, грешка в демото
+        raise Unavailable(str(e)[:300]) from e
+    if data[:4] != b"glTF":
+        raise Unavailable("not a GLB")
+    return data
 
 
 # --- Към модела на задачата -----------------------------------------------------------------------------------------
 
-# glTF е с y нагоре и лицето към +z; моделите тук са с z нагоре (mesh.Y_UP е обратното на това).
+# glTF е с y нагоре и лицето към +z (и TRELLIS го пише така); моделите тук са с z нагоре (mesh.Y_UP е обратното).
 Z_UP = np.linalg.inv(M.Y_UP)
 
 
 def textured_mesh(glb: bytes) -> trimesh.Trimesh:
-    """Мрежата от GLB на Hunyuan (една или няколко части, слети), z нагоре."""
+    """Мрежата от GLB (най-голямата част), z нагоре."""
     scene = trimesh.load(io.BytesIO(glb), file_type="glb", process=False)
     meshes = [g for g in (scene.dump() if isinstance(scene, trimesh.Scene) else [scene]) if len(g.faces)]
     if not meshes:
@@ -199,7 +199,7 @@ def vertex_colors(mesh: trimesh.Trimesh, img: Image.Image | None) -> np.ndarray:
 
 
 def save_texture(job: Path, raw: trimesh.Trimesh, img: Image.Image, model: trimesh.Trimesh) -> None:
-    """Текстурата като texture.load: повърхността на Hunyuan в координатите за печат (model.metadata["to_print"]),
+    """Текстурата като texture.load: повърхността от GLB в координатите за печат (model.metadata["to_print"]),
     олекотена до TEXTURE_FACES стени, с нормалите на най-близките точки на модела."""
     from .ar import textured_part
 
@@ -221,26 +221,55 @@ def save_texture(job: Path, raw: trimesh.Trimesh, img: Image.Image, model: trime
                         uv_0=np.asarray(part["uv"], np.float32), faces_0=np.asarray(part["faces"], np.uint32))  # fmt: skip
 
 
-def run(job: Path, flat_base: bool, set_state: Callable[[str], None], step: Callable[[str], None], http=None) -> dict:
+def by_triposr(work: Path, im: Image.Image, mask: np.ndarray | None, sh: Callable[[str, list], None]) -> trimesh.Trimesh:
+    """TripoSR на процесора, като за кадър от видео (single3d избира кадъра и го изрязва по маската)."""
+    pick = work / "single"
+    pick.mkdir(parents=True, exist_ok=True)
+    im.save(pick / "photo.jpg", quality=95)
+    on = mask if mask is not None and mask.any() else np.ones((im.height, im.width), bool)
+    np.savez_compressed(work / "single_masks.npz", **{"photo.jpg": on.astype(np.uint8) * 255})
+    out = work / "single.ply"
+    sh("ai modelling", [sys.executable, single3d.__file__, pick, work / "single_masks.npz", out])
+    model = trimesh.load(out, force="mesh")
+    # TripoSR гледа предмета от +x; лицето се обръща към -y, както при TRELLIS (и прегледа в приложението).
+    model.apply_transform(trimesh.transformations.rotation_matrix(-np.pi / 2, [0, 0, 1]))
+    return model
+
+
+def run(job: Path, flat_base: bool, set_state: Callable[[str], None], step: Callable[[str], None],
+        sh: Callable[[str, list], None], client=None) -> dict:  # fmt: skip
     photos = sorted((job / "photos").glob("*.jp*g"))
     if not photos:
         raise PhotoError("Няма снимка. Опитайте отново.")
+    work = job / "work"
+    shutil.rmtree(work, ignore_errors=True)
+    work.mkdir(parents=True)
+    TX.clear(job)
     set_state("reconstructing")
     step("finding the object")
-    image, by = cutout(photos[0])
-    image.save(job / "sent.jpg", quality=90)  # какво е видял Hunyuan: за отстраняване на грешки
-    glb, info = generate(image, step, http)
-    P.note(job, f"photo to 3D: Hunyuan3D v3.1 Pro via fal.ai, cut out by {by}, {json.dumps(info)}")
+    im, mask, by = cutout(photos[0])
+    sent = work / "sent.png"
+    framed(im, mask).save(sent)
+    raw = img = None
+    try:
+        raw = textured_mesh(free_model(sent, work, step, client))
+        img = texture_image(raw)
+        made_by = "trellis"
+    except Unavailable as e:
+        P.note(job, f"photo to 3D: free GPU (TRELLIS) not available ({e}); TripoSR on the server")
+        made_by = "triposr"
+    P.note(job, f"photo to 3D: {made_by}, object cut out by {by}")
+    if raw is None:
+        model = by_triposr(work, im, mask, sh)
+    else:
+        model = trimesh.Trimesh(raw.vertices, raw.faces, vertex_colors=vertex_colors(raw, img))
     set_state("cleaning")
-    raw = textured_mesh(glb)
-    img = texture_image(raw)
-    plain = trimesh.Trimesh(raw.vertices, raw.faces, vertex_colors=vertex_colors(raw, img))
-    model = M.make_printable(plain, float(plain.bounds[0, 2]), flat_base)
-    if img is not None and raw.visual.uv is not None:
+    printable = M.make_printable(model, float(model.bounds[0, 2]), flat_base)
+    if raw is not None and img is not None and raw.visual.uv is not None:
         try:
-            save_texture(job, raw, img, model)
+            save_texture(job, raw, img, printable)
         except Exception as e:  # noqa: BLE001 - тогава моделът е с цветовете на върховете
             TX.clear(job)
             P.note(job, f"photo to 3D: texture not kept ({e!r})")
-    return P.finish(job, model) | {"photos_used": 1, "photos_total": 1, "ai": "photo", "object": "", "suitable": True,
-                                   "real_mm": None}  # fmt: skip
+    return P.finish(job, printable) | {"photos_used": 1, "photos_total": 1, "ai": "photo", "object": "",
+                                       "suitable": True, "real_mm": None, "photo_by": made_by}  # fmt: skip
