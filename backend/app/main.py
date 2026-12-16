@@ -561,6 +561,7 @@ class BoxParams(BaseModel):
     L: float = Field(gt=0, le=2000)  # дължина, ширина и височина на предмета (мм)
     W: float = Field(gt=0, le=2000)
     H: float = Field(gt=0, le=2000)
+    text: str = Field("", max_length=200)  # надпис на капака по желание (гравиран; app/box.py го съкращава до TEXT_MAX)
 
 
 @app.post("/jobs/{job_id}/box")
@@ -570,7 +571,7 @@ def box_build(job_id: str, body: BoxParams, p: Principal = Depends(A.heavy)):
     job = cad_job(job_id, p)
     outer = cad_call(CAD.shots, job)["top"]["outer"]
     try:
-        report = BX.make(job, outer, body.L, body.W, body.H)
+        report = BX.make(job, outer, body.L, body.W, body.H, body.text)
     except BX.BoxError as e:
         raise HTTPException(400, str(e)) from e
     jobs.write(job_id, state="done", report=report, error=None, step=None, params={"method": "box"})

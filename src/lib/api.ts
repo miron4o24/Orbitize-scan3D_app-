@@ -45,7 +45,7 @@ export type Report = {
   area_mm2?: number;
   edit?: { prompt: string; changes: string[]; source: string | null }; // създаден чрез текстова промяна
   cad?: CadReport; // инженерният режим: детайлът, построен от измерените размери
-  box?: { size_mm: [number, number, number]; item_mm: [number, number, number]; clearance_mm: number }; // кутия за предмет
+  box?: { size_mm: [number, number, number]; item_mm: [number, number, number]; clearance_mm: number; text?: string }; // кутия за предмет
 };
 
 export type Geometry = { dimensions_mm: [number, number, number]; volume_mm3: number; area_mm2: number };
@@ -606,8 +606,8 @@ export const cadEdit = (jobId: string, design: CadDesign, op: CadOp) =>
 export const cadBuild = (jobId: string, design: CadDesign) =>
   cadCall<Job>('POST', `/jobs/${jobId}/cad/build`, { design });
 // Кутия за предмет (сървър app/box.py) от снимката отгоре (качена и прочетена като в инженерния режим) и мерките на
-// предмета в мм: задачата става готов модел с основата и капака един до друг.
-export const boxBuild = (jobId: string, sizes: { L: number; W: number; H: number }) =>
+// предмета в мм: задачата става готов модел с основата и капака един до друг. text: надпис, гравиран в капака (по желание).
+export const boxBuild = (jobId: string, sizes: { L: number; W: number; H: number; text?: string }) =>
   cadCall<Job>('POST', `/jobs/${jobId}/box`, sizes);
 export const cadQuestionUrl = (jobId: string, dim: string, stamp: string) => `${API_URL}/jobs/${jobId}/cad/question/${dim}.png?s=${stamp}`;
 export const cadPhotoUrl = (jobId: string, photo: CadPhoto, stamp: string) => `${API_URL}/jobs/${jobId}/cad/photo/${photo}.jpg?s=${stamp}`;

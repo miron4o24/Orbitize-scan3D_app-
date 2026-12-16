@@ -38,6 +38,8 @@ huggingface-hub
 # Модел от една снимка (app/photo3d.py): TRELLIS на безплатните видеокарти на Hugging Face (Apache-2.0)
 gradio_client>=1.10,<2  # 2.x иска huggingface-hub 1.x, а transformers 4.57 (TripoSR, инженерният режим) иска под 1.0
 imageio
+# Надписът на капака на кутията (app/box.py): буквите от шрифта DejaVu Sans Bold, който идва с matplotlib
+matplotlib
 # Инженерният режим (app/cad): CAD модел от измерените размери, STEP (OpenCascade)
 cadquery==2.8.0
 pytest

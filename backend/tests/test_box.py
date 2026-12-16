@@ -72,6 +72,40 @@ def test_sizes_are_checked():
     assert parts["item_mm"][:2] == [60, 30]
 
 
+def test_lid_text_is_engraved_mirrored_into_the_top():
+    plain = BX.build(l_shape_px(angle_deg=0), 60, 30, 12)["lid"]
+    parts = BX.build(l_shape_px(angle_deg=0), 60, 30, 12, "  Винтове\n M3 ")
+    lid = parts["lid"]
+    assert lid.is_watertight and parts["text"] == "Винтове M3"
+    gone = plain.volume - lid.volume
+    assert gone > 20  # букви, гравирани 0,8 мм
+    # Само горната страна (на плочата, z от 0 до TEXT_DEPTH): над нея капакът е същият.
+    cut = lid.slice_plane([0, 0, BX.TEXT_DEPTH + 0.01], [0, 0, 1])
+    ref = plain.slice_plane([0, 0, BX.TEXT_DEPTH + 0.01], [0, 0, 1])
+    assert cut.volume == pytest.approx(ref.volume, rel=1e-4)
+    # Огледално (капакът се печата обърнат): стъблото на "Г" е отляво, а в модела за печат отдясно.
+    room = BX.rounded(-40, -20, 40, 20, 3)
+    for shape, side in ((BX.glyphs("Г"), -1), (BX.lettering("Г", room), 1)):
+        x0, y0, x1, y1 = shape.bounds
+        stem = shape.intersection(BX.rect(x0, y0, x1, (y0 + y1) / 2)).centroid.x  # долу е само стъблото
+        assert np.sign(stem - (x0 + x1) / 2) == side
+    big = BX.lettering("Винтове M3", room)
+    assert room.buffer(-BX.TEXT_MARGIN).contains(big) and big.bounds[3] - big.bounds[1] >= BX.TEXT_MIN_H
+
+
+def test_lid_text_holes_stay_holes():
+    o = BX.glyphs("О")
+    assert len(o.interiors) == 1  # "О" е пръстен, а не плътен кръг
+
+
+def test_too_long_or_unknown_text_is_refused():
+    with pytest.raises(BX.BoxError, match="твърде дълъг"):
+        BX.build(l_shape_px(scale=1), 15, 8, 5, "Много дълъг надпис за капака")
+    with pytest.raises(BX.BoxError, match="знаци"):
+        BX.build(l_shape_px(), 60, 30, 12, "кутия 🙂")
+    assert BX.build(l_shape_px(), 60, 30, 12, "   ")["text"] == ""
+
+
 def test_make_saves_the_model(tmp_path):
     report = BX.make(tmp_path, l_shape_px(), 60, 30, 12)
     model = trimesh.load(tmp_path / "model.ply", force="mesh")
@@ -107,10 +141,11 @@ def test_box_through_the_api(tmp_path, monkeypatch):
         assert plan.status_code == 200, plan.text
         assert [q["id"] for q in plan.json()["overall"]] == ["L", "W", "H"]
         assert c.post(f"/jobs/{job}/box", json={"L": 60, "W": 30, "H": 0.1}).status_code == 400
-        done = c.post(f"/jobs/{job}/box", json={"L": 60, "W": 30, "H": 12})
+        done = c.post(f"/jobs/{job}/box", json={"L": 60, "W": 30, "H": 12, "text": "M3"})
         assert done.status_code == 200, done.text
         report = done.json()["report"]
         assert done.json()["state"] == "done" and report["ai"] == "box" and report["box"]["item_mm"] == [60, 30, 12]
+        assert report["box"]["text"] == "M3"
         stl = c.get(f"/jobs/{job}/result.stl", params={"longest_mm": report["real_mm"], "smooth": 2})
         mesh = trimesh.load(io.BytesIO(stl.content), file_type="stl")
         assert max(mesh.extents) == pytest.approx(report["real_mm"], abs=0.05)

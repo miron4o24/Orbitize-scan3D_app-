@@ -9,7 +9,8 @@ cad/vision.segment) и ИИ изгражда целия предмет, като
 2. Когато квотата свърши, демото е заето или спряно, или няма връзка: TripoSR (app/single3d.py, MIT) на процесора на
    сървъра, без ограничение, с цветове по върховете вместо текстура и по-груб гръб.
 
-Моделът за печат (model.ply) минава през mesh.make_printable като всеки AI модел (плоска основа по желание,
+Предмет, сниман наклонен (шише, легнало на масата), се изправя върху плоската си основа (standing). Моделът за печат
+(model.ply) минава през mesh.make_printable като всеки AI модел (плоска основа по желание,
 затворен, най-дълга страна 100); текстурата на TRELLIS е върху същата повърхност (texture.load)."""
 
 import io
@@ -236,6 +237,83 @@ def by_triposr(work: Path, im: Image.Image, mask: np.ndarray | None, sh: Callabl
     return model
 
 
+STAND_TILT = 60.0  # най-много градуса изправяне: повече обръщаше фигурка с плосък гръб по гръб
+STAND_SLAB = 0.02  # дебелина на допира като дял от размера (колкото make_printable срязва за плоска основа)
+STAND_FACING = 20.0  # стена от допира гледа надолу с до толкова градуса
+STAND_SETTLE = 6  # намествания на посоката
+STAND_GAIN = 1.5  # колко пъти по-голям допир от сегашния, за да се завърти
+STAND_MIN = 0.02  # най-малката основа като дял от цялата повърхност: точките под краката на фигурка не са основа
+STAND_NEAR = 0.5  # основа с поне толкова от площта на най-голямата е добра: от добрите се взима най-малкото завъртане
+
+
+def layer(mesh: trimesh.Trimesh, down: np.ndarray) -> np.ndarray:
+    """Стените в най-долния слой, ако down е надолу, гледащи надолу."""
+    reach = mesh.vertices @ down
+    slab = STAND_SLAB * float(reach.max() - reach.min())
+    return (mesh.triangles_center @ down > reach.max() - slab) & (
+        mesh.face_normals @ down > np.cos(np.radians(STAND_FACING))
+    )
+
+
+def contact(mesh: trimesh.Trimesh, down: np.ndarray, com: np.ndarray, settle: int = 0) -> tuple[float, np.ndarray]:
+    """Площта на истинската повърхност, на която предметът ляга, и посоката ѝ, наместена settle пъти към средната
+    посока на стените ѝ (посока между дъното и страната на шише иначе хващаше половината дъно и оставяше 10° наклон). 0, ако
+    центърът на тежестта не е над нея (предметът би паднал). Стената на изпъкналата обвивка от главата до петата на
+    фигурка е голяма, но фигурката я докосва в две точки: затова се мери самата повърхност."""
+    for _ in range(settle):
+        on = layer(mesh, down)
+        if not on.any():
+            return 0.0, down
+        mean = (mesh.face_normals[on] * mesh.area_faces[on, None]).sum(0)
+        settled = mean / np.linalg.norm(mean)
+        if settled @ down > np.cos(np.radians(0.5)):
+            break
+        down = settled
+    on = layer(mesh, down)
+    if not on.any():
+        return 0.0, down
+    a, b = np.linalg.svd(np.eye(3) - np.outer(down, down))[0][:, :2].T  # две посоки в равнината на пода
+    pts = mesh.vertices[mesh.faces[on]].reshape(-1, 3)
+    from shapely.geometry import MultiPoint, Point
+
+    if not MultiPoint(np.c_[pts @ a, pts @ b]).convex_hull.contains(Point(com @ a, com @ b)):
+        return 0.0, down
+    return float(mesh.area_faces[on].sum()), down
+
+
+def standing(mesh: trimesh.Trimesh) -> np.ndarray:
+    """Завъртане (4x4), което изправя предмета върху най-добрата му плоска основа до STAND_TILT градуса от сегашното
+    долу. ИИ строи предмета, както е на снимката: шише, снимано легнало на масата или с наклонен телефон, излизаше
+    наклонено с 35° и стоеше на ръба на дъното си. Без по-добра основа: без завъртане."""
+    down = np.array([0.0, 0.0, -1.0])
+    hull = mesh.convex_hull
+    com = hull.center_mass
+    now, _ = contact(mesh, np.array([0.0, 0.0, -1.0]), com)
+    # Посоките на стените на обвивката (по-големите първо), събрани през 5°.
+    normals = hull.face_normals[np.argsort(-hull.area_faces)]
+    normals = normals[normals @ down > np.cos(np.radians(STAND_TILT))]
+    picked: list[np.ndarray] = []
+    for n in normals:
+        if all(n @ p < np.cos(np.radians(5)) for p in picked):
+            picked.append(n)
+        if len(picked) >= 60:
+            break
+    # Извитата страна на шише също събира площ в слоя на допира: легнало шише с наклон 55° биеше дъното с наклон 35°.
+    # Затова от достатъчно големите основи печели най-близката до сегашното долу, а не най-голямата.
+    limit = np.cos(np.radians(STAND_TILT))
+    found = [(d, a) for a, d in (contact(mesh, n, com, STAND_SETTLE) for n in picked) if d @ down > limit]
+    top = max([a for _, a in found] + [0.0])
+    good = [(n, a) for n, a in found if a >= STAND_NEAR * top and a >= STAND_MIN * mesh.area]
+    if not good:
+        return np.eye(4)
+    best, area = max(good, key=lambda f: f[0] @ down)
+    if area <= STAND_GAIN * now or best @ down > np.cos(np.radians(2)):
+        return np.eye(4)
+    axis = np.cross(best, down)
+    angle = float(np.arccos(np.clip(best @ down, -1, 1)))
+    return trimesh.transformations.rotation_matrix(angle, axis / np.linalg.norm(axis))
+
+
 def run(job: Path, flat_base: bool, set_state: Callable[[str], None], step: Callable[[str], None],
         sh: Callable[[str, list], None], client=None) -> dict:  # fmt: skip
     photos = sorted((job / "photos").glob("*.jp*g"))
@@ -264,6 +342,13 @@ def run(job: Path, flat_base: bool, set_state: Callable[[str], None], step: Call
     else:
         model = trimesh.Trimesh(raw.vertices, raw.faces, vertex_colors=vertex_colors(raw, img))
     set_state("cleaning")
+    up = standing(model)
+    if not np.allclose(up, np.eye(4)):
+        tilt = np.degrees(np.arccos(np.clip(up[2, 2], -1, 1)))
+        P.note(job, f"photo to 3D: stood upright on its base ({tilt:.0f} degrees)")
+        model.apply_transform(up)
+        if raw is not None:
+            raw.apply_transform(up)
     printable = M.make_printable(model, float(model.bounds[0, 2]), flat_base)
     if raw is not None and img is not None and raw.visual.uv is not None:
         try:

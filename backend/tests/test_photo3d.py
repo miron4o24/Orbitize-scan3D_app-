@@ -153,3 +153,66 @@ def test_framed_cutout_is_centered_on_transparent():
     a = np.asarray(out)
     assert out.size[0] == out.size[1] and out.mode == "RGBA"
     assert a[0, 0, 3] == 0 and (a[a.shape[0] // 2, a.shape[1] // 2] == [0, 128, 0, 255]).all()
+
+
+R = trimesh.transformations.rotation_matrix
+
+
+def turned(m: trimesh.Trimesh, deg: float, axis=(0, 1, 0)) -> trimesh.Trimesh:
+    m = m.copy()
+    m.apply_transform(R(np.radians(deg), axis))
+    return m
+
+
+def tilt(T: np.ndarray) -> float:
+    return float(np.degrees(np.arccos(np.clip(T[2, 2], -1, 1))))
+
+
+def figure() -> trimesh.Trimesh:
+    """Фигурка на два кръгли крака (без плоска основа) с плосък гръб."""
+    body = trimesh.creation.capsule(height=40, radius=12)
+    body.apply_translation([0, 0, 40])
+    head = trimesh.creation.icosphere(radius=12)
+    head.apply_translation([0, 0, 80])
+    feet = [trimesh.creation.icosphere(radius=5) for _ in range(2)]
+    feet[0].apply_translation([-6, 0, 10])
+    feet[1].apply_translation([6, 0, 10])
+    back = trimesh.creation.box([30, 4, 70])
+    back.apply_translation([0, 13, 50])
+    return trimesh.util.concatenate([body, head, back, *feet])
+
+
+BOTTLE = trimesh.creation.cylinder(radius=15, height=100, sections=64)
+
+
+@pytest.mark.parametrize(("deg", "axis"), [(35, (0, 1, 0)), (20, (1, 0, 0)), (-30, (0, 1, 0))])
+def test_a_tilted_bottle_is_stood_on_its_base(deg, axis):
+    m = turned(BOTTLE, deg, axis)
+    T = PH.standing(m)
+    assert tilt(T) == pytest.approx(abs(deg), abs=1)
+    m.apply_transform(T)
+    assert m.extents[2] == pytest.approx(100, abs=0.5)
+
+
+@pytest.mark.parametrize(
+    "shape",
+    [BOTTLE, turned(BOTTLE, 90), figure(), turned(trimesh.creation.cone(20, 50), 180), trimesh.creation.icosphere(radius=20)],
+    ids=["upright", "lying (too far to stand up)", "figure on round feet", "cone on its tip", "ball"],
+)
+def test_without_a_clearly_better_base_nothing_turns(shape):
+    assert np.allclose(PH.standing(shape), np.eye(4))
+
+
+def test_the_photo_model_stands_upright(job):
+    def tilted_triposr(name, cmd):
+        m = turned(trimesh.creation.cylinder(radius=0.15, height=0.5, sections=48), 30)
+        m.visual.vertex_colors = np.tile([10, 200, 10, 255], (len(m.vertices), 1))
+        m.export(cmd[4])
+
+    client = FakeTrellis(job, error=RuntimeError("You have exceeded your ZeroGPU quota (120s requested vs. 10s left)."))
+    PH.run(job, True, lambda s: None, lambda s: None, tilted_triposr, client=client)
+    model = trimesh.load(job / "model.ply", force="mesh")
+    assert model.extents[2] == pytest.approx(100, abs=1)  # изправен: височината е най-дългата страна
+    bottom = (model.triangles_center[:, 2] < 0.5) & (model.face_normals[:, 2] < -0.99)
+    assert model.area_faces[bottom].sum() > 0.8 * np.pi * 30**2  # стои на цялото си дъно (радиус 30 мм при 100 мм)
+    assert "stood upright" in (job / "log.txt").read_text()

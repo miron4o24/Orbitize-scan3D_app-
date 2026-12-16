@@ -3,13 +3,13 @@ import { Directory, Paths, type File } from 'expo-file-system';
 import { useKeepAwake } from 'expo-keep-awake';
 import { router } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Text, View } from 'react-native';
+import { ActivityIndicator, KeyboardAvoidingView, Platform, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Measure, mmText } from '@/components/cad/Measure';
 import { Outlines } from '@/components/cad/Outlines';
 import { Shoot } from '@/components/cad/Shoot';
-import { Button, Card, ErrorText, Header, Screen, Small } from '@/components/ui';
+import { Button, Card, ErrorText, Field, Header, Screen, Small } from '@/components/ui';
 import { boxBuild, cadRead, cancelJob, createJob, errorText, retrying, uploadPhoto, type CadOverall, type CadOverallId, type CadPlan } from '@/lib/api';
 import { showDialog } from '@/lib/dialog';
 import { BOX_INFO } from '@/lib/prefs';
@@ -19,10 +19,11 @@ import { font, makeStyles, palettes, space } from '@/theme';
 
 // Кутия за предмет (сървър app/box.py): една снимка отгоре, проверка на очертанието (поправка с докосване, като в
 // инженерния режим) и мерките на предмета. Сървърът прави основа с гнездо във формата на предмета, с два полукръгли
-// изреза за пръстите, и капак; резултатът е обикновен модел (STL, AR, линк).
+// изреза за пръстите, и капак, по желание с гравиран надпис; резултатът е обикновен модел (STL, AR, линк).
 
-type Phase = 'intro' | 'shoot' | 'reading' | 'outlines' | 'overall' | 'building';
+type Phase = 'intro' | 'shoot' | 'reading' | 'outlines' | 'overall' | 'label' | 'building';
 
+const TEXT_MAX = 30; // знака, като TEXT_MAX в app/box.py
 const GUESS_ASK = 1.1; // като в инженерния режим: мярка, различна от снимката с повече от 10%, се потвърждава
 
 // Височината на предмета, както лежи в кутията (сървърът пита "дебелина" за плосък детайл).
@@ -46,6 +47,7 @@ export default function BoxMaker() {
   const [plan, setPlan] = useState<CadPlan | null>(null);
   const [oi, setOi] = useState(0);
   const [sizes, setSizes] = useState<Partial<Record<CadOverallId, number>>>({});
+  const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const jobRef = useRef<string | null>(null);
@@ -121,7 +123,7 @@ export default function BoxMaker() {
     const next = { ...sizes, [id]: value };
     setSizes(next);
     if (oi < plan.overall.length - 1) setOi(oi + 1);
-    else build(next);
+    else setPhase('label');
   }
 
   async function build(v: Partial<Record<CadOverallId, number>>) {
@@ -134,7 +136,7 @@ export default function BoxMaker() {
     setError(null);
     setPhase('building');
     try {
-      const job = await boxBuild(jobId, { L, W, H: v.H });
+      const job = await boxBuild(jobId, { L, W, H: v.H, text: text.trim() });
       const report = job.report!;
       finished.current = true;
       const item = report.box?.item_mm.map(mmText).join(' × ');
@@ -149,7 +151,7 @@ export default function BoxMaker() {
       router.replace({ pathname: '/viewer/[id]', params: { id: scan.id } });
     } catch (e) {
       setError(errorText(e));
-      setPhase('overall');
+      setPhase('label');
     } finally {
       setBusy(false);
     }
@@ -241,6 +243,46 @@ export default function BoxMaker() {
     );
   }
 
+  if (phase === 'label' && plan && jobId)
+    return (
+      <SafeAreaView style={s.safe} edges={['top']}>
+        <KeyboardAvoidingView style={s.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+          <Screen>
+            <Header kicker="Кутия · по желание" title="Надпис на капака" sub="Гравира се в горната страна на капака." />
+            <Field
+              value={text}
+              onChangeText={setText}
+              placeholder="напр. Винтове M3"
+              maxLength={TEXT_MAX}
+              autoCapitalize="sentences"
+              returnKeyType="done"
+              onSubmitEditing={() => build(sizes)}
+            />
+            <Small>
+              Буквите са вдлъбнати, за да се печата капакът без подпори. В прегледа са отдолу на капака и огледални, защото той се печата
+              обърнат. Колкото по-кратък е надписът, толкова по-големи са буквите.
+            </Small>
+            {error && <ErrorText>{error}</ErrorText>}
+            <Button
+              title={text.trim() ? 'Направи кутията с надписа' : 'Направи кутията без надпис'}
+              variant="brand"
+              size="lg"
+              icon="cube-outline"
+              onPress={() => build(sizes)}
+            />
+            <Button
+              title="Назад"
+              variant="ghost"
+              onPress={() => {
+                setError(null);
+                setPhase('overall');
+              }}
+            />
+          </Screen>
+        </KeyboardAvoidingView>
+      </SafeAreaView>
+    );
+
   return (
     <SafeAreaView style={s.safe} edges={['top']}>
       <Screen>
@@ -270,7 +312,7 @@ const STEPS: [string, string][] = [
   ['Три мерки', 'Дължина, ширина и височина на предмета, с линийка или шублер.'],
   [
     'Кутията',
-    'Гнездо във формата на предмета с 1 мм хлабина, два полукръгли изреза за пръстите, за да се вади лесно, и капак. Двете части се печатат без подпори.',
+    'Гнездо във формата на предмета с 1 мм хлабина, два полукръгли изреза за пръстите, за да се вади лесно, и капак, по желание с надпис. Двете части се печатат без подпори.',
   ],
 ];
 
