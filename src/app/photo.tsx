@@ -8,12 +8,12 @@ import { useState } from 'react';
 import { Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { Button, Card, ErrorText, Field, H3, Header, Screen, Small } from '@/components/ui';
-import { errorText } from '@/lib/api';
+import { Button, Card, ErrorText, Field, H3, Header, Screen, Segmented, Small } from '@/components/ui';
+import { errorText, type PhotoModel } from '@/lib/api';
 import { showDialog } from '@/lib/dialog';
 import { PRO_INFO } from '@/lib/prefs';
 import { createScan, deleteScan, photosDir, updateScan } from '@/lib/scans';
-import { currentUserId } from '@/lib/session';
+import { currentUserId, useSession } from '@/lib/session';
 import { font, makeStyles, radius, space, useColors } from '@/theme';
 
 // ИИ модел от една снимка (сървър app/photo3d.py), безплатно: предметът се изрязва от снимката, а TRELLIS (безплатна
@@ -24,13 +24,30 @@ const SIDE = 2048; // по-голямото е само по-бавно качв
 
 type Picked = { uri: string; width: number; height: number };
 
-export default function PhotoModel() {
+// Само за собственика: кой ИИ да направи модела (за сравнения). Авто: сървърът пробва TRELLIS.2, TRELLIS, TripoSR поред.
+const MODELS: { value: PhotoModel | 'auto'; label: string }[] = [
+  { value: 'auto', label: 'Авто' },
+  { value: 'trellis2', label: 'TRELLIS.2' },
+  { value: 'trellis', label: 'TRELLIS' },
+  { value: 'triposr', label: 'TripoSR' },
+];
+const MODEL_NOTE: Record<PhotoModel | 'auto', string> = {
+  auto: 'Първият достъпен: TRELLIS.2, после TRELLIS, после TripoSR.',
+  trellis2: 'Най-подробният. Безплатната видеокарта стига за около 1 модел на ден.',
+  trellis: 'По-старият TRELLIS на безплатната видеокарта, по-груб.',
+  triposr: 'На сървъра, без ограничение, най-грубият.',
+};
+
+export default function PhotoScreen() {
   const s = useStyles();
   const c = useColors();
   const [picked, setPicked] = useState<Picked | null>(null);
   const [mmInput, setMmInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const session = useSession();
+  const owner = session?.kind === 'account' && session.user.owner === true;
+  const [model, setModel] = useState<PhotoModel | 'auto'>('auto');
 
   const mm = Number(mmInput.replace(',', '.'));
   const mmValid = !mmInput.trim() || (Number.isFinite(mm) && mm >= 5 && mm <= 2000);
@@ -69,6 +86,7 @@ export default function PhotoModel() {
         photoCount: 1,
         title: 'Модел от снимка',
         ...(mmInput.trim() && { longestMm: mm }),
+        ...(owner && model !== 'auto' && { aiModel: model }),
       });
       router.replace({ pathname: '/processing/[id]', params: { id: scan.id, auto: '1' } });
     } catch (e) {
@@ -115,6 +133,13 @@ export default function PhotoModel() {
               <Field style={s.mm} value={mmInput} onChangeText={setMmInput} keyboardType="decimal-pad" placeholder="—" accessibilityLabel="Най-дълга страна в милиметри" />
               <Text style={s.mmUnit}>мм</Text>
             </View>
+          </Card>
+        )}
+        {picked && owner && (
+          <Card style={s.card}>
+            <H3>ИИ модел</H3>
+            <Segmented options={MODELS} value={model} onChange={setModel} />
+            <Small>{MODEL_NOTE[model]} Само за собственика.</Small>
           </Card>
         )}
         {!mmValid && <Small style={s.danger}>Въведете размер от 5 до 2000 мм или оставете празно.</Small>}

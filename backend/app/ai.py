@@ -324,7 +324,7 @@ def by_single(job: Path, work: Path, found: list[Path], sh: Callable[[str, list]
 
 
 def run(job: Path, method: str, flat_base: bool, set_state: Callable[[str], None], sh: Callable[[str, list], None],
-        step: Callable[[str], None], tune: dict | None = None) -> dict:  # fmt: skip
+        step: Callable[[str], None], tune: dict | None = None, ai_model: str | None = None) -> dict:  # fmt: skip
     """step(name): какво показва приложението в момента (хвърля грешка, ако задачата е отказана). Връща отчета за
     печата."""
     if not available().get(method):
@@ -337,7 +337,7 @@ def run(job: Path, method: str, flat_base: bool, set_state: Callable[[str], None
     if method not in METHODS:
         raise P.Failed("Непознат начин за модел.")
     if method == "photo":
-        return photo3d.run(job, flat_base, set_state, step, sh)
+        return photo3d.run(job, flat_base, set_state, step, sh, only=ai_model)
     P.OUTLINES.model = "sam3" if SAM3.ready() else None
     try:
         return single(job, work, flat_base, set_state, sh, tune) | {"ai": method}

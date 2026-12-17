@@ -297,7 +297,8 @@ class Worker:
                 report = edit.run(d, params, set_state, sh)
             elif method in ai.METHODS:
                 report = ai.run(d, method, bool(params.get("flat_base", True)), set_state, sh,
-                                lambda step: self._step(job_id, step), params.get("tune"))  # fmt: skip
+                                lambda step: self._step(job_id, step), params.get("tune"),
+                                params.get("ai_model"))  # fmt: skip
             else:
                 report = pipeline.run(d, bool(params.get("flat_base", True)), set_state, sh,
                                       quick=params.get("quality") == "quick", express=method == "express")  # fmt: skip

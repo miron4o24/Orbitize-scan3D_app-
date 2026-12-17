@@ -241,7 +241,7 @@ def test_every_account_can_use_everything(client, monkeypatch):
     assert user["pro"] is True and "limits" not in user and "billing" not in user and not user["owner"]
     monkeypatch.setattr(ai, "available", lambda: {"single": True})
 
-    def fake_ai(job, method, flat_base, set_state, sh, step, tune=None):
+    def fake_ai(job, method, flat_base, set_state, sh, step, tune=None, ai_model=None):
         set_state("reconstructing")
         trimesh.creation.box(extents=[1, 2, 4]).apply_translation([0, 0, 2]).export(job / "model.ply")
         return {"dimensions_mm": [25, 50, 100], "triangles": 12, "watertight": True, "ai": method}
@@ -440,3 +440,33 @@ def test_photo_model_is_free_and_on_when_triposr_is_installed(client, monkeypatc
         r = client.post(f"/jobs/{photo_job()}/start", json={"method": "photo"}, headers=h)
         assert r.status_code == 200 and r.json()["state"] == "queued"
     assert ai.METHODS.count("photo") == 1
+
+
+def test_only_the_owner_chooses_the_photo_model(client, monkeypatch):
+    """Кой ИИ прави модела от снимка (ai_model) избира само собственикът; другите получават 403, а за други режими
+    изборът се пренебрегва."""
+    from app import accounts, main, single3d
+
+    monkeypatch.setattr(accounts, "OWNER_EMAILS", "boss@example.com")
+    monkeypatch.setattr(single3d, "ready", lambda: True)
+    monkeypatch.setattr(main.worker, "_queue", lambda job_id, params: None)
+    client.put("/admin/settings", json={"google_client_id": CLIENT_ID}, headers=ADMIN)
+    boss, _ = sign_in(client, "g-boss", "boss@example.com")
+    ana, _ = sign_in(client, "g-ana", "ana@example.com")
+
+    def photo_job(h):
+        job_id = client.post("/jobs", headers=h).json()["id"]
+        client.put(f"/jobs/{job_id}/photos/photo.jpg", content=jpeg(), headers=h)
+        return job_id
+
+    r = client.post(f"/jobs/{photo_job(ana)}/start", json={"method": "photo", "ai_model": "triposr"}, headers=ana)
+    assert r.status_code == 403
+    assert client.post(f"/jobs/{photo_job(ana)}/start", json={"method": "photo"}, headers=ana).status_code == 200
+    job_id = photo_job(boss)
+    r = client.post(f"/jobs/{job_id}/start", json={"method": "photo", "ai_model": "trellis2"}, headers=boss)
+    assert r.status_code == 200, r.text
+    from app import jobs
+
+    assert jobs.read(job_id)["params"]["ai_model"] == "trellis2"
+    bad = client.post(f"/jobs/{photo_job(boss)}/start", json={"method": "photo", "ai_model": "hunyuan"}, headers=boss)
+    assert bad.status_code == 422

@@ -300,6 +300,9 @@ class StartParams(BaseModel):
     # сканиране, премахнато от приложението: само с API ключа на сървъра (тестове, сравнения). quick или express от
     # по-старо приложение е scan (start_job).
     method: Literal["scan", "express", "single", "sam3", "claude", "photo"] = "scan"
+    # Модел от една снимка: кой ИИ (без него: TRELLIS.2, после TRELLIS, после TripoSR). Само за собственика, за
+    # сравнения; провал вместо преминаване към следващия, за да е ясно кой е направил модела.
+    ai_model: Literal["trellis2", "trellis", "triposr"] | None = None
     tune: Tune | None = None
     extend: str | None = Field(None, pattern=r"^[0-9a-f]{32}$")  # това видео добавя липсваща страна към този модел
 
@@ -345,6 +348,10 @@ def start_job(job_id: str, params: StartParams, p: Principal = Depends(A.heavy))
     params.quality = "detailed"
     if not p.admin:
         params.tune = None
+    if params.method != "photo":
+        params.ai_model = None
+    elif params.ai_model and not (p.admin or (p.user_id and A.is_owner_email(A.user_email(p.user_id)))):
+        raise HTTPException(403, "Изборът на ИИ модел е само за собственика на приложението.")
     if params.method == "express":
         params.method = "scan"
     if params.method == "scan" and not p.admin:

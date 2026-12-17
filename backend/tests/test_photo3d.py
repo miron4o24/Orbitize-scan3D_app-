@@ -243,3 +243,18 @@ def test_the_photo_model_stands_upright(job):
     bottom = (model.triangles_center[:, 2] < 0.5) & (model.face_normals[:, 2] < -0.99)
     assert model.area_faces[bottom].sum() > 0.8 * np.pi * 30**2  # стои на цялото си дъно (радиус 30 мм при 100 мм)
     assert "stood upright" in (job / "log.txt").read_text()
+
+
+def test_the_chosen_model_makes_it_or_the_job_says_why(job):
+    trellis = FakeTrellis(job)
+    report = PH.run(job, True, lambda s: None, lambda s: None, fake_triposr, client=trellis, only="trellis")
+    assert report["photo_by"] == "trellis" and trellis.calls == V1  # TRELLIS.2 не се пробва
+
+    trellis = FakeTrellis(job)
+    report = PH.run(job, True, lambda s: None, lambda s: None, fake_triposr, client=trellis, only="triposr")
+    assert report["photo_by"] == "triposr" and trellis.calls == []  # без безплатната видеокарта
+
+    trellis = FakeTrellis(job, fail=["/image_to_3d"])
+    with pytest.raises(PH.PhotoError, match="TRELLIS.2 не е достъпен сега .квотата"):
+        PH.run(job, True, lambda s: None, lambda s: None, fake_triposr, client=trellis, only="trellis2")
+    assert trellis.calls == V2[:3] * len(PH.TRELLIS2_SPACES)  # без TRELLIS и TripoSR след това

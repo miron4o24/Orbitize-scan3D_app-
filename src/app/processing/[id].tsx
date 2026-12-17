@@ -331,6 +331,7 @@ export default function Processing() {
           ...(hasVideo && { video_bytes: video.size }),
           method,
           ...(now.extendFrom && { extend: now.extendFrom }),
+          ...(method === 'photo' && now.aiModel && { ai_model: now.aiModel }),
         }),
       ).catch((e) => {
         // Опит, който е минал, но е загубил отговора си, оставя задачата вече стартирана.

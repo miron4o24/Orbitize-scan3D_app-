@@ -204,10 +204,11 @@ def trellis1(image: Path, step: Callable[[str], None], client) -> bytes:
 
 
 def free_model(image: Path, work: Path, step: Callable[[str], None], client=None,
-               note: Callable[[str], None] = lambda s: None) -> tuple[bytes, str]:  # fmt: skip
-    """GLB и кой го е направил: TRELLIS.2 от някое от демата му, иначе TRELLIS, иначе Unavailable. client: за
-    тестовете (едно подправено демо за всички)."""
+               note: Callable[[str], None] = lambda s: None, only: str | None = None) -> tuple[bytes, str]:  # fmt: skip
+    """GLB и кой го е направил: TRELLIS.2 от някое от демата му, иначе TRELLIS, иначе Unavailable. only: само този
+    ("trellis2" или "trellis"). client: за тестовете (едно подправено демо за всички)."""
     tries = [(space, trellis2, "trellis2") for space in TRELLIS2_SPACES] + [(SPACE, trellis1, "trellis")]
+    tries = [t for t in tries if only is None or t[2] == only]
     why = []
     for space, make, name in tries:
         try:
@@ -394,8 +395,12 @@ def on_photo(model: trimesh.Trimesh, raw: trimesh.Trimesh | None, img: Image.Ima
     return raw, img, f"photo to 3D: photo painted on {share:.0%} of the texture (outline match {view.iou:.2f})"
 
 
+NAMES = {"trellis2": "TRELLIS.2", "trellis": "TRELLIS", "triposr": "TripoSR"}
+
+
 def run(job: Path, flat_base: bool, set_state: Callable[[str], None], step: Callable[[str], None],
-        sh: Callable[[str, list], None], client=None) -> dict:  # fmt: skip
+        sh: Callable[[str, list], None], client=None, only: str | None = None) -> dict:  # fmt: skip
+    """only: избраният ИИ (собственикът, за сравнения); без него първият достъпен. Избран, но недостъпен: грешка."""
     photos = sorted((job / "photos").glob("*.jp*g"))
     if not photos:
         raise PhotoError("Няма снимка. Опитайте отново.")
@@ -409,13 +414,19 @@ def run(job: Path, flat_base: bool, set_state: Callable[[str], None], step: Call
     sent = work / "sent.png"
     framed(im, mask).save(sent)
     raw = img = None
-    try:
-        glb, made_by = free_model(sent, work, step, client, lambda s: P.note(job, s))
-        raw = textured_mesh(glb)
-        img = texture_image(raw)
-    except Unavailable as e:
-        P.note(job, f"photo to 3D: free GPU (TRELLIS) not available ({e}); TripoSR on the server")
-        made_by = "triposr"
+    made_by = "triposr"
+    if only == "triposr":
+        P.note(job, "photo to 3D: TripoSR chosen")
+    else:
+        try:
+            glb, made_by = free_model(sent, work, step, client, lambda s: P.note(job, s), only)
+            raw = textured_mesh(glb)
+            img = texture_image(raw)
+        except Unavailable as e:
+            if only:
+                why = "квотата за деня на безплатната видеокарта е изчерпана" if "quota" in str(e).lower() else "услугата не отговаря"
+                raise PhotoError(f"{NAMES[only]} не е достъпен сега ({why}). Опитайте по-късно или с друг модел.") from e
+            P.note(job, f"photo to 3D: free GPU (TRELLIS) not available ({e}); TripoSR on the server")
     P.note(job, f"photo to 3D: {made_by}, object cut out by {by}")
     if raw is None:
         model = by_triposr(work, im, mask, sh)

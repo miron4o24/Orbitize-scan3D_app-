@@ -1,6 +1,6 @@
 import { Directory, File, Paths } from 'expo-file-system';
 
-import type { CadDesign, Method, Report, ServerScan } from './api';
+import type { CadDesign, Method, PhotoModel, Report, ServerScan } from './api';
 import { dayMonth } from './dates';
 import type { Quality } from './prefs';
 
@@ -35,6 +35,7 @@ export type Scan = {
   imported?: boolean; // видеото е от галерията, а не от камерата на приложението
   method?: Method; // AI модел или инженерният режим (липсва: старо стандартно сканиране)
   extendFrom?: string; // това видео добавя липсваща страна към този модел (номер на задачата му)
+  aiModel?: PhotoModel; // модел от снимка: избраният ИИ (само собственикът; липсва: сървърът пробва поред)
   cad?: CadDesign; // инженерният режим: описанието на детайла с мерките (за промяна по-късно)
 };
 

@@ -60,6 +60,8 @@ export type Geometry = { dimensions_mm: [number, number, number]; volume_mm3: nu
 // photo: от една снимка (сървър app/photo3d.py: TRELLIS безплатно, иначе TripoSR; гърбът е предположен).
 export type AiMethod = 'single' | 'sam3' | 'photo';
 export type ProMethod = 'express' | 'edit' | AiMethod;
+// Кой ИИ прави модела от една снимка (само собственикът избира, за сравнения; иначе сървърът пробва поред).
+export type PhotoModel = 'trellis2' | 'trellis' | 'triposr';
 export type Method = 'scan' | 'cad' | 'box' | 'shelf' | ProMethod; // cad: инженерният режим, box: кутия, shelf: поставка (не са сканирания)
 
 export type ResultFormat = 'glb' | 'stl' | 'obj' | '3mf';
@@ -166,7 +168,14 @@ export const getJob = (id: string) => call<Job>('GET', `/jobs/${id}`);
 // quality: сървъри отпреди бързите сканирания го пренебрегват и обработват с пълни детайли. method: AI модел.
 export const startJob = (
   id: string,
-  params: { flat_base: boolean; video_bytes?: number; quality?: 'quick' | 'detailed'; method?: Method; extend?: string },
+  params: {
+    flat_base: boolean;
+    video_bytes?: number;
+    quality?: 'quick' | 'detailed';
+    method?: Method;
+    extend?: string;
+    ai_model?: PhotoModel;
+  },
 ) => call<Job>('POST', `/jobs/${id}/start`, params);
 export const cancelJob = (id: string) => call<Job>('DELETE', `/jobs/${id}`);
 
