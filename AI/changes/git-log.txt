@@ -2853,3 +2853,21 @@ readme, лицензи и ии картите: ar, qr, кутията и мод�
  src/app/box.tsx                                    | 58 +++++++++++++--
  src/lib/api.ts                                     |  6 +-
  10 files changed, 314 insertions(+), 21 deletions(-)
+=== 049d468 2026-12-16 18:30:18 +0200
+ии декларацията: надписа на капака и изправянето
+
+
+ AI/B-records.md        |  2 +-
+ AI/changes/git-log.txt | 22 ++++++++++++++++++++++
+ 2 files changed, 23 insertions(+), 1 deletion(-)
+=== 3b97d25 2026-12-17 07:03:34 +0200
+моделът от снимка: самата снимка се нанася отпред (надписите излизаха размазани от ии-то), гледната точка по силуета, z-буфер за видимостта, текстура и за tripor
+
+
+ README.md                        |   4 +-
+ backend/app/photo3d.py           |  28 +++++
+ backend/app/projection.py        | 265 +++++++++++++++++++++++++++++++++++++++
+ backend/tests/test_photo3d.py    |   7 +-
+ backend/tests/test_projection.py |  88 +++++++++++++
+ src/app/photo.tsx                |   4 +-
+ 6 files changed, 388 insertions(+), 8 deletions(-)
