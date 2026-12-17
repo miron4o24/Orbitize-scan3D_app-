@@ -116,10 +116,9 @@ def test_without_the_free_gpu_triposr_makes_it(job, error):
         client.predict = lambda *a, **k: (_ for _ in ()).throw(ConnectionError("no network"))
     report = PH.run(job, False, lambda s: None, lambda s: None, fake_triposr, client=client)
     assert report["photo_by"] == "triposr" and report["watertight"]
-    assert not TX.load(job)  # цветове по върховете, без текстура
-    model = trimesh.load(job / "model.ply", force="mesh")
-    assert model.visual.vertex_colors[:, 1].mean() > 150
-    assert "TripoSR on the server" in (job / "log.txt").read_text()
+    assert TX.load(job)  # текстура и за TripoSR: снимката отпред, цветовете на върховете отзад
+    log = (job / "log.txt").read_text()
+    assert "TripoSR on the server" in log and "photo painted on" in log
 
 
 def test_cancelling_cancels_the_free_gpu_job(job):

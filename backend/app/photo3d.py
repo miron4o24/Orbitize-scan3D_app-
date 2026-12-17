@@ -30,6 +30,7 @@ from scipy.spatial import cKDTree
 
 from . import mesh as M
 from . import pipeline as P
+from . import projection as PR
 from . import single3d
 from . import texture as TX
 
@@ -314,6 +315,27 @@ def standing(mesh: trimesh.Trimesh) -> np.ndarray:
     return trimesh.transformations.rotation_matrix(angle, axis / np.linalg.norm(axis))
 
 
+def on_photo(model: trimesh.Trimesh, raw: trimesh.Trimesh | None, img: Image.Image | None, im: Image.Image,
+             mask: np.ndarray) -> tuple[trimesh.Trimesh | None, Image.Image | None, str]:  # fmt: skip
+    """Самата снимка върху видяната страна на модела (app/projection.py): в текстурата на TRELLIS, а за TripoSR в
+    нова текстура (иначе с по един цвят на връх надписите са петна), и в цветовете на върховете. Връща текстурираната
+    мрежа, текстурата и бележка за дневника."""
+    view = PR.fit(np.asarray(model.vertices), np.asarray(model.faces), mask)
+    if view.iou < PR.MIN_IOU:
+        return raw, img, f"photo to 3D: the model's outline matches the photo only {view.iou:.2f}, photo not painted on"
+    photo = PR.Photo(im, mask, view, np.asarray(model.vertices), np.asarray(model.faces))
+    if raw is None or img is None or raw.visual.uv is None:
+        verts, faces, normals, uv, img = PR.atlas(model)
+    else:
+        verts, faces, normals, uv = raw.vertices, raw.faces, raw.vertex_normals, np.asarray(raw.visual.uv)
+    img, share = PR.paint_texture(photo, np.asarray(verts), np.asarray(faces), np.asarray(normals), uv, img)
+    raw = trimesh.Trimesh(verts, faces, visual=trimesh.visual.TextureVisuals(uv=uv, image=img), process=False)
+    base = model.visual.vertex_colors[:, :3] if model.visual.kind == "vertex" else np.full((len(model.vertices), 3), 180)
+    colors, _ = photo.blend(np.asarray(model.vertices), model.vertex_normals, base)
+    model.visual.vertex_colors = np.c_[colors, np.full(len(colors), 255)].astype(np.uint8)
+    return raw, img, f"photo to 3D: photo painted on {share:.0%} of the texture (outline match {view.iou:.2f})"
+
+
 def run(job: Path, flat_base: bool, set_state: Callable[[str], None], step: Callable[[str], None],
         sh: Callable[[str, list], None], client=None) -> dict:  # fmt: skip
     photos = sorted((job / "photos").glob("*.jp*g"))
@@ -342,6 +364,12 @@ def run(job: Path, flat_base: bool, set_state: Callable[[str], None], step: Call
     else:
         model = trimesh.Trimesh(raw.vertices, raw.faces, vertex_colors=vertex_colors(raw, img))
     set_state("cleaning")
+    if mask is not None:
+        try:
+            raw, img, note = on_photo(model, raw, img, im, mask)
+            P.note(job, note)
+        except Exception as e:  # noqa: BLE001 - тогава цветовете на ИИ, както бяха
+            P.note(job, f"photo to 3D: photo not painted on ({e!r})")
     up = standing(model)
     if not np.allclose(up, np.eye(4)):
         tilt = np.degrees(np.arccos(np.clip(up[2, 2], -1, 1)))
