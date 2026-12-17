@@ -3,7 +3,7 @@
 # tools\triposg\test.ply. Стартирайте в PowerShell в папката backend, когато не тече сканиране:
 #   .\scripts\triposg-test.ps1                 (снимката на стойката за телефон)
 #   .\scripts\triposg-test.ps1 -Job <id>       (друга задача с една снимка)
-param([string]$Job = 'f1e63a084bc549329d9d3dc493604d05', [int]$Steps = 30, [int]$Resolution = 256)
+param([string]$Job = 'f1e63a084bc549329d9d3dc493604d05', [int]$Steps = 15, [int]$Resolution = 192, [string]$Precision = 'bf16')
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'env.ps1')
 $dir = Join-Path $root 'tools\triposg'
@@ -37,11 +37,11 @@ if ($LASTEXITCODE) { throw 'The weights download failed. Run this again.' }
 
 $photo = Get-ChildItem (Join-Path $env:DATA_DIR "$Job\photos") -Filter *.jp*g | Select-Object -First 1
 if (-not $photo) { throw "No photo in $env:DATA_DIR\$Job\photos." }
-Write-Host "Making the model from $($photo.Name) ($Steps steps, grid $Resolution)..." -ForegroundColor Cyan
+Write-Host "Making the model from $($photo.Name) ($Steps steps, grid $Resolution, $Precision)..." -ForegroundColor Cyan
 $env:PYTHONPATH = $pkgs
 Remove-Item (Join-Path $dir 'test.ply.lat.pt') -ErrorAction SilentlyContinue  # иначе пропуска генерирането
 $ErrorActionPreference = 'Continue'  # PowerShell 5.1 спира при първия ред от stderr (предупрежденията на torch)
 $watch = [Diagnostics.Stopwatch]::StartNew()
-& $python (Join-Path $PSScriptRoot 'triposg_test.py') $code (Join-Path $dir 'weights') $photo.FullName (Join-Path $dir 'test.ply') $Steps $Resolution 2>&1 |
+& $python (Join-Path $PSScriptRoot 'triposg_test.py') $code (Join-Path $dir 'weights') $photo.FullName (Join-Path $dir 'test.ply') $Steps $Resolution $Precision 2>&1 |
   Where-Object { "$_" -match '^(loaded|encoded|step|shape|coarse|fine|mesh|Traceback|\w+Error)' } | ForEach-Object { "$_" }
 Write-Host ("Done in {0:N0} s. Send these lines to Claude." -f $watch.Elapsed.TotalSeconds) -ForegroundColor Green

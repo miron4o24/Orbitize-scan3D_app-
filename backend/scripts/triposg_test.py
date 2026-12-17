@@ -1,6 +1,6 @@
 """Проба на TripoSG (VAST, MIT) на процесора на сървъра: колко време и памет иска моделът от една снимка, преди да замени
 TripoSR като безплатния модел без ограничение (scripts/triposg-test.ps1 го пуска).
-python triposg_test.py <code dir> <weights dir> <photo.jpg> <out.ply> [steps] [res]
+python triposg_test.py <code dir> <weights dir> <photo.jpg> <out.ply> [steps] [res] [bf16|int8]
 int8 transformer weights with fp32 activations (fast on AVX2/AVX-512 VNNI, ~1.5 GB), own geometry extraction (dense
 coarse grid, then fine only near the surface, skimage marching cubes) instead of TripoSG's CUDA-only one (diso).
 The sampled latents are saved next to the output, so a second run only decodes."""
@@ -17,6 +17,7 @@ from PIL import Image
 code, weights, sent, out = sys.argv[1:5]  # sent: the photo
 steps = int(sys.argv[5]) if len(sys.argv) > 5 else 30
 res = int(sys.argv[6]) if len(sys.argv) > 6 else 256
+precision = sys.argv[7] if len(sys.argv) > 7 else "bf16"  # int8: 2x faster, but the shape fell apart (17.12.2026)
 sys.path.insert(0, code)
 d = types.ModuleType("diso")
 d.DiffDMC = object
@@ -67,8 +68,10 @@ t0 = time.time()
 pipe = TripoSGPipeline.from_pretrained(weights, torch_dtype=torch.bfloat16)  # fp32 would be ~8 GB
 pipe.vae.to(torch.float32)
 pipe.image_encoder_dinov2.to(torch.float32)
-to_int8(pipe.transformer)
-pipe.transformer.float()
+if precision == "int8":
+    to_int8(pipe.transformer)
+    pipe.transformer.float()
+work = torch.bfloat16 if precision == "bf16" else torch.float32
 print("loaded", round(time.time() - t0), "s, maxrss",
       peak_mb(), "MB", flush=True)
 
@@ -97,13 +100,13 @@ img.save(out + ".input.png")
 def sample() -> torch.Tensor:
     t = time.time()
     emb, neg = pipe.encode_image(img, "cpu", 1)
-    cond = torch.cat([neg, emb]).float()
+    cond = torch.cat([neg, emb]).to(work)
     print("encoded", round(time.time() - t), "s", flush=True)
     timesteps, _ = retrieve_timesteps(pipe.scheduler, steps, "cpu", None)
     g = torch.Generator().manual_seed(42)
     lat = pipe.prepare_latents(1, 2048, pipe.transformer.config.in_channels, torch.float32, "cpu", g, None)
     for i, ts in enumerate(timesteps):
-        n = pipe.transformer(torch.cat([lat] * 2), ts.expand(2), encoder_hidden_states=cond, return_dict=False)[0]
+        n = pipe.transformer(torch.cat([lat] * 2).to(work), ts.expand(2), encoder_hidden_states=cond, return_dict=False)[0]
         nu, ni = n.float().chunk(2)
         lat = pipe.scheduler.step(nu + 7.0 * (ni - nu), ts, lat, return_dict=False)[0]
         print("step", i, round(time.time() - t), "s", flush=True)
@@ -128,6 +131,9 @@ def decode(lat: torch.Tensor):
     P = torch.stack(torch.meshgrid(g1, g1, g1, indexing="ij"), -1).reshape(-1, 3)
     v1 = sdf(P).reshape(coarse + 1, coarse + 1, coarse + 1).numpy()
     print("coarse", coarse, round(time.time() - t), "s, inside share", round(float((v1 > 0).mean()), 3), flush=True)
+    share = float((v1 > 0).mean())
+    if not 0.0005 < share < 0.9:
+        sys.exit(f"BrokenShapeError: the whole space is {'inside' if share >= 0.9 else 'outside'} the object")
     # Fine grid only where the coarse sign changes nearby.
     inside = v1 > 0
     edge = inside != ndimage.binary_erosion(inside)
