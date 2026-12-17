@@ -2871,3 +2871,28 @@ readme, лицензи и ии картите: ar, qr, кутията и мод�
  backend/tests/test_projection.py |  88 +++++++++++++
  src/app/photo.tsx                |   4 +-
  6 files changed, 388 insertions(+), 8 deletions(-)
+=== 56ff862 2026-12-17 08:29:01 +0200
+ии декларацията: снимката върху модела
+
+
+ AI/B-records.md        |  1 +
+ AI/changes/git-log.txt | 18 ++++++++++++++++++
+ 2 files changed, 19 insertions(+)
+=== 2e912de 2026-12-17 14:38:24 +0200
+нов режим поставка за рафт: снимка на инструментите, гнездо за всеки с изрези за пръстите, размерите от листа на квадратчета (хомография, за наклонения телефон), подредбата се мести и върти в приложението
+
+
+ README.md                        |   3 +
+ backend/app/ar.py                |   2 +-
+ backend/app/main.py              |  97 ++++-
+ backend/app/shelf.py             | 783 +++++++++++++++++++++++++++++++++++++++
+ backend/tests/test_shelf.py      | 225 +++++++++++
+ src/app/(tabs)/index.tsx         |  12 +-
+ src/app/processing/[id].tsx      |   2 +-
+ src/app/shelf.tsx                | 489 ++++++++++++++++++++++++
+ src/components/ScanCard.tsx      |   2 +-
+ src/components/shelf/Arrange.tsx | 151 ++++++++
+ src/lib/api.ts                   |  26 +-
+ src/lib/prefs.ts                 |   4 +-
+ src/lib/scans.ts                 |   1 +
+ 13 files changed, 1788 insertions(+), 9 deletions(-)
