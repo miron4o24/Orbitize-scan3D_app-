@@ -44,6 +44,12 @@ TRIPOSR_MARGIN = (1 / single3d.FOREGROUND - 1) / 2
 POLL_S = 1.0
 WAIT_S = 6 * 60  # опашка + изграждане (обикновено под минута); после TripoSR
 SIMPLIFY = 0.9  # най-малкото олекотяване, което демото позволява (0.9-0.98)
+# TRELLIS.2 (Microsoft, MIT, декември 2025): 1024 вокселa на страна вместо 64 на TRELLIS, около 300 000 стени вместо
+# десетина хиляди. Демото на Microsoft иска 6 минути видеокарта наведнъж (повече от безплатния профил), а тези копия
+# на същото демо искат по 2-3 минути за генерирането и отделно за GLB.
+TRELLIS2_SPACES = ("cpuai/TRELLIS-2", "RookieML/TRELLIS.2ModelCreator")
+RESOLUTION = "1024"
+DECIMATE = 300_000  # стени в GLB (демото позволява 100 000-500 000)
 TEXTURE_SIDE = 2048
 TEXTURE_FACES = 200_000
 
@@ -128,25 +134,15 @@ def cutout(photo: Path) -> tuple[Image.Image, np.ndarray | None, str]:
 # --- TRELLIS на безплатната видеокарта -----------------------------------------------------------------------------
 
 
-def free_model(image: Path, work: Path, step: Callable[[str], None], client=None) -> bytes:
-    """GLB от TRELLIS или Unavailable. step: показва стъпката и хвърля Cancelled при отказ (тогава заявката се
-    отказва и в демото). client: за тестовете."""
-    try:
-        if client is None:
-            from gradio_client import Client
+def connect(space: str, work: Path):
+    from gradio_client import Client
 
-            client = Client(SPACE, key() or None, verbose=False, download_files=str(work))  # 2. аргумент: ключът (по желание)
-        from gradio_client import handle_file
+    return Client(space, key() or None, verbose=False, download_files=str(work))  # 2. аргумент: ключът (по желание)
 
-        client.predict(api_name="/start_session")
-        prompt = client.predict(handle_file(str(image)), api_name="/preprocess_image")  # изрязва и центрира като TRELLIS
-        job = client.submit(image=handle_file(prompt), multiimages=[], seed=0, ss_guidance_strength=7.5,
-                            ss_sampling_steps=12, slat_guidance_strength=3.0, slat_sampling_steps=12,
-                            multiimage_algo="stochastic", mesh_simplify=SIMPLIFY, texture_size=TEXTURE_SIDE,
-                            api_name=ENDPOINT)  # fmt: skip
-    except Exception as e:  # noqa: BLE001 - няма връзка, демото е спряно или с друг API
-        raise Unavailable(f"start: {e}") from e
-    started = time.time()
+
+def waited(job, step: Callable[[str], None], started: float):
+    """Резултатът на заявка към демото; step показва стъпката и хвърля Cancelled при отказ (тогава заявката се отказва
+    и в демото)."""
     try:
         while not job.done():
             step("ai modelling")
@@ -157,13 +153,75 @@ def free_model(image: Path, work: Path, step: Callable[[str], None], client=None
         job.cancel()
         raise
     try:
-        out = job.result()
-        data = Path(out[2]).read_bytes()
+        return job.result()
     except Exception as e:  # noqa: BLE001 - квотата, грешка в демото
         raise Unavailable(str(e)[:300]) from e
+
+
+def glb_of(path) -> bytes:
+    try:
+        data = Path(path[0] if isinstance(path, (list, tuple)) else path).read_bytes()
+    except (TypeError, IndexError, OSError) as e:
+        raise Unavailable(f"no GLB: {e}"[:300]) from e
     if data[:4] != b"glTF":
         raise Unavailable("not a GLB")
     return data
+
+
+def trellis2(image: Path, step: Callable[[str], None], client) -> bytes:
+    """TRELLIS.2: генериране (запазва състоянието в сесията на демото), после GLB от него."""
+    from gradio_client import handle_file
+
+    try:
+        client.predict(api_name="/start_session")
+        prompt = client.predict(handle_file(str(image)), api_name="/preprocess_image")  # изрязва и центрира
+        job = client.submit(image=handle_file(prompt), seed=0, resolution=RESOLUTION, api_name="/image_to_3d")
+    except Exception as e:  # noqa: BLE001 - няма връзка, демото е спряно или с друг API
+        raise Unavailable(f"start: {e}") from e
+    started = time.time()
+    waited(job, step, started)
+    try:
+        job = client.submit(decimation_target=DECIMATE, texture_size=TEXTURE_SIDE, api_name="/extract_glb")
+    except Exception as e:  # noqa: BLE001
+        raise Unavailable(f"glb: {e}") from e
+    return glb_of(waited(job, step, started))
+
+
+def trellis1(image: Path, step: Callable[[str], None], client) -> bytes:
+    from gradio_client import handle_file
+
+    try:
+        client.predict(api_name="/start_session")
+        prompt = client.predict(handle_file(str(image)), api_name="/preprocess_image")  # изрязва и центрира като TRELLIS
+        job = client.submit(image=handle_file(prompt), multiimages=[], seed=0, ss_guidance_strength=7.5,
+                            ss_sampling_steps=12, slat_guidance_strength=3.0, slat_sampling_steps=12,
+                            multiimage_algo="stochastic", mesh_simplify=SIMPLIFY, texture_size=TEXTURE_SIDE,
+                            api_name=ENDPOINT)  # fmt: skip
+    except Exception as e:  # noqa: BLE001 - няма връзка, демото е спряно или с друг API
+        raise Unavailable(f"start: {e}") from e
+    out = waited(job, step, time.time())
+    return glb_of(out[2] if isinstance(out, (list, tuple)) and len(out) > 2 else None)
+
+
+def free_model(image: Path, work: Path, step: Callable[[str], None], client=None,
+               note: Callable[[str], None] = lambda s: None) -> tuple[bytes, str]:  # fmt: skip
+    """GLB и кой го е направил: TRELLIS.2 от някое от демата му, иначе TRELLIS, иначе Unavailable. client: за
+    тестовете (едно подправено демо за всички)."""
+    tries = [(space, trellis2, "trellis2") for space in TRELLIS2_SPACES] + [(SPACE, trellis1, "trellis")]
+    why = []
+    for space, make, name in tries:
+        try:
+            c = client or connect(space, work)
+        except Exception as e:  # noqa: BLE001 - няма връзка, демото е спряно или изтрито
+            c, err = None, e
+        if c is not None:
+            try:
+                return make(image, step, c), name  # отказът (Cancelled от step) минава нагоре
+            except Unavailable as e:
+                err = e
+        why.append(f"{space}: {err}")
+        note(f"photo to 3D: {space} not available ({why[-1][len(space) + 2:][:200]})")
+    raise Unavailable("; ".join(why)[:600])
 
 
 # --- Към модела на задачата -----------------------------------------------------------------------------------------
@@ -352,9 +410,9 @@ def run(job: Path, flat_base: bool, set_state: Callable[[str], None], step: Call
     framed(im, mask).save(sent)
     raw = img = None
     try:
-        raw = textured_mesh(free_model(sent, work, step, client))
+        glb, made_by = free_model(sent, work, step, client, lambda s: P.note(job, s))
+        raw = textured_mesh(glb)
         img = texture_image(raw)
-        made_by = "trellis"
     except Unavailable as e:
         P.note(job, f"photo to 3D: free GPU (TRELLIS) not available ({e}); TripoSR on the server")
         made_by = "triposr"

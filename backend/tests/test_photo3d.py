@@ -42,13 +42,14 @@ class FakeJob:
 
 
 class FakeTrellis:
-    """Демото на Hugging Face: изрязване (връща същия файл), после изграждане с GLB като третия изход."""
+    """Демата на Hugging Face: изрязване (връща същия файл), после TRELLIS.2 (генериране, после GLB) или TRELLIS (GLB
+    като третия изход). fail: заявките, на които квотата е свършила; error: за всички."""
 
-    def __init__(self, tmp, error=None, polls=2):
+    def __init__(self, tmp, error=None, polls=2, fail=()):
         glb = tmp / "sample.glb"
         glb.write_bytes(textured_glb())
-        self.job = FakeJob(({"video": "v.mp4"}, str(glb), str(glb)), error, polls)
-        self.calls = []
+        self.glb, self.error, self.polls, self.fail = str(glb), error, polls, set(fail)
+        self.calls, self.jobs = [], []
 
     def predict(self, *args, api_name):
         self.calls.append(api_name)
@@ -58,9 +59,25 @@ class FakeTrellis:
         return None
 
     def submit(self, **kw):
-        self.calls.append(kw["api_name"])
-        assert kw["mesh_simplify"] == PH.SIMPLIFY and Path(kw["image"]["path"]).exists()
-        return self.job
+        name = kw["api_name"]
+        self.calls.append(name)
+        error = self.error or (RuntimeError("You have exceeded your ZeroGPU quota (180s requested vs. 10s left).")
+                               if name in self.fail else None)  # fmt: skip
+        if name == "/image_to_3d":
+            assert kw["resolution"] == PH.RESOLUTION and Path(kw["image"]["path"]).exists()
+            out = (None, "<html>")
+        elif name == "/extract_glb":
+            assert kw["decimation_target"] == PH.DECIMATE
+            out = (self.glb, self.glb)
+        else:
+            assert name == PH.ENDPOINT and kw["mesh_simplify"] == PH.SIMPLIFY and Path(kw["image"]["path"]).exists()
+            out = ({"video": "v.mp4"}, "v.mp4", self.glb, self.glb)
+        self.jobs.append(FakeJob(out, error, self.polls))
+        return self.jobs[-1]
+
+
+V2 = ["/start_session", "/preprocess_image", "/image_to_3d", "/extract_glb"]
+V1 = ["/start_session", "/preprocess_image", PH.ENDPOINT]
 
 
 def fake_triposr(name, cmd):
@@ -87,8 +104,8 @@ def job(tmp_path, monkeypatch):
 def test_photo_becomes_a_printable_textured_model(job):
     trellis, steps = FakeTrellis(job), []
     report = PH.run(job, True, steps.append, steps.append, fake_triposr, client=trellis)
-    assert report["ai"] == "photo" and report["photo_by"] == "trellis" and report["watertight"]
-    assert trellis.calls == ["/start_session", "/preprocess_image", PH.ENDPOINT]
+    assert report["ai"] == "photo" and report["photo_by"] == "trellis2" and report["watertight"]
+    assert trellis.calls == V2
     sent = trellis.sent
     assert sent.mode == "RGBA" and sent.getpixel((0, 0))[3] == 0  # прозрачен фон, както го иска TRELLIS
     model = trimesh.load(job / "model.ply", force="mesh")
@@ -121,6 +138,17 @@ def test_without_the_free_gpu_triposr_makes_it(job, error):
     assert "TripoSR on the server" in log and "photo painted on" in log
 
 
+@pytest.mark.parametrize("fail", ["/image_to_3d", "/extract_glb"])
+def test_without_trellis2_quota_trellis_makes_it(job, fail):
+    trellis = FakeTrellis(job, fail=[fail])
+    report = PH.run(job, True, lambda s: None, lambda s: None, fake_triposr, client=trellis)
+    assert report["photo_by"] == "trellis" and report["watertight"] and TX.load(job)
+    v2 = V2[: V2.index(fail) + 1]
+    assert trellis.calls == v2 * len(PH.TRELLIS2_SPACES) + V1
+    log = (job / "log.txt").read_text()
+    assert all(f"{s} not available" in log for s in PH.TRELLIS2_SPACES) and "ZeroGPU quota" in log
+
+
 def test_cancelling_cancels_the_free_gpu_job(job):
     class Cancelled(Exception):
         pass
@@ -132,7 +160,7 @@ def test_cancelling_cancels_the_free_gpu_job(job):
     trellis = FakeTrellis(job, polls=5)
     with pytest.raises(Cancelled):
         PH.run(job, True, lambda s: None, step, fake_triposr, client=trellis)
-    assert trellis.job.cancelled
+    assert trellis.calls == V2[:3] and trellis.jobs[0].cancelled  # не продължава с другите демота
 
 
 def test_the_token_is_optional(monkeypatch, tmp_path):
