@@ -422,12 +422,6 @@ def run(job: Path, flat_base: bool, set_state: Callable[[str], None], step: Call
     else:
         model = trimesh.Trimesh(raw.vertices, raw.faces, vertex_colors=vertex_colors(raw, img))
     set_state("cleaning")
-    if mask is not None:
-        try:
-            raw, img, note = on_photo(model, raw, img, im, mask)
-            P.note(job, note)
-        except Exception as e:  # noqa: BLE001 - тогава цветовете на ИИ, както бяха
-            P.note(job, f"photo to 3D: photo not painted on ({e!r})")
     up = standing(model)
     if not np.allclose(up, np.eye(4)):
         tilt = np.degrees(np.arccos(np.clip(up[2, 2], -1, 1)))
@@ -435,6 +429,14 @@ def run(job: Path, flat_base: bool, set_state: Callable[[str], None], step: Call
         model.apply_transform(up)
         if raw is not None:
             raw.apply_transform(up)
+    # Снимката след изправянето: предметът стои на масата като на снимката и камерата е в обичайните ъгли
+    # (projection.PITCHES); ИИ понякога го дава наклонен и тогава гледната точка не се намираше.
+    if mask is not None:
+        try:
+            raw, img, note = on_photo(model, raw, img, im, mask)
+            P.note(job, note)
+        except Exception as e:  # noqa: BLE001 - тогава цветовете на ИИ, както бяха
+            P.note(job, f"photo to 3D: photo not painted on ({e!r})")
     printable = M.make_printable(model, float(model.bounds[0, 2]), flat_base)
     if raw is not None and img is not None and raw.visual.uv is not None:
         try:
