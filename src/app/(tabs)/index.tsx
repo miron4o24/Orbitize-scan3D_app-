@@ -17,7 +17,7 @@ import { errorText } from '@/lib/api';
 import { refreshProfile } from '@/lib/auth';
 import { shortDate } from '@/lib/dates';
 import { importVideo } from '@/lib/importVideo';
-import { aiAvailable, BOX_INFO, CAD_INFO, photoAvailable, PRO_INFO } from '@/lib/prefs';
+import { aiAvailable, BOX_INFO, CAD_INFO, photoAvailable, PRO_INFO, SHELF_INFO } from '@/lib/prefs';
 import { badgeOf, isAi, openEntry, useLibrary, type Entry } from '@/lib/library';
 import { checkProgress, useProgress } from '@/lib/progress';
 import { useSession } from '@/lib/session';
@@ -184,6 +184,16 @@ export default function Home() {
                   <Text style={s.modeSub}>Снимка отгоре и мерки: гнездо по формата, изрези за пръстите, капак</Text>
                 </View>
                 <Text style={s.modeTime}>{BOX_INFO.time}</Text>
+              </PressScale>
+              <PressScale onPress={() => router.push('/shelf')} style={s.wide} accessibilityRole="button" accessibilityLabel="Поставка за рафт: снимка на инструментите и мерки">
+                <View style={s.wideIcon}>
+                  <Ionicons name="grid-outline" size={20} color={c.accent} />
+                </View>
+                <View style={s.flex}>
+                  <Text style={s.modeTitle}>Поставка за рафт</Text>
+                  <Text style={s.modeSub}>Снимка на инструментите: гнездо за всеки, наредени, където искате</Text>
+                </View>
+                <Text style={s.modeTime}>{SHELF_INFO.time}</Text>
               </PressScale>
               <TourTarget id="home-upload" style={s.uploadWrap}>
                 <ArrowLink label={importing ? 'Отваряне…' : 'Качи готово видео'} onPress={upload} />

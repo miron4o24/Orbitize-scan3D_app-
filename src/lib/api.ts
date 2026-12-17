@@ -37,7 +37,7 @@ export type Report = {
   seconds?: number;
   object_width?: number; // медианният дял от ширината на кадъра, който заема предметът
   tips?: string[]; // съвети от сървъра, ако видеото е заснето така, че моделът страда (гладка повърхност, отблясъци)
-  ai?: AiMethod | 'cad' | 'box'; // създаден от AI, в инженерния режим или кутия за предмет (box), а не сканиран
+  ai?: AiMethod | 'cad' | 'box' | 'shelf'; // създаден от AI, в инженерния режим, кутия (box) или поставка за рафт (shelf), а не сканиран
   object?: string; // какво е видял AI, на български
   real_mm?: number | null; // реалната най-дълга страна: оценка на AI или резултат от текстова промяна
   // при размер 100 мм, за оценката на печата (lib/printEstimate.ts); за по-стари сканирания: getGeometry
@@ -46,6 +46,8 @@ export type Report = {
   edit?: { prompt: string; changes: string[]; source: string | null }; // създаден чрез текстова промяна
   cad?: CadReport; // инженерният режим: детайлът, построен от измерените размери
   box?: { size_mm: [number, number, number]; item_mm: [number, number, number]; clearance_mm: number; text?: string }; // кутия за предмет
+  // поставка за рафт: размерът ѝ (без хлабината до рафта) и мерките на инструментите по реда на номерата им
+  shelf?: { size_mm: [number, number, number]; tools: { L: number; W: number; H: number }[]; clearance_mm: number; grid: boolean };
 };
 
 export type Geometry = { dimensions_mm: [number, number, number]; volume_mm3: number; area_mm2: number };
@@ -58,7 +60,7 @@ export type Geometry = { dimensions_mm: [number, number, number]; volume_mm3: nu
 // photo: от една снимка (сървър app/photo3d.py: TRELLIS безплатно, иначе TripoSR; гърбът е предположен).
 export type AiMethod = 'single' | 'sam3' | 'photo';
 export type ProMethod = 'express' | 'edit' | AiMethod;
-export type Method = 'scan' | 'cad' | 'box' | ProMethod; // cad: инженерният режим, box: кутия за предмет (не са сканирания)
+export type Method = 'scan' | 'cad' | 'box' | 'shelf' | ProMethod; // cad: инженерният режим, box: кутия, shelf: поставка (не са сканирания)
 
 export type ResultFormat = 'glb' | 'stl' | 'obj' | '3mf';
 
@@ -609,6 +611,26 @@ export const cadBuild = (jobId: string, design: CadDesign) =>
 // предмета в мм: задачата става готов модел с основата и капака един до друг. text: надпис, гравиран в капака (по желание).
 export const boxBuild = (jobId: string, sizes: { L: number; W: number; H: number; text?: string }) =>
   cadCall<Job>('POST', `/jobs/${jobId}/box`, sizes);
+
+// Поставка за рафт с гнезда за инструменти (сървър app/shelf.py): снимката отгоре се качва като top.jpg, сървърът
+// намира инструментите (номерирани) и мащаба от листа на квадратчета, ако има. Докосване поправя: върху очертание
+// го маха, другаде изрязва пропуснатия инструмент. После мерките (на рафта и на всеки инструмент), подредбата, която
+// потребителят мести (x, y: мм от долния ляв ъгъл; turn: градуси около началото на формата), и поставката.
+export type ShelfFound = { tools: { i: number; L?: number; W?: number }[]; grid: boolean; stamp: number };
+export type ShelfSizes = { L?: number; W?: number; H: number };
+export type ShelfSpot = { turn: number; x: number; y: number };
+export type ShelfLayout = { size: [number, number]; edge: number; gap: number; tools: ({ shape: [number, number][] } & ShelfSpot)[] };
+export const shelfRead = (jobId: string) => cadCall<ShelfFound>('POST', `/jobs/${jobId}/shelf/read`);
+// Без повторение: повторено докосване би махнало току-що добавения инструмент.
+export const shelfTap = (jobId: string, x: number, y: number) => call<ShelfFound>('POST', `/jobs/${jobId}/shelf/tap`, { x, y });
+export const shelfOutlineUrl = (jobId: string, stamp: string) => `${API_URL}/jobs/${jobId}/shelf/outline.jpg?s=${stamp}`;
+export const shelfToolUrl = (jobId: string, tool: number, stamp: string) => `${API_URL}/jobs/${jobId}/shelf/tool/${tool}.jpg?s=${stamp}`;
+export const shelfLayout = (jobId: string, L: number, W: number, tools: ShelfSizes[]) =>
+  cadCall<ShelfLayout>('POST', `/jobs/${jobId}/shelf/layout`, { L, W, tools });
+export const shelfCheck = (jobId: string, L: number, W: number, tools: ShelfSizes[], spots: ShelfSpot[]) =>
+  call<{ bad: number[] }>('POST', `/jobs/${jobId}/shelf/check`, { L, W, tools, spots });
+export const shelfBuild = (jobId: string, L: number, W: number, tools: ShelfSizes[], spots: ShelfSpot[]) =>
+  cadCall<Job>('POST', `/jobs/${jobId}/shelf`, { L, W, tools, spots });
 export const cadQuestionUrl = (jobId: string, dim: string, stamp: string) => `${API_URL}/jobs/${jobId}/cad/question/${dim}.png?s=${stamp}`;
 export const cadPhotoUrl = (jobId: string, photo: CadPhoto, stamp: string) => `${API_URL}/jobs/${jobId}/cad/photo/${photo}.jpg?s=${stamp}`;
 // Снимката с очертанието, изрязано от нея (за проверка преди мерките), и поправката му с докосване: точки x, y от 0 до 1

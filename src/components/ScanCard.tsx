@@ -134,7 +134,7 @@ export function sizeText(entry: Entry): string | null {
   const report = entry.server?.report ?? entry.scan?.report;
   const dims = report?.dimensions_mm;
   if (!dims) return null;
-  const longest = report?.ai === 'cad' ? Math.max(...dims) : report?.ai === 'box' && report.real_mm ? report.real_mm : entry.scan?.longestMm;
+  const longest = report?.ai === 'cad' ? Math.max(...dims) : (report?.ai === 'box' || report?.ai === 'shelf') && report.real_mm ? report.real_mm : entry.scan?.longestMm;
   if (!longest) return null;
   const k = longest / Math.max(...dims);
   return dims.map((d) => Math.round(d * k)).join('×');

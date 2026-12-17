@@ -212,7 +212,7 @@ export default function Processing() {
   const active = !!scan && ACTIVE.includes(scan.status);
   const jobId = scan?.jobId;
   const method: Method = scan?.method ?? 'scan';
-  const pro = method === 'scan' || method === 'cad' || method === 'box' ? null : method; // инженерният режим и кутията не минават оттук
+  const pro = method === 'scan' || method === 'cad' || method === 'box' || method === 'shelf' ? null : method; // инженерният режим, кутията и поставката не минават оттук
   const plan = pro ? PRO_PLANS[pro] : PLAN;
   const session = useSession();
   const user = session?.kind === 'account' ? session.user : null;

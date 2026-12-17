@@ -22,9 +22,11 @@ export const CAD_INFO = { label: 'Инженерен CAD', time: '~5 мин' };
 
 // Кутия за предмет (сървър app/box.py): от една снимка отгоре и три мерки.
 export const BOX_INFO = { label: 'Кутия', time: '~2 мин' };
+export const SHELF_INFO = { label: 'Поставка за рафт', time: '~3 мин' };
 
 /* Как е създаден моделът, за етикета в прегледа. */
-export const madeWith = (ai: ProMethod | 'cad' | 'box') => (ai === 'cad' ? CAD_INFO.label : ai === 'box' ? BOX_INFO.label : PRO_INFO[ai].label);
+export const madeWith = (ai: ProMethod | 'cad' | 'box' | 'shelf') =>
+  ai === 'cad' ? CAD_INFO.label : ai === 'box' ? BOX_INFO.label : ai === 'shelf' ? SHELF_INFO.label : PRO_INFO[ai].label;
 
 /* Дали сървърът може да прави модел от една снимка (TripoSR е инсталиран; само ясно "да" от по-нов сървър). */
 export function photoAvailable(): boolean {

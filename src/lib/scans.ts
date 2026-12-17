@@ -86,6 +86,7 @@ export function importScan(server: ServerScan, userId: string): Scan {
     ...(server.report?.real_mm && { longestMm: server.report.real_mm }), // истинският размер (CAD детайл, AI модел)
     ...(server.report?.ai === 'cad' && { method: 'cad' as const }),
     ...(server.report?.ai === 'box' && { method: 'box' as const }),
+    ...(server.report?.ai === 'shelf' && { method: 'shelf' as const }),
   };
   scanDir(scan.id).create({ intermediates: true });
   saveScan(scan);

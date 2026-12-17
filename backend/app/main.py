@@ -34,6 +34,7 @@ from . import pipeline as PI
 from . import printing as PR
 from . import progress
 from . import render as RE
+from . import shelf as SH
 from . import silhouette as SIL
 from . import stress as ST
 from . import texture as TX
@@ -583,6 +584,97 @@ def box_build(job_id: str, body: BoxParams, p: Principal = Depends(A.heavy)):
     return jobs.public(job_id)
 
 
+# --- Поставка за рафт с гнезда за инструменти (app/shelf.py) ---------------------------------------------------------
+# Снимката отгоре се качва като top.jpg (както в инженерния режим и кутията); после се чете, поправя с докосване и
+# накрая се строи по мерките на рафта и дебелината на всеки инструмент.
+
+
+def shelf_call(fn, *args):
+    try:
+        return fn(*args)
+    except (SH.ShelfError, CD.DesignError) as e:
+        raise HTTPException(400, str(e)) from e
+
+
+@app.post("/jobs/{job_id}/shelf/read")
+def shelf_read(job_id: str, p: Principal = Depends(A.heavy)):
+    """Инструментите на снимката (номерирани) и размерите им по квадратчетата, ако има лист на квадратчета."""
+    job = cad_job(job_id, p)
+    return SH.summary(shelf_call(SH.read, job))
+
+
+@app.post("/jobs/{job_id}/shelf/tap")
+def shelf_tap(job_id: str, body: CadTap, p: Principal = Depends(A.heavy)):
+    """Докосване върху снимката: върху очертание го маха, другаде изрязва пропуснатия инструмент под пръста."""
+    job = cad_job(job_id, p)
+    return SH.summary(shelf_call(SH.tap, job, body.x, body.y))
+
+
+@app.get("/jobs/{job_id}/shelf/outline.jpg")
+def shelf_outline(job_id: str, p: Principal = Depends(A.heavy)):
+    job = cad_job(job_id, p)
+    return Response(shelf_call(SH.outline_jpg, job), media_type="image/jpeg", headers={"Cache-Control": "private, max-age=60"})
+
+
+@app.get("/jobs/{job_id}/shelf/tool/{tool}.jpg")
+def shelf_tool(job_id: str, tool: int, p: Principal = Depends(A.heavy)):
+    """Снимката около един инструмент, с очертанието му: за мерките му."""
+    job = cad_job(job_id, p)
+    return Response(shelf_call(SH.outline_jpg, job, tool), media_type="image/jpeg",
+                    headers={"Cache-Control": "private, max-age=60"})  # fmt: skip
+
+
+class ShelfTool(BaseModel):
+    L: float | None = Field(None, gt=0, le=2000)  # дължина и ширина (мм); без тях - по квадратчетата на снимката
+    W: float | None = Field(None, gt=0, le=2000)
+    H: float = Field(gt=0, le=2000)  # дебелина: дълбочината на гнездото
+
+
+class ShelfSpot(BaseModel):
+    turn: float = Field(ge=-360, le=360)  # градуса около началото на формата на инструмента (от shelf/layout)
+    x: float = Field(ge=-5000, le=5000)  # мм от долния ляв ъгъл на поставката
+    y: float = Field(ge=-5000, le=5000)
+
+
+class ShelfParams(BaseModel):
+    L: float = Field(gt=0, le=5000)  # дължина и дълбочина на рафта (мм)
+    W: float = Field(gt=0, le=5000)
+    tools: list[ShelfTool] = Field(min_length=1, max_length=SH.MAX_TOOLS)  # по реда на номерата на снимката
+    spots: list[ShelfSpot] | None = Field(None, max_length=SH.MAX_TOOLS)  # подредбата на потребителя; без нея - сама
+
+
+def spots_of(body: ShelfParams):
+    return None if body.spots is None else [(s.turn, s.x, s.y) for s in body.spots]
+
+
+@app.post("/jobs/{job_id}/shelf/layout")
+def shelf_layout(job_id: str, body: ShelfParams, p: Principal = Depends(A.heavy)):
+    """Автоматичната подредба и формите на гнездата: приложението ги показва и потребителят ги мести."""
+    job = cad_job(job_id, p)
+    return shelf_call(SH.layout, job, body.L, body.W, [t.model_dump() for t in body.tools])
+
+
+@app.post("/jobs/{job_id}/shelf/check")
+def shelf_check(job_id: str, body: ShelfParams, p: Principal = Depends(principal)):
+    """Кои инструменти от подредбата се застъпват или излизат до ръба (след всяко преместване)."""
+    job = cad_job(job_id, p)
+    return shelf_call(SH.check_layout, job, body.L, body.W, [t.model_dump() for t in body.tools], spots_of(body) or [])
+
+
+@app.post("/jobs/{job_id}/shelf")
+def shelf_build(job_id: str, body: ShelfParams, p: Principal = Depends(A.heavy)):
+    """Поставката по мерките: задачата става готов модел (в историята)."""
+    job = cad_job(job_id, p)
+    report = shelf_call(SH.make, job, body.L, body.W, [t.model_dump() for t in body.tools], spots_of(body))
+    jobs.write(job_id, state="done", report=report, error=None, step=None, params={"method": "shelf"})
+    try:
+        (job / jobs.THUMB).unlink(missing_ok=True)
+        jobs.thumbnail(job_id)
+    except OSError:
+        pass
+    return jobs.public(job_id)
+
+
 @app.get("/jobs/{job_id}/cad/file/{name}")
 def cad_file(job_id: str, name: str, p: Principal = Depends(principal)):
     """Файловете на построения детайл: part.step (за CAD програмите), part.py (кодът), part.stl (в мм), part.glb
@@ -647,11 +739,12 @@ def result(job_id: str, fmt: str, longest_mm: float | None = Query(None, gt=0, l
         CAD.refresh(job)  # построен преди цветните части: същото тяло с новия вид (и нова картинка в историята)
     cad = (out / "display.ply").exists() and fmt == "glb"
     mesh = trimesh.load(job / "model.ply", force="mesh", process=not cad)
-    sharp = (out / "part.stl").exists() or BX.is_box(job)  # кутия: острите ръбове остават остри
+    flat = BX.is_box(job) or SH.is_shelf(job)  # кутия и поставка: равни стени, острите ръбове остават остри
+    sharp = (out / "part.stl").exists() or flat
     if fmt == "glb" and not cad and sharp:  # построен преди display.ply: само острите ръбове
         mesh = trimesh.graph.smooth_shade(mesh, angle=math.radians(30), facet_minarea=None)
     textured = TX.load(job) if fmt == "glb" and texture else None
-    if textured is None and not BX.is_box(job):  # кутията е от равни стени: заглаждането само заобля ръбовете
+    if textured is None and not flat:  # равни стени: заглаждането само заобля ръбовете
         mesh = M.smooth(mesh, smooth)
     return Response(
         M.export(mesh, fmt, longest_mm, textured),
