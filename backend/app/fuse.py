@@ -89,6 +89,16 @@ RAW_WEIGHT = 1.0
 THROUGH_VIEWS = 2
 THROUGH = 0.5
 THROUGH_PX = 5
+# Измерена дълбочина на предмета се брои само ако картите на поне CHECK_VIEWS от CHECK_ASK съседни кадъра са измерили
+# повърхност на същото място (до CHECK_NEAR от пресичането). По гладка едноцветна част (шапката на фигурка) OpenMVS
+# съвпада погрешно: до 5% от размера по-дълбоко, с увереност 0,6, а AI дълбочината, напасната към тези пиксели, тръгваше
+# след тях - кратери. CHECK_LEAST: дял потвърдени, под който кадърът се напасва по всичко измерено, както преди.
+# CHECK_VIEWS 0: изключено. Срещу точната форма: фигура 0,193% -> 0,185% от размера, лъв 0,101% -> 0,095%; кратерите
+# по шапката намаляват, но остават.
+CHECK_VIEWS = 2
+CHECK_ASK = 6
+CHECK_NEAR = 0.25
+CHECK_LEAST = 0.1
 AI_WEIGHT = 0.5  # глас, където само AI е видял повърхността (измерени пиксели: 1)
 FREE_WEIGHT = 0.3  # глас за празно пространство пред повърхността: издълбава, но един грешен кадър не може да пробие дупка
 AI_FREE = 0.3  # и от него, където само AI е видял повърхността (без това дръжката на дрелка се разкъсваше)
@@ -388,7 +398,8 @@ def islands(full: np.ndarray, inv: np.ndarray, good: np.ndarray, inner: np.ndarr
 
 
 def completed(dm: DepthMap, disp: np.ndarray, box, inner: np.ndarray, allowed: np.ndarray, core: np.ndarray,
-              tone: np.ndarray | None = None, tight: np.ndarray | None = None, off: float = 0.0):  # fmt: skip
+              tone: np.ndarray | None = None, tight: np.ndarray | None = None, off: float = 0.0,
+              sure: np.ndarray | None = None):  # fmt: skip
     """Дълбочината на кадъра върху изрязването му: AI дълбочината, напасната към измерената, върху пикселите на
     предмета: вътрешността на маската и на обвивката (`core`: където маската е пропуснала тъмна част, черен спусък
     на дрелка), но само където обвивката се вижда (`allowed`). Връща (depth, weight, free, own, near), 0 където няма
@@ -397,7 +408,8 @@ def completed(dm: DepthMap, disp: np.ndarray, box, inner: np.ndarray, allowed: n
     очертанието на обвивката в кадъра и разстоянието (световни единици), над което измерената дълбочина гласува сама
     (вижте RAW_OFF). free: измерената дълбочина на другите пиксели, която показва само празно пространство (пред
     пропуснат пиксел от предмета пак е празно). own: измерената дълбочина там, където би гласувала сама (или None).
-    near: най-близкото измерено в прозорец от THROUGH_PX пиксела около всеки пиксел (или None; вижте THROUGH_VIEWS)."""
+    near: най-близкото измерено в прозорец от THROUGH_PX пиксела около всеки пиксел (или None; вижте THROUGH_VIEWS).
+    sure: измерените пиксели, потвърдени от съседните кадри (вижте CHECK_VIEWS)."""
     x0, y0, x1, y1 = box
     dep = dm.depth[y0:y1, x0:x1]
     if dep.shape != disp.shape:
@@ -406,6 +418,9 @@ def completed(dm: DepthMap, disp: np.ndarray, box, inner: np.ndarray, allowed: n
     measured = (dep > 0) & (conf >= MIN_CONF)
     inner = (inner | core) & allowed
     on = inner & measured
+    if sure is not None and (on & sure).sum() >= max(500, CHECK_LEAST * on.sum()):
+        measured &= sure | ~allowed  # около предмета (маса, стена) всичко измерено още показва празно пространство
+        on = inner & measured
     if on.sum() < 500:
         return None
     inv = np.where(dep > 0, 1 / np.maximum(dep, 1e-12), 0)
@@ -487,12 +502,14 @@ def untrusted(share: float) -> float:
     return float(np.clip((AGREE_SHINY - share) / AGREE_RAMP, 0, 1))
 
 
-def agreeing(frames: list, near: float, measured: list | None = None, margin: float = 0.0) -> list:
-    """За всеки кадър (поза, кутия, дълбочина, ...): пикселите, чиято точка от повърхността поне AGREE_VIEWS от
+def agreeing(frames: list, near: float, measured: list | None = None, margin: float = 0.0,
+             views: int | None = None, ask: int | None = None) -> list:  # fmt: skip
+    """За всеки кадър (поза, кутия, дълбочина, ...): пикселите, чиято точка от повърхността поне `views` (AGREE_VIEWS) от
     съседните кадри виждат на същото място (до `near`, световни единици, по техния лъч). Закрита от друга част
     точка не се брои нито за, нито против. През пиксел, после разширено: дълбочината е гладка. С `measured`
     (най-близкото измерено около всеки пиксел на всеки кадър; вижте completed): двойки (тези пиксели, пикселите,
     през чиято точка поне THROUGH_VIEWS съседи виждат нещо с над `margin` по-далечно, без да са потвърдени)."""
+    views, ask = views or AGREE_VIEWS, ask or AGREE_ASK
     dirs = np.array([f[0][0][2] for f in frames])
     turn = np.degrees(np.arccos(np.clip(dirs @ dirs.T, -1, 1)))
 
@@ -504,7 +521,7 @@ def agreeing(frames: list, near: float, measured: list | None = None, margin: fl
         u, v = x0 + 2 * cols, y0 + 2 * rows
         X = np.stack([(u - K[0, 2]) / K[0, 0] * z, (v - K[1, 2]) / K[1, 1] * z, z], 1) @ R.astype(np.float64) + C
         seen, through = np.zeros(len(z), np.int32), np.zeros(len(z), np.int32)
-        others = [j for j in np.argsort(turn[i]) if j != i and turn[i, j] >= AGREE_APART][:AGREE_ASK]
+        others = [j for j in np.argsort(turn[i]) if j != i and turn[i, j] >= AGREE_APART][:ask]
         for j in others:
             (Rj, Cj, Kj), (a0, b0, a1, b1), dj = frames[j][:3]
             x = PAR.turned(X - Cj, Rj.astype(np.float64))
@@ -521,9 +538,9 @@ def agreeing(frames: list, near: float, measured: list | None = None, margin: fl
                 there[ok] = measured[j][vj[ok], uj[ok]]
                 through += ok & (there - x[:, 2] > margin)
         outs = []
-        masks = [seen >= AGREE_VIEWS]
+        masks = [seen >= views]
         if measured is not None:
-            masks.append((through >= THROUGH_VIEWS) & (seen < AGREE_VIEWS))
+            masks.append((through >= THROUGH_VIEWS) & (seen < views))
         for mask in masks:
             out = np.zeros(depth[::2, ::2].shape, bool)
             out[rows, cols] = mask
@@ -1023,18 +1040,36 @@ def fuse(dense: Path, inputs: Path, crops_file: Path, out: Path) -> None:
                  crops[f"tone_{i}"] if f"tone_{i}" in crops else None)
                 for i, name in enumerate(names) if f"disp_{i}" in crops and name in maps]  # fmt: skip
 
+    def only_measured(item):
+        name, disp, box = item[:3]
+        dm = at_image_size(read_dmap(maps[name]))
+        x0, y0, x1, y1 = box
+        d = dm.depth[y0:y1, x0:x1]
+        d = np.where(dm.conf[y0:y1, x0:x1] >= MIN_CONF, d, 0) if dm.conf is not None else d.copy()
+        return (dm.R.astype(np.float32), dm.C.astype(np.float32), dm.K), box, d.astype(np.float32)
+
+    confirmed = [None] * len(todo)
+    if CHECK_VIEWS > 0 and len(todo) > CHECK_VIEWS:
+        raw = PAR.each(only_measured, todo)
+        confirmed = agreeing(raw, CHECK_NEAR * trunc, views=CHECK_VIEWS, ask=CHECK_ASK)
+        both = [(int((c & (f[2] > 0) & t[3]).sum()), int(((f[2] > 0) & t[3]).sum())) for c, f, t in zip(confirmed, raw, todo)]
+        note(f"{sum(b[0] for b in both) / max(1, sum(b[1] for b in both)):.0%} of the measured depth on the object is "
+             "confirmed by the depth maps of the neighbouring frames")  # fmt: skip
+        del raw
+
     def prepare(item):
-        name, disp, box, inner, tone = item
+        (name, disp, box, inner, tone), sure = item
         dm = at_image_size(read_dmap(maps[name]))
         allowed, core, tight = hull_view(hull_points, spacing, dm, box)
-        got = completed(dm, disp, box, inner, allowed, core, tone, tight, RAW_OFF * trunc)
+        got = completed(dm, disp, box, inner, allowed, core, tone, tight, RAW_OFF * trunc, sure)
         if got is None:
             note(f"{name}: AI depth does not fit the depth map, left out")
             return None
         return ((dm.R.astype(np.float32), dm.C.astype(np.float32), dm.K), box, *got)
 
     # За всеки използваем кадър: (поза, кутия, дълбочина, тегло, празно), запазени за следващите проходи.
-    frames = [f for f in PAR.each(prepare, todo) if f is not None]
+    frames = [f for f in PAR.each(prepare, list(zip(todo, confirmed))) if f is not None]
+    del confirmed
     used = len(frames)
     note(f"{used} of {len(names)} frames have depth to fuse")
     if used < 3:

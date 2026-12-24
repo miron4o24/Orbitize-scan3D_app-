@@ -188,6 +188,28 @@ def test_a_web_the_neighbouring_frames_see_through_is_found():
     assert np.array_equal(F.agreeing(frames, 0.02)[0], agree)
 
 
+def test_measured_depth_no_other_frame_confirms_does_not_bend_the_ai_depth():
+    """Гладката шапка на фигурка: OpenMVS я мери на петна до 5% по-дълбоко, а AI дълбочината тръгваше след тях."""
+    frames = []
+    for angle in (-12, -6, 0, 6, 12):  # първият гледа стената косо: дълбочината се мени
+        pose = arc_camera(angle)
+        frames.append((pose, (0, 0, 100, 100), wall_depth(*pose)))
+    real = frames[0][2]
+    wrong = real.copy()
+    wrong[30:70, 30:70] += 0.08
+    frames[0] = (*frames[0][:2], wrong)
+    sure = F.agreeing(frames, 0.02, views=2)[0]
+    assert not sure[32:68, 32:68].any() and sure[10:26, 10:90].all()
+    (R, C, K), box, _ = frames[0]
+    dm = F.DepthMap("a.jpg", (100, 100), K, R, C, wrong, np.ones((100, 100), np.float32))
+    every = np.ones((100, 100), bool)
+    disp = 1 / real  # AI: самата стена
+    bent, fixed = (F.completed(dm, disp, box, every, every, ~every, sure=k)[0] for k in (None, sure))
+    assert np.abs((bent - real)[35:65, 35:65]).mean() > 0.05 and np.abs((fixed - real)[35:65, 35:65]).mean() < 0.02
+    # Потвърдени са твърде малко: напасването е по всичко измерено, както преди.
+    assert np.array_equal(F.completed(dm, disp, box, every, every, ~every, sure=~every)[0], bent)
+
+
 def turned_body(bite: float = 0.0):
     """Бъчва върху масата (z от 0 до 1, радиус 1 до 1,1), на бучки; с `bite`: и нагризана отстрани."""
     import trimesh
