@@ -246,5 +246,6 @@ def test_calm_smoothing_flattens_shallow_waves_and_keeps_ridges():
     faces = np.concatenate([np.stack([i, i + 1, i + n], 1), np.stack([i + 1, i + n + 1, i + n], 1)])
     out = F.calm_smoothed(trimesh.Trimesh(np.stack([x, y, z], -1).reshape(-1, 3), faces, process=False))
     got = out.vertices[:, 2].reshape(n, n)
-    assert np.ptp(got[15:45, 15:105]) < 0.25 * np.ptp(waves[15:45, 15:105])
+    # CALM_PASSES е 8 (с 25 вълните падаха под 0,25, но с тях се стапяше и истински детайл: гривата на лъв).
+    assert np.ptp(got[15:45, 15:105]) < 0.45 * np.ptp(waves[15:45, 15:105])
     assert np.ptp(got[75:105, 15:105]) > 0.85 * np.ptp(ridges[75:105, 15:105])
