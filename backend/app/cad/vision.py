@@ -530,7 +530,69 @@ def _located(L, im: Image.Image):
                 grown = ndimage.binary_dilation(blob, iterations=2) & filled
                 solid |= grown
                 field_[grown] = np.maximum(field_[grown], 0.75)
+        for blob, seed in surface_spots(np.asarray(crop.convert("RGB")), solid):  # отвор, запълнен от SAM
+            if L.through(m, crop, emb, seed, solid):
+                solid &= ~blob
+                field_ = np.minimum(field_, 1.0 - ndimage.gaussian_filter(blob.astype(np.float32), 1.0))
     return field_, solid, crop_box
+
+
+SPOT_AREA = (0.004, 0.12)  # отвор, запълнен при изрязването: толкова от детайла
+SPOT_EDGE = 6.0  # толкова (Lab) се различава от детайла около него
+SPOT_SURFACE = 12.0  # и е най-много толкова от повърхността до детайла (и по-близо до нея, отколкото до детайла)
+SPOT_SOLID = 0.88  # плътна, не разлята форма
+SPOT_LONG = 0.45  # късата към дългата ос
+
+
+def surface_spots(rgb: np.ndarray, solid: np.ndarray) -> list[tuple[np.ndarray, tuple[float, float]]]:
+    """Плътни петна вътре в детайла с цвета на повърхността точно до него: [(маска, точка в средата)]. Под светкавица
+    отворът на бяла кука е бледосив, а не тъмен, и SAM го запълваше и на двете снимки. Нит, копче или печат имат свой
+    цвят, а не този на масата; дали наистина е отвор, решава L.through."""
+    from skimage import color, measure
+
+    area = int(solid.sum())
+    if area < 2000:
+        return []
+    ys, xs = np.nonzero(solid)
+    size = int(min(np.ptp(xs), np.ptp(ys))) + 1
+    lab = ndimage.gaussian_filter(color.rgb2lab(rgb.astype(np.float32) / 255.0), (1.2, 1.2, 0)).astype(np.float32)
+    # Цветът на детайла около всяко място: медианата в широк прозорец, при по-малък размер.
+    k = max(1, size // 60, max(solid.shape) // 300)
+    small, part = lab[::k, ::k], solid[::k, ::k]
+    if not part.any():
+        return []
+    w = max(3, int(0.45 * size) // k | 1)
+    around = np.stack([ndimage.median_filter(np.where(part, small[..., c], np.median(small[..., c][part])), w)
+                       for c in range(3)], -1)  # fmt: skip
+    iy, ix = (np.minimum(np.arange(n) // k, m - 1) for n, m in zip(solid.shape, part.shape))
+    differs = np.linalg.norm(lab - around[iy[:, None], ix[None]], axis=2) > SPOT_EDGE
+    inner = ndimage.distance_transform_edt(solid) > max(3, 0.03 * size)
+    labels, _ = ndimage.label(ndimage.binary_opening(differs & inner, iterations=2))
+    out_dist = ndimage.distance_transform_edt(~solid)
+    ry, rx = np.nonzero((out_dist > 4) & (out_dist <= max(8, 0.12 * size)))
+    if not len(ry):
+        return []
+    found = []
+    for i, s in enumerate(ndimage.find_objects(labels), start=1):
+        m = ndimage.binary_fill_holes(labels[s] == i)
+        if not SPOT_AREA[0] * area <= m.sum() <= SPOT_AREA[1] * area:
+            continue
+        shape = measure.regionprops(m.astype(np.uint8))[0]
+        if shape.solidity < SPOT_SOLID or shape.axis_minor_length < SPOT_LONG * shape.axis_major_length:
+            continue
+        core = ndimage.binary_erosion(m, iterations=2)
+        if not core.any() or not solid[s][m].all():  # вече е отвор
+            continue
+        cy, cx = shape.centroid[0] + s[0].start, shape.centroid[1] + s[1].start
+        near = np.argsort((ry - cy) ** 2 + (rx - cx) ** 2)[: max(200, len(ry) // 5)]
+        inside = np.median(lab[s][core], 0)
+        surface = float(np.linalg.norm(inside - np.median(lab[ry[near], rx[near]], 0)))
+        own = float(np.linalg.norm(inside - around[iy[int(cy)], ix[int(cx)]]))
+        if surface < SPOT_SURFACE and surface < own:
+            full = np.zeros_like(solid)
+            full[s] = m
+            found.append((full, (float(cx), float(cy))))
+    return found
 
 
 def segment(sess, path, points: list | None = None) -> dict:

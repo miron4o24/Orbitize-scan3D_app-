@@ -246,6 +246,8 @@ def layout(shots: dict, sizes: tuple[float, float, float] | None = None, flips: 
             if other == primary:
                 continue
             _, ou, ov = orient[other]
+            if view == "top":
+                ou, ov = turned_over(frames[primary], eu, ev, frames[other], ou, ov)
             cands = [(su * ou, sv * ov) for su in (1, -1) for sv in (1, -1)]
             scores = [iou(base, frames[other].normalized(a, b)) for a, b in cands]
             k = int(np.argmax(scores))
@@ -294,6 +296,50 @@ def layout(shots: dict, sizes: tuple[float, float, float] | None = None, flips: 
            "iou": quality, "same": ok, "sure": sure, "alts": alts, "warnings": warnings, "ends": ends}  # fmt: skip
     out["round"] = {"top": is_round(frames, orient, "top"), "end": is_round(frames, orient, "end")}
     return out
+
+
+TURN_GOOD = 0.97  # при такова съвпадение ъгълът е верен: друг не се търси
+TURN_GAIN = 0.02  # с поне толкова по-добро съвпадение се взима намереният ъгъл
+TURN_STEP = 3.0  # градуса между пробваните ъгли, после по-ситно около най-добрия
+TURN_POINTS = 300  # точки от очертанието при търсенето
+
+
+def turned_over(a: Frame, eu: np.ndarray, ev: np.ndarray, b: Frame, ou: np.ndarray, ov: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Осите на снимката отдолу, при които очертанието ѝ съвпада с това отгоре. Осите на всяка снимка са от нейното
+    очертание (main_axes) и при неправилна форма (кука, ключ) двете снимки получаваха оси под различен ъгъл спрямо
+    детайла: верните снимки се отхвърляха като „друга страна“, а ключът се обръщаше наопаки. Затова се пробват всички
+    ъгли, само огледално (отдолу детайлът винаги е огледален); (ou, ov), ако никой не е по-добър."""
+    from .fit import resample
+
+    def light(f: Frame) -> Frame:
+        g = Frame.__new__(Frame)
+        ring = np.r_[f.q, f.q[:1]]
+        g.q = resample(ring, float(np.hypot(*np.diff(ring, axis=0).T).sum()) / TURN_POINTS)
+        g.holes = []
+        return g
+
+    a_, b_ = light(a), light(b)
+    base = a_.normalized(eu, ev)
+    now = max(iou(base, b_.normalized(su * ou, sv * ov)) for su in (1, -1) for sv in (1, -1))
+    if now >= TURN_GOOD:
+        return ou, ov
+    hand = -1.0 if eu[0] * ev[1] - eu[1] * ev[0] > 0 else 1.0
+
+    def axes(deg: float) -> tuple[np.ndarray, np.ndarray]:
+        t = math.radians(deg)
+        u = np.array([math.cos(t), math.sin(t)])
+        return u, hand * np.array([-u[1], u[0]])
+
+    def fit_at(deg: float) -> float:
+        # и пропорциите: разтеглено до едни размери, очертание под грешен ъгъл може да съвпадне случайно
+        u, v = axes(deg)
+        ratio = abs(math.log(b_.ext(u) / b_.ext(v)) - math.log(a_.ext(eu) / a_.ext(ev)))
+        return iou(base, b_.normalized(u, v)) - max(0.0, ratio - math.log(RATIO_WARN))
+
+    best = max(np.arange(0.0, 360.0, TURN_STEP), key=fit_at)
+    for step in (1.0, 0.25):
+        best = max((best + k * step for k in range(-3, 4)), key=fit_at)
+    return axes(best) if fit_at(best) >= now + TURN_GAIN else (ou, ov)
 
 
 def end_turned(frames: dict, orient: dict, sizes) -> bool:
@@ -756,7 +802,8 @@ def combine(shots: dict, lay: dict, L: float, W: float, H: float, solid, fuse_pa
             if fits(q) and same_side(pa, qa, MATCH_IOU):
                 if lay.get("round", {}).get(view):  # кръгъл предмет: завъртян между двете снимки
                     q = turned_like(p, q, U, V)
-                fused = fuse(p, q, U, V)
+                thin = view == "top" and H <= THIN_PART * min(L, W)
+                fused = fuse(p, q, U, V, mean=thin)
                 if fused is not None:
                     extra = lay.get("sure", {}).get(others[0], False)
                     own = p["holes"]
@@ -1079,8 +1126,10 @@ def turned_like(a: dict, b: dict, U: float, V: float) -> dict:
     return b | {"outer": turn(b["outer"]), "holes": [turn(h) for h in b["holes"]]}
 
 
-def fuse(a: dict, b: dict, U: float, V: float) -> dict | None:
-    """Две очертания на един изглед от противоположни снимки -> едно (обединението им, по знаковите разстояния)."""
+def fuse(a: dict, b: dict, U: float, V: float, mean: bool = False) -> dict | None:
+    """Две очертания на един изглед от противоположни снимки -> едно (обединението им, по знаковите разстояния).
+    mean: тънък детайл, без перспектива по дебелината: средното между двете. Обединението правеше куката по-дебела с
+    по 0,1-0,3 мм; със средното една и съща кука (и ключ), снимани в различни дни, си приличат най-много."""
     h = max(U, V) / 1400
     pad = 12
     nx, ny = int(math.ceil(U / h)) + 2 * pad, int(math.ceil(V / h)) + 2 * pad
@@ -1097,7 +1146,7 @@ def fuse(a: dict, b: dict, U: float, V: float) -> dict | None:
 
     # Обединението: перспективата само смалява по-далечното спрямо най-близката страна (след нормирането до
     # измерения размер), така че всяка от двете снимки може да има само вдлъбнатини, които другата няма.
-    s = np.minimum(sdf(a), sdf(b))
+    s = (sdf(a) + sdf(b)) / 2 if mean else np.minimum(sdf(a), sdf(b))
     cs = measure.find_contours(s, 0.0)
     polys = []
     for c in cs:
