@@ -2896,3 +2896,208 @@ readme, лицензи и ии картите: ar, qr, кутията и мод�
  src/lib/prefs.ts                 |   4 +-
  src/lib/scans.ts                 |   1 +
  13 files changed, 1788 insertions(+), 9 deletions(-)
+=== 766ddc1 2026-12-17 14:39:45 +0200
+ии декларацията: поставката за рафт
+
+
+ AI/B-records.md        |  2 +-
+ AI/changes/git-log.txt | 25 +++++++++++++++++++++++++
+ 2 files changed, 26 insertions(+), 1 deletion(-)
+=== 4dcfb03 2026-12-17 18:04:06 +0200
+модел от снимка: първо пробва trellis.2 (много по-подробен), после стария trellis и triposr. още не е тестван наистина
+
+
+ backend/app/photo3d.py        | 100 +++++++++++++++++++++++++++++++++---------
+ backend/tests/test_photo3d.py |  48 +++++++++++++++-----
+ 2 files changed, 117 insertions(+), 31 deletions(-)
+=== 39eb7f2 2026-12-17 18:32:02 +0200
+снимката се нанася след изправянето: стойката излизаше без снимка (съвпадение 0.64, сега 0.80)
+
+
+ backend/app/photo3d.py | 14 ++++++++------
+ 1 file changed, 8 insertions(+), 6 deletions(-)
+=== a43a665 2026-12-17 20:33:13 +0200
+проба на tripoSG на процесора на сървъра (време и памет), още не е в приложението
+
+
+ backend/scripts/triposg-test.ps1 |  47 ++++++++++++
+ backend/scripts/triposg_test.py  | 160 +++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 207 insertions(+)
+=== ce881c5 2026-12-17 21:49:00 +0200
+пробата на tripoSG: bf16 (int8 разваляше формата), 15 стъпки, спира веднага при счупена форма
+
+
+ backend/scripts/triposg-test.ps1 |  6 +++---
+ backend/scripts/triposg_test.py  | 16 +++++++++++-----
+ 2 files changed, 14 insertions(+), 8 deletions(-)
+=== 97afdc7 2026-12-17 22:06:45 +0200
+махам пробата на tripoSG: на процесора на сървъра е ~10 мин на модел и формата излизаше счупена
+
+
+ backend/scripts/triposg-test.ps1 |  47 -----------
+ backend/scripts/triposg_test.py  | 166 ---------------------------------------
+ 2 files changed, 213 deletions(-)
+=== 9385440 2026-12-17 22:18:10 +0200
+собственика избира с кой ии да е модела от снимка (trellis.2/trellis/triposr), бутона + вече има и снимка, кутия и поставка
+
+
+ backend/app/ai.py              |  4 ++--
+ backend/app/jobs.py            |  3 ++-
+ backend/app/main.py            |  7 +++++++
+ backend/app/photo3d.py         | 33 ++++++++++++++++++++++-----------
+ backend/tests/test_accounts.py | 32 +++++++++++++++++++++++++++++++-
+ backend/tests/test_photo3d.py  | 15 +++++++++++++++
+ src/app/photo.tsx              | 33 +++++++++++++++++++++++++++++----
+ src/app/processing/[id].tsx    |  1 +
+ src/lib/api.ts                 | 11 ++++++++++-
+ src/lib/scans.ts               |  3 ++-
+ src/lib/startScan.ts           | 19 +++++++++----------
+ 11 files changed, 130 insertions(+), 31 deletions(-)
+=== 9a18c01 2026-12-24 11:01:24 +0200
+проба на ии модела от видео на сървъра: предмети с известна точна форма, грешката в числа и по-остра форма с RefineMesh
+
+
+ backend/scripts/video-test.ps1 |  27 +++
+ backend/scripts/video_test.py  | 461 +++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 488 insertions(+)
+=== 92748a9 2026-12-24 12:06:19 +0200
+пробата на видеото: работната папка се трие накрая, вече се пази за сравненията, и готовото не се прави пак
+
+
+ backend/scripts/video_test.py | 42 ++++++++++++++++++++++++++----------------
+ 1 file changed, 26 insertions(+), 16 deletions(-)
+=== 85b59b0 2026-12-24 12:48:21 +0200
+бързи опити само със сливането срещу точната форма и коя стъпка внася грешката (measured/ии дълбочина)
+
+
+ backend/scripts/video_lab.py | 153 +++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 153 insertions(+)
+=== 06b1ed8 2026-12-24 13:54:50 +0200
+моделът от снимка вече е с Direct3D-V3 (безплатно, ~10 на ден): по-точно изрязване, цветове от снимката и проверка дали формата прилича
+
+
+ backend/app/ai.py                |   2 +-
+ backend/app/main.py              |   4 +-
+ backend/app/photo3d.py           | 159 +++++++++++++++++++++++++++----
+ backend/app/projection.py        | 149 +++++++++++++++++++++++++-----
+ backend/scripts/photo_test.py    | 195 +++++++++++++++++++++++++++++++++++++++
+ backend/tests/test_photo3d.py    | 105 +++++++++++++++++++--
+ backend/tests/test_projection.py |  23 +++--
+ src/app/photo.tsx                |  10 +-
+ src/app/processing/[id].tsx      |   2 +-
+ src/lib/api.ts                   |   4 +-
+ 10 files changed, 583 insertions(+), 70 deletions(-)
+=== b0b48cb 2026-12-24 13:55:31 +0200
+кръглата стойка се търси само на масата: шапката на марио ставаше на ламаринен капак
+
+
+ backend/app/fuse.py        | 7 ++++++-
+ backend/tests/test_fuse.py | 6 ++++++
+ 2 files changed, 12 insertions(+), 1 deletion(-)
+=== db058b9 2026-12-24 14:08:31 +0200
+видео модела: измерената дълбочина води, ии само запълва (гривата на лъва се връща)
+
+
+ backend/app/fuse.py | 7 +++++--
+ 1 file changed, 5 insertions(+), 2 deletions(-)
+=== 5276ed3 2026-12-24 20:04:36 +0200
+по-леко заглаждане на модела от видео: 8 прохода вместо 25, детайлът остава
+
+
+ backend/app/fuse.py        | 4 +++-
+ backend/tests/test_fuse.py | 3 ++-
+ 2 files changed, 5 insertions(+), 2 deletions(-)
+=== ef037f4 2026-12-24 20:24:47 +0200
+инженерен режим: капачка и тяло се печатат като едно затворено тяло, без излишни триъгълници (1,1 милиона -> 19 хиляди)
+
+
+ backend/app/cad/build.py        | 12 ++++++++++--
+ backend/app/cad/relief.py       | 27 +++++++++++++++++++++++++++
+ backend/app/cad/service.py      | 19 +++++++++++++++++++
+ backend/app/main.py             |  7 +++++--
+ backend/tests/test_cad_build.py | 34 ++++++++++++++++++++++++++++++++++
+ 5 files changed, 95 insertions(+), 4 deletions(-)
+=== 706367c 2026-12-24 20:24:47 +0200
+кутия: при нисък предмет капакът стъпваше на масата вместо на основата
+
+
+ backend/app/box.py        | 4 +++-
+ backend/tests/test_box.py | 8 ++++++++
+ 2 files changed, 11 insertions(+), 1 deletion(-)
+=== 7aa244d 2026-12-24 20:24:47 +0200
+молив и други тънки неща: кутията за sam3 не се разширява с дължината им, режеше драскотината до молива
+
+
+ backend/app/cad/locate.py        | 16 ++++++++++++----
+ backend/tests/test_cad_locate.py |  6 ++++++
+ 2 files changed, 18 insertions(+), 4 deletions(-)
+=== 2976665 2026-12-24 20:26:31 +0200
+картинката в историята: без белите точки по стените на кутиите
+
+
+ backend/app/render.py        | 33 ++++++++++++++++++++++-----------
+ backend/tests/test_render.py | 22 ++++++++++++++++++++++
+ 2 files changed, 44 insertions(+), 11 deletions(-)
+=== 78404ea 2026-12-24 20:32:47 +0200
+рафт: втори поглед за пропуснатите инструменти, без вече намерените
+
+
+ backend/app/shelf.py        | 86 ++++++++++++++++++++++++++++++++++++++++-----
+ backend/tests/test_shelf.py | 30 ++++++++++++++++
+ 2 files changed, 107 insertions(+), 9 deletions(-)
+=== 013c59a 2026-12-24 20:37:38 +0200
+рафт: поставката спираше с грешка при две слети точки в гнездото (3 от 25 случайни), вече не
+
+
+ backend/app/box.py          | 9 ++++++++-
+ backend/tests/test_shelf.py | 7 +++++++
+ 2 files changed, 15 insertions(+), 1 deletion(-)
+=== e0d9dde 2026-12-24 20:41:13 +0200
+документация и ии декларация: direct3d-v3 за модела от снимка
+
+
+ AI/A-tools.md                                        | 20 +++++++++++++++++++-
+ AI/B-records.md                                      |  3 ++-
+ README.md                                            | 11 ++++++-----
+ ...0\270\321\206\320\265\320\275\320\267\320\270.md" |  3 ++-
+ ...1\200\320\276\320\265\320\272\321\202\320\260.md" |  4 ++--
+ 5 files changed, 31 insertions(+), 10 deletions(-)
+=== 96e5ce1 2026-12-24 21:11:27 +0200
+инженерен: снимката отдолу съвпада под всеки ъгъл (ключът излизаше с наопаки зъби, куките се отхвърляха), средно от двете при тънък детайл, бледите отвори под светкавица
+
+
+ backend/app/cad/photos.py        | 57 +++++++++++++++++++++++++++++---
+ backend/app/cad/vision.py        | 62 +++++++++++++++++++++++++++++++++++
+ backend/tests/test_cad_photos.py | 71 ++++++++++++++++++++++++++++++++++++++++
+ 3 files changed, 186 insertions(+), 4 deletions(-)
+=== 20964ba 2026-12-24 21:39:22 +0200
+видео: измерената дълбочина се брои само ако и съседните кадри я потвърждават (по гладката шапка грешеше до 5%)
+
+
+ backend/app/fuse.py        | 55 +++++++++++++++++++++++++++++++++++++---------
+ backend/tests/test_fuse.py | 22 +++++++++++++++++++
+ 2 files changed, 67 insertions(+), 10 deletions(-)
+=== 356fd5b 2026-12-24 22:38:36 +0200
+видео: нов AI за дълбочината (Depth Anything 3, гледа 17 кадъра заедно), измереното и AI се проверяват взаимно - без кратери по шапката
+
+
+ backend/app/depth.py            |  71 +++++++++++++++++----
+ backend/app/fuse.py             |  49 +++++++++++----
+ backend/app/multiview.py        | 132 ++++++++++++++++++++++++++++++++++++++++
+ backend/app/pipeline.py         |   2 +-
+ backend/requirements.txt        |   1 +
+ backend/scripts/models.ps1      |  29 +++++++++
+ backend/tests/test_depth.py     |   1 +
+ backend/tests/test_fuse.py      |  27 +++++++-
+ backend/tests/test_multiview.py |  97 +++++++++++++++++++++++++++++
+ 9 files changed, 380 insertions(+), 29 deletions(-)
+=== 983552e 2026-12-24 22:42:35 +0200
+документация и ии декларация: depth anything 3 за видеото, лиценза на v2 large
+
+
+ AI/A-tools.md                                                     | 5 +++--
+ AI/B-records.md                                                   | 4 ++--
+ README.md                                                         | 8 ++++----
+ .../\320\273\320\270\321\206\320\265\320\275\320\267\320\270.md"  | 4 +++-
+ ...0-\320\277\321\200\320\276\320\265\320\272\321\202\320\260.md" | 7 ++++---
+ 5 files changed, 16 insertions(+), 12 deletions(-)
