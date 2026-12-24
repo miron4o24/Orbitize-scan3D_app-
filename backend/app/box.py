@@ -19,7 +19,7 @@ from pathlib import Path
 
 import numpy as np
 import trimesh
-from shapely import affinity
+from shapely import affinity, set_precision
 from shapely.geometry import Point, Polygon, box as rect
 from shapely.ops import unary_union
 
@@ -143,7 +143,14 @@ def rounded(x0: float, y0: float, x1: float, y1: float, r: float) -> Polygon:
     return rect(x0 + r, y0 + r, x1 - r, y1 - r).buffer(r, quad_segs=8)
 
 
+MESH_GRID = 1e-4  # мм: точките на очертанието се закръглят до толкова
+
+
 def prism(poly: Polygon, z0: float, z1: float) -> trimesh.Trimesh:
+    # Две точки на 1e-14 мм една от друга (след обединяване на гнездо и изрез) се сливаха в мрежата и тя оставаше
+    # отворена: около една на осем поставки спираше с грешка.
+    clean = set_precision(poly, MESH_GRID)
+    poly = max(clean.geoms, key=lambda g: g.area) if hasattr(clean, "geoms") else clean
     m = trimesh.creation.extrude_polygon(poly, z1 - z0)
     m.apply_translation([0, 0, z0])
     return m

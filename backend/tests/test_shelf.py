@@ -253,3 +253,10 @@ def test_missed_tool_is_found_at_the_second_look_and_hidden_ones_are_not_found_a
     assert len(looks) == 3 and len(found) == 2
     assert found[0].symmetric_difference(box(100, 100, 200, 500)).area < 0.05 * 40000
     assert found[1].symmetric_difference(box(500, 100, 560, 400)).area < 0.07 * 18000
+
+
+def test_two_points_on_top_of_each_other_do_not_open_the_pocket():
+    """След обединяване на гнездо и изрез оставаха две точки на 1e-14 мм: „Not all meshes are volumes!“."""
+    ring = [(0, 0), (50, 0), (50, 20), (25, 20), (25 - 3e-14, 20), (0, 20)]
+    m = BX.prism(Polygon(ring), 0, 5)
+    assert m.is_volume and m.volume == pytest.approx(5000)
