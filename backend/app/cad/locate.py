@@ -39,7 +39,8 @@ SCENE = {
 }  # fmt: skip
 BIG = 0.6  # кутия, заемаща толкова от кадъра, е повърхността (масата, листът), каквото и да пише
 MARGIN = 0.3  # поле около кутията при изрязването за SAM 2.1, в размери на кутията
-PAD = 0.03  # кутията за SAM 2.1 се разширява с толкова от размера си: Florence-2 понякога реже ръба
+PAD = 0.03  # кутията за SAM се разширява с толкова от размера си: Florence-2 понякога реже ръба
+PAD_MIN = 0.002  # поне толкова от снимката (точността на Florence-2 е 0,001)
 MIN_SCORE = 0.5  # под тази оценка на SAM 2.1 (очакваното припокриване) изрязването не се използва
 # Отвор в изрязаното от SAM 2.1 е истински (през него се вижда повърхността), когато SAM 2.1, посочен в средата му,
 # уверено (оценка поне MIN_SCORE) вижда там нещо отделно от детайла: всяко уверено изрязване покрива под HOLE_PART от
@@ -204,15 +205,22 @@ def object_box(m, im: Image.Image) -> tuple[tuple[float, float, float, float], s
 CLOUD = "sam3"  # вместо вграждане на SAM 2.1: through пита SAM 3 в облака
 
 
+def padded(box, W: int, H: int) -> tuple[float, float, float, float]:
+    """Кутията, разширена по всяка посока според собствения си размер в нея. С 3% от дългата страна и в двете посоки
+    кутията на молив ставаше двойно по-широка от него и SAM 3 изрязваше драскотината до молива."""
+    x0, y0, x1, y1 = box
+    least = PAD_MIN * max(W, H)
+    px, py = max(PAD * (x1 - x0), least), max(PAD * (y1 - y0), least)
+    return max(0, x0 - px), max(0, y0 - py), min(W, x1 + px), min(H, y1 + py)
+
+
 def cut(m, im: Image.Image, box) -> tuple[np.ndarray, tuple[int, int, int, int], float, Image.Image, object]:
     """SAM 3 (облакът) или SAM 2.1 по кутията, в изрязване около нея: (мека маска 0..1 на изрязването, изрязването,
     оценка, изображението на изрязването, вграждането му за through или CLOUD)."""
     from .. import sam3 as SAM3
 
     W, H = im.size
-    x0, y0, x1, y1 = box
-    pad = PAD * max(x1 - x0, y1 - y0)
-    x0, y0, x1, y1 = max(0, x0 - pad), max(0, y0 - pad), min(W, x1 + pad), min(H, y1 + pad)
+    x0, y0, x1, y1 = padded(box, W, H)
     margin = MARGIN * max(x1 - x0, y1 - y0)
     crop_box = (int(max(0, x0 - margin)), int(max(0, y0 - margin)), int(min(W, x1 + margin)), int(min(H, y1 + margin)))
     crop = im.crop(crop_box)

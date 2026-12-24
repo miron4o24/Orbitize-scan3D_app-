@@ -168,3 +168,9 @@ def test_without_the_cloud_sam_2_1_cuts_the_part(monkeypatch):
     with pytest.raises(RuntimeError, match="stop here"):
         L.cut((None, None, Sam2(), proc), Image.new("RGB", (400, 300)), (100, 80, 300, 220))
     assert used == ["sam2"]
+
+
+def test_box_of_a_pencil_is_not_padded_by_its_length():
+    x0, y0, x1, y1 = L.padded((843, 514, 929, 1921), 1800, 2400)
+    assert x1 - x0 < 1.15 * 86 and 1407 < y1 - y0 < 1.07 * 1407
+    assert L.padded((0, 0, 1800, 2400), 1800, 2400) == (0, 0, 1800, 2400)
