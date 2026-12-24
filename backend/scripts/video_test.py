@@ -352,11 +352,12 @@ def one(home: Path, name: str) -> None:
     o = load_object(src)
     cams = path(o)
     began = time.time()
-    np.savez(job / "scene.npz", shadow=shadow_map(o), floor=cloth())
     names = [f"img_{i + 1:04d}.jpg" for i in range(FRAMES)]
-    with ProcessPoolExecutor(5) as pool:
-        list(pool.map(draw, [(src, i, photos / n) for i, n in enumerate(names)]))
-    say(f"{name}: {FRAMES} frames drawn in {time.time() - began:.0f} s")
+    if len(list(photos.glob("*.jpg"))) < FRAMES:  # от предишно пускане: същите са
+        np.savez(job / "scene.npz", shadow=shadow_map(o), floor=cloth())
+        with ProcessPoolExecutor(5) as pool:
+            list(pool.map(draw, [(src, i, photos / n) for i, n in enumerate(names)]))
+        say(f"{name}: {FRAMES} frames drawn in {time.time() - began:.0f} s")
 
     truth_mesh = trimesh.Trimesh(o["V"], o["F"], process=False)
     truth = samples(truth_mesh, 300_000)
@@ -380,18 +381,27 @@ def one(home: Path, name: str) -> None:
                 say(f"{name}: less smooth failed ({e})")
         return mesh
 
-    P.fused_surface = fused
-    began = time.time()
-    try:
-        report = AI.run(job, "single", True, lambda s: None, lambda step, argv: tool(job, argv), lambda s: None)
-    finally:
-        P.fused_surface = original
-    say(f"{name}: today's model in {time.time() - began:.0f} s (with the extra fusing), "
-        f"{report.get('photos_used')} of {report.get('photos_total')} frames")  # fmt: skip
-    if "now" not in shapes:
-        say(f"{name}: no fused surface; see {job / 'log.txt'}")
-        return
-    dense = job / "work" / "dense"
+    dense, kept = job / "work" / "dense", job / "shapes"
+    kept.mkdir(exist_ok=True)
+    if (dense / "dense.mvs").exists() and (kept / "now.ply").exists():  # от предишно пускане
+        shapes = {f.stem: trimesh.load(f, force="mesh", process=False) for f in kept.glob("*.ply")}
+        say(f"{name}: today's model from the previous run")
+    else:
+        finish = P.finish
+        P.fused_surface = fused
+        P.finish = lambda job, mesh: {}  # истинският изтрива work, а той трябва за пробите по-долу
+        began = time.time()
+        try:
+            report = AI.run(job, "single", True, lambda s: None, lambda step, argv: tool(job, argv), lambda s: None)
+        finally:
+            P.fused_surface, P.finish = original, finish
+        say(f"{name}: today's model in {time.time() - began:.0f} s (with the extra fusing), "
+            f"{report.get('photos_used')} of {report.get('photos_total')} frames")  # fmt: skip
+        if "now" not in shapes:
+            say(f"{name}: no fused surface; see {job / 'log.txt'}")
+            return
+        for k, m in shapes.items():
+            m.export(kept / f"{k}.ply")
     views = P.read_views(dense / "sparse")
     eyes = np.array([-cams[names.index(n)][0].T @ cams[names.index(n)][1] for n in views.names])
     M = similarity(views.centers, eyes)
