@@ -16,7 +16,7 @@ import { createScan, deleteScan, photosDir, updateScan } from '@/lib/scans';
 import { currentUserId, useSession } from '@/lib/session';
 import { font, makeStyles, radius, space, useColors } from '@/theme';
 
-// ИИ модел от една снимка (сървър app/photo3d.py), безплатно: предметът се изрязва от снимката, а TRELLIS (безплатна
+// ИИ модел от една снимка (сървър app/photo3d.py), безплатно: предметът се изрязва от снимката, а Direct3D-V3 (безплатна
 // видеокарта) или TripoSR (на сървъра) изгражда целия предмет и предполага гърба. Реалният размер (най-дълга страна) се задава тук или после в прегледа.
 // Качването и следенето са като при видеото (processing/[id]).
 
@@ -24,16 +24,18 @@ const SIDE = 2048; // по-голямото е само по-бавно качв
 
 type Picked = { uri: string; width: number; height: number };
 
-// Само за собственика: кой ИИ да направи модела (за сравнения). Авто: сървърът пробва TRELLIS.2, TRELLIS, TripoSR поред.
+// Само за собственика: кой ИИ да направи модела (за сравнения). Авто: сървърът пробва Direct3D-V3, TRELLIS.2, TRELLIS, TripoSR поред.
 const MODELS: { value: PhotoModel | 'auto'; label: string }[] = [
   { value: 'auto', label: 'Авто' },
+  { value: 'direct3d', label: 'Direct3D' },
   { value: 'trellis2', label: 'TRELLIS.2' },
   { value: 'trellis', label: 'TRELLIS' },
   { value: 'triposr', label: 'TripoSR' },
 ];
 const MODEL_NOTE: Record<PhotoModel | 'auto', string> = {
-  auto: 'Първият достъпен: TRELLIS.2, после TRELLIS, после TripoSR.',
-  trellis2: 'Най-подробният. Безплатната видеокарта стига за около 1 модел на ден.',
+  auto: 'Първият достъпен: Direct3D-V3, TRELLIS.2, TRELLIS, TripoSR.',
+  direct3d: 'Най-подробната форма. Цветовете са от снимката, а на гърба са предположени.',
+  trellis2: 'Подробен, с цветове и на гърба. Безплатната видеокарта стига за 1-2 модела на ден.',
   trellis: 'По-старият TRELLIS на безплатната видеокарта, по-груб.',
   triposr: 'На сървъра, без ограничение, най-грубият.',
 };

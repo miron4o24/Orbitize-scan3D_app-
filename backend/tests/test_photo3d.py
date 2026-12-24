@@ -42,10 +42,17 @@ class FakeJob:
 
 
 class FakeTrellis:
-    """Демата на Hugging Face: изрязване (връща същия файл), после TRELLIS.2 (генериране, после GLB) или TRELLIS (GLB
-    като третия изход). fail: заявките, на които квотата е свършила; error: за всички."""
+    """Демата на Hugging Face: Direct3D-V3 (форма без цветове), изрязване (връща същия файл), после TRELLIS.2
+    (генериране, после GLB) или TRELLIS (GLB като третия изход). fail: заявките, на които квотата е свършила; error:
+    за всички; direct: мрежите на Direct3D-V3, за които квотата стига (обикновено никоя: тестовете на другите)."""
 
-    def __init__(self, tmp, error=None, polls=2, fail=()):
+    def __init__(self, tmp, error=None, polls=2, fail=(), direct=()):
+        shape = trimesh.load(io.BytesIO(textured_glb()), file_type="glb", force="mesh")
+        self.bare, self.direct = str(tmp / "bare.glb"), direct
+        v, f = trimesh.remesh.subdivide_to_size(shape.vertices, shape.faces, 0.05)
+        solid = trimesh.Trimesh(v, f)
+        solid.merge_vertices(merge_tex=True, merge_norm=True)
+        trimesh.Trimesh(solid.vertices, solid.faces).export(self.bare)
         glb = tmp / "sample.glb"
         glb.write_bytes(textured_glb())
         self.glb, self.error, self.polls, self.fail = str(glb), error, polls, set(fail)
@@ -63,7 +70,12 @@ class FakeTrellis:
         self.calls.append(name)
         error = self.error or (RuntimeError("You have exceeded your ZeroGPU quota (180s requested vs. 10s left).")
                                if name in self.fail else None)  # fmt: skip
-        if name == "/image_to_3d":
+        if name == "/generate":
+            assert not kw["remove_background"] and Path(kw["image"]["path"]).exists()
+            if kw["resolution"] not in self.direct and error is None:
+                error = RuntimeError("You have exceeded your free ZeroGPU quota (105s requested vs. 60s left).")
+            out = (self.bare, "**300,000 triangles**")
+        elif name == "/image_to_3d":
             assert kw["resolution"] == PH.RESOLUTION and Path(kw["image"]["path"]).exists()
             out = (None, "<html>")
         elif name == "/extract_glb":
@@ -76,6 +88,7 @@ class FakeTrellis:
         return self.jobs[-1]
 
 
+V3 = ["/generate"] * len(PH.DIRECT3D_TRIES)
 V2 = ["/start_session", "/preprocess_image", "/image_to_3d", "/extract_glb"]
 V1 = ["/start_session", "/preprocess_image", PH.ENDPOINT]
 
@@ -105,7 +118,7 @@ def test_photo_becomes_a_printable_textured_model(job):
     trellis, steps = FakeTrellis(job), []
     report = PH.run(job, True, steps.append, steps.append, fake_triposr, client=trellis)
     assert report["ai"] == "photo" and report["photo_by"] == "trellis2" and report["watertight"]
-    assert trellis.calls == V2
+    assert trellis.calls == V3 + V2
     sent = trellis.sent
     assert sent.mode == "RGBA" and sent.getpixel((0, 0))[3] == 0  # прозрачен фон, както го иска TRELLIS
     model = trimesh.load(job / "model.ply", force="mesh")
@@ -144,7 +157,7 @@ def test_without_trellis2_quota_trellis_makes_it(job, fail):
     report = PH.run(job, True, lambda s: None, lambda s: None, fake_triposr, client=trellis)
     assert report["photo_by"] == "trellis" and report["watertight"] and TX.load(job)
     v2 = V2[: V2.index(fail) + 1]
-    assert trellis.calls == v2 * len(PH.TRELLIS2_SPACES) + V1
+    assert trellis.calls == V3 + v2 * len(PH.TRELLIS2_SPACES) + V1
     log = (job / "log.txt").read_text()
     assert all(f"{s} not available" in log for s in PH.TRELLIS2_SPACES) and "ZeroGPU quota" in log
 
@@ -160,7 +173,7 @@ def test_cancelling_cancels_the_free_gpu_job(job):
     trellis = FakeTrellis(job, polls=5)
     with pytest.raises(Cancelled):
         PH.run(job, True, lambda s: None, step, fake_triposr, client=trellis)
-    assert trellis.calls == V2[:3] and trellis.jobs[0].cancelled  # не продължава с другите демота
+    assert trellis.calls == V3[:1] and trellis.jobs[0].cancelled  # не продължава с другите демота
 
 
 def test_the_token_is_optional(monkeypatch, tmp_path):
@@ -258,3 +271,79 @@ def test_the_chosen_model_makes_it_or_the_job_says_why(job):
     with pytest.raises(PH.PhotoError, match="TRELLIS.2 не е достъпен сега .квотата"):
         PH.run(job, True, lambda s: None, lambda s: None, fake_triposr, client=trellis, only="trellis2")
     assert trellis.calls == V2[:3] * len(PH.TRELLIS2_SPACES)  # без TRELLIS и TripoSR след това
+
+
+@pytest.mark.parametrize("direct", [["1024", "512"], ["512"]])
+def test_direct3d_shape_takes_its_colours_from_the_photo(job, monkeypatch, direct):
+    mask = np.zeros((480, 640), bool)
+    mask[90:390, 200:440] = True
+    photo = Image.new("RGB", (640, 480), (0, 0, 255))
+    photo.paste((255, 0, 0), (0, 0, 640, 240))  # горната половина червена
+    monkeypatch.setattr(PH, "cutout", lambda _: (photo, mask, "test"))
+    demo = FakeTrellis(job, direct=direct)
+    report = PH.run(job, False, lambda s: None, lambda s: None, fake_triposr, client=demo)
+    assert report["photo_by"] == "direct3d" and report["watertight"]
+    assert demo.calls == V3[: 3 - len(direct)]  # 512 само когато за 1024 квотата не стига
+    model = trimesh.load(job / "model.ply", force="mesh")
+    colors = model.visual.vertex_colors[:, :3].astype(int)
+    z = model.vertices[:, 2]
+    assert (colors[z > 80, 0] > 180).mean() > 0.95 and (colors[z < 15, 2] > 180).mean() > 0.95  # и гърбът
+    assert TX.load(job)
+
+
+def test_another_direct3d_error_does_not_retry_the_smaller_grid(job):
+    demo = FakeTrellis(job, error=RuntimeError("Space is paused"))
+    with pytest.raises(PH.PhotoError, match="Direct3D-V3 не е достъпен сега .услугата"):
+        PH.run(job, True, lambda s: None, lambda s: None, fake_triposr, client=demo, only="direct3d")
+    assert demo.calls == ["/generate"]
+
+
+def test_without_a_cutout_the_textured_models_come_first(job, monkeypatch):
+    monkeypatch.setattr(PH, "cutout", lambda _: (Image.new("RGB", (640, 480), "gray"), None, "whole photo"))
+    demo = FakeTrellis(job, direct=["1024"])
+    report = PH.run(job, True, lambda s: None, lambda s: None, fake_triposr, client=demo)
+    assert report["photo_by"] == "trellis2" and demo.calls == V2
+
+
+def test_a_bare_shape_unlike_the_photo_is_not_grey(monkeypatch):
+    mask = np.zeros((100, 100), bool)
+    mask[20:80, 20:80] = True
+    ball = trimesh.creation.icosphere(subdivisions=2)
+    monkeypatch.setattr(PH.PR, "fit", lambda *a: PH.PR.View(np.eye(3), 1.0, np.zeros(2), iou=0.4))
+    _, img, note = PH.on_photo(ball, None, None, Image.new("RGB", (100, 100), (200, 30, 40)), mask, bare=True)
+    assert img is None and "not painted" in note
+    assert (ball.visual.vertex_colors[:, :3] == [200, 30, 40]).all()
+
+
+def test_a_shape_unlike_the_photo_is_made_again_then_left_to_the_next(job, monkeypatch):
+    shares = iter([0.46, 0.93])
+    monkeypatch.setattr(PH, "match", lambda glb, image: next(shares))
+    demo = FakeTrellis(job, direct=["1024"])
+    report = PH.run(job, True, lambda s: None, lambda s: None, fake_triposr, client=demo)
+    assert report["photo_by"] == "direct3d" and demo.calls == ["/generate"] * 2
+
+    monkeypatch.setattr(PH, "match", lambda glb, image: 0.46)
+    demo = FakeTrellis(job, direct=["1024"])
+    report = PH.run(job, True, lambda s: None, lambda s: None, fake_triposr, client=demo)
+    assert report["photo_by"] == "trellis2" and demo.calls == ["/generate"] * 2 + V2
+    assert "does not match the photo (46%)" in (job / "log.txt").read_text()
+
+
+def test_the_second_look_corrects_the_first_and_keeps_real_gaps(monkeypatch):
+    from app import segment as SEG
+
+    real = np.zeros((400, 400), bool)
+    real[100:300, 100:300] = True
+    real[180:200, 180:200] = False  # истински отвор
+    first = np.zeros_like(real)
+    first[100:220, 100:300] = True  # първият поглед губи краката
+    monkeypatch.setattr(SEG, "predict", lambda sess, crop, size: look(crop))
+    im = Image.fromarray(np.dstack([real * 255] * 3).astype(np.uint8))
+
+    def look(crop):
+        return np.asarray(crop)[..., 0]
+
+    got = PH.zoomed(None, im, first)
+    assert (got == real).mean() > 0.999
+    monkeypatch.setattr(SEG, "predict", lambda sess, crop, size: np.pad(np.full((30, 30), 255), ((crop.height - 30, 0), (0, crop.width - 30))))
+    assert PH.zoomed(None, im, first) is None  # намерил е нещо друго: остава първата маска

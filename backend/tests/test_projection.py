@@ -32,15 +32,22 @@ def photo_of(mesh: trimesh.Trimesh, view: PR.View, size=SIZE) -> np.ndarray:
     return owner >= 0
 
 
-def test_the_view_is_found_from_the_outline():
+CLOSE = PR.View(PR.turn(8, 20), 4.0, np.array([300.0, 400.0]), persp=0.45 / 160, mid=0.0)  # телефонът е близо
+
+
+@pytest.mark.parametrize("true", [TRUE, CLOSE])
+def test_the_view_is_found_from_the_outline(true):
     mesh = bottle()
-    found = PR.fit(np.asarray(mesh.vertices), np.asarray(mesh.faces), photo_of(mesh, TRUE))
-    assert found.iou > 0.9  # силуетът се сравнява в 160 пиксела: ръбовете губят няколко процента
-    assert found.pitch == pytest.approx(20, abs=4) and found.yaw == pytest.approx(8, abs=4)
-    assert found.scale == pytest.approx(TRUE.scale, rel=0.03)
-    px, _ = found.pixels(np.asarray(mesh.vertices))
-    want, _ = TRUE.pixels(np.asarray(mesh.vertices))
-    assert np.median(np.linalg.norm(px - want, axis=1)) < 6  # пиксели при предмет от около 600
+    if true is CLOSE:
+        mesh.apply_translation([0, 0, -80])
+    found = PR.fit(np.asarray(mesh.vertices), np.asarray(mesh.faces), photo_of(mesh, true))
+    assert found.iou > 0.95
+    assert found.pitch == pytest.approx(20, abs=8) and found.yaw == pytest.approx(8, abs=5)
+    # Важно е къде пада всяка видима точка на снимката (височина и перспектива отчасти се заместват).
+    front = np.asarray(mesh.vertices)[mesh.vertex_normals @ true.toward() > 0.2]
+    px, _ = found.pixels(front)
+    want, _ = true.pixels(front)
+    assert np.median(np.linalg.norm(px - want, axis=1)) < 8  # пиксели при предмет от около 600
 
 
 def test_the_photo_goes_only_on_the_side_the_camera_saw():

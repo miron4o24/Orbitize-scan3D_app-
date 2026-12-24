@@ -1,12 +1,13 @@
 """3D модел от една снимка, безплатно: предметът се изрязва от снимката (изрязването на инженерния режим,
 cad/vision.segment) и ИИ изгражда целия предмет, като предполага невидимия гръб.
 
-1. TRELLIS (Microsoft, MIT) на безплатните видеокарти на Hugging Face (ZeroGPU, демото trellis-community/TRELLIS,
-   през gradio_client): модел с текстура за около 35 с. Безплатната квота е малка: всяко изграждане запазва 2 минути
-   видеокарта, а без профил след едно изграждане адресът чака до 24 часа; с безплатен ключ HF_TOKEN (backend/.env)
-   стига за около 2 на ден. Hunyuan3D-2 не се ползва: лицензът му изключва ЕС. TRELLIS.2 иска 6 минути видеокарта,
-   повече от позволеното без платен профил.
-2. Когато квотата свърши, демото е заето или спряно, или няма връзка: TripoSR (app/single3d.py, MIT) на процесора на
+1. Direct3D-V3 (SIGGRAPH Asia 2026, MIT) на безплатните видеокарти на Hugging Face (ZeroGPU, през gradio_client): само
+   формата, но с най-много детайл; цветовете са от самата снимка (projection.spread за невидяното). Безплатният ключ
+   HF_TOKEN (backend/.env) дава 5 минути видеокарта на ден; един модел харчи 20-32 с, но заявката минава само ако са
+   останали поне 105 с (1024) или 53 с (512): по сметка около 10 модела на ден.
+2. TRELLIS.2 и TRELLIS (Microsoft, MIT), пак там: с текстура, но искат свободни 180 с за всяка заявка, т.е. 1-2 на ден.
+   Hunyuan3D-2 не се ползва: лицензът му изключва ЕС. Pixal3D също: демото му пази изпратените снимки.
+3. Когато квотата свърши, демото е заето или спряно, или няма връзка: TripoSR (app/single3d.py, MIT) на процесора на
    сървъра, без ограничение, с цветове по върховете вместо текстура и по-груб гръб.
 
 Предмет, сниман наклонен (шише, легнало на масата), се изправя върху плоската си основа (standing). Моделът за печат
@@ -51,7 +52,12 @@ TRELLIS2_SPACES = ("cpuai/TRELLIS-2", "RookieML/TRELLIS.2ModelCreator")
 RESOLUTION = "1024"
 DECIMATE = 300_000  # стени в GLB (демото позволява 100 000-500 000)
 TEXTURE_SIDE = 2048
+# Direct3D-V3: (мрежа, стъпки) поред. 6 стъпки вместо 10 дават същата форма срещу точната (scripts/photo_test.py: 0,70%
+# и 0,69% от размера), а запазват по-малко от квотата; 512 минава и когато за 1024 вече не стига.
+DIRECT3D_SPACE = "townbox/Direct3D-V3"
+DIRECT3D_TRIES = (("1024", 6), ("512", 6))
 TEXTURE_FACES = 200_000
+BARE_FACES = 100_000  # стени под нова текстура (2048) за модел без цветове; текстура 4096 искаше 4,6 GB и 35 с
 
 
 class PhotoError(P.Failed):
@@ -121,14 +127,57 @@ def cutout(photo: Path) -> tuple[Image.Image, np.ndarray | None, str]:
     try:
         small = im.copy()
         small.thumbnail((SEG.SIZE, SEG.SIZE), Image.LANCZOS)
-        m = SEG.predict(SEG.session(), small, small.size)
+        sess = SEG.session()
+        m = SEG.predict(sess, small, small.size)
         part = SEG.central_part(m, m.shape[1] / 2, m.shape[0] / 2)
     except (SystemExit, OSError, ValueError) as e:
         return im, None, f"whole photo ({e})"
     if part is None or part.mean() < 0.005:
         return im, None, "whole photo (no object found)"
     full = Image.fromarray(part.astype(np.uint8) * 255).resize(im.size, Image.BILINEAR)
-    return im, np.asarray(full) > 127, "isnet"
+    first = np.asarray(full) > 127
+    closer = zoomed(sess, im, first)
+    return (im, first, "isnet") if closer is None else (im, closer, "isnet, zoomed")
+
+
+ZOOM = 1.5  # страна на изрязването за втория поглед, в размери на предмета
+ZOOM_SAME = 0.5  # поне толкова от по-малката маска е обща: иначе вторият поглед е намерил друго
+
+
+GAP = 0.001  # отвор над този дял от предмета е истински (между опашка и крак); central_part запълва до 2%
+
+
+def gaps(filled: np.ndarray) -> np.ndarray:
+    """Запълнените от central_part места, които са истински отвори: през тях се виждаше шареният фон."""
+    from scipy import ndimage
+
+    lab, n = ndimage.label(filled)
+    if not n:
+        return filled
+    areas = np.bincount(lab.ravel())
+    areas[0] = 0
+    return (areas >= GAP * filled.size * 0.3)[lab]  # предметът е около 30% от изрязването
+
+
+def zoomed(sess, im: Image.Image, first: np.ndarray) -> np.ndarray | None:
+    """Втори поглед на IS-Net само около намереното: предметът запълва входа му. Срещу точните очертания на 8
+    нарисувани кадъра средното съвпадение става 98% вместо 84% (най-лошото 94% вместо 42%: губеше крака и лепеше фон);
+    SAM 3 и MobileSAM с подсказки от първата маска: 91% и 89%, защото повтарят грешките ѝ."""
+    from . import segment as SEG
+
+    ys, xs = np.nonzero(first)
+    x0, x1, y0, y1 = xs.min(), xs.max() + 1, ys.min(), ys.max() + 1
+    cx, cy, half = (x0 + x1) / 2, (y0 + y1) / 2, ZOOM * max(x1 - x0, y1 - y0) / 2
+    box = (max(0, int(cx - half)), max(0, int(cy - half)), min(im.width, int(cx + half)), min(im.height, int(cy + half)))
+    crop = im.crop(box)
+    seen = SEG.predict(sess, crop, crop.size)
+    part = SEG.central_part(seen, cx - box[0], cy - box[1])
+    if part is None:
+        return None
+    part &= ~gaps(part & (seen <= 127))
+    out = np.zeros_like(first)
+    out[box[1] : box[3], box[0] : box[2]] = part
+    return out if (out & first).sum() >= ZOOM_SAME * min(out.sum(), first.sum()) else None
 
 
 # --- TRELLIS на безплатната видеокарта -----------------------------------------------------------------------------
@@ -203,11 +252,70 @@ def trellis1(image: Path, step: Callable[[str], None], client) -> bytes:
     return glb_of(out[2] if isinstance(out, (list, tuple)) and len(out) > 2 else None)
 
 
+DIRECT3D_SEEDS = (0, 1)  # вторият само ако формата от първия не прилича на снимката
+
+
+def match(glb: bytes, image: Path) -> float:
+    """Колко силуетът на модела съвпада с изпратения изрязан предмет (IoU; 1 без изрязване: няма с какво)."""
+    with Image.open(image) as im:
+        if im.mode != "RGBA":
+            return 1.0
+        mask = np.asarray(im)[..., 3] > 127
+    try:
+        mesh = textured_mesh(glb)
+        return PR.fit(np.asarray(mesh.vertices), np.asarray(mesh.faces), mask).iou
+    except (PhotoError, ValueError):
+        return 0.0
+
+
+def direct3d(image: Path, step: Callable[[str], None], client) -> bytes:
+    """Direct3D-V3: GLB без цветове. Предметът вече е изрязан (прозрачен фон). Понякога строи само част от него (лъв
+    без тяло): форма, чийто силует не е като на снимката, се прави още веднъж, после идва ред на следващия ИИ."""
+    share = 0.0
+    for seed in DIRECT3D_SEEDS:
+        glb = direct3d_once(image, step, client, seed)
+        share = match(glb, image)
+        if share >= PR.MIN_IOU:
+            return glb
+    raise Unavailable(f"the shape does not match the photo ({share:.0%})")
+
+
+def direct3d_once(image: Path, step: Callable[[str], None], client, seed: int) -> bytes:
+    from gradio_client import handle_file
+
+    err: Unavailable | None = None
+    for resolution, steps in DIRECT3D_TRIES:
+        try:
+            job = client.submit(image=handle_file(str(image)), resolution=resolution, seed=seed, steps=steps,
+                                target_faces=DECIMATE, remove_background=image_is_whole(image),
+                                api_name="/generate")  # fmt: skip
+        except Exception as e:  # noqa: BLE001 - няма връзка, демото е спряно или с друг API
+            raise Unavailable(f"start: {e}") from e
+        try:
+            out = waited(job, step, time.time())
+            return glb_of(out[0] if isinstance(out, (list, tuple)) and out else None)
+        except Unavailable as e:
+            err = e
+            if "quota" not in str(e).lower():  # друга грешка: по-малката мрежа няма да помогне
+                break
+    raise err
+
+
+def image_is_whole(image: Path) -> bool:
+    """Изпраща се цялата снимка (предметът не е намерен): тогава фонът се маха в демото."""
+    with Image.open(image) as im:
+        return im.mode != "RGBA"
+
+
 def free_model(image: Path, work: Path, step: Callable[[str], None], client=None,
                note: Callable[[str], None] = lambda s: None, only: str | None = None) -> tuple[bytes, str]:  # fmt: skip
-    """GLB и кой го е направил: TRELLIS.2 от някое от демата му, иначе TRELLIS, иначе Unavailable. only: само този
-    ("trellis2" или "trellis"). client: за тестовете (едно подправено демо за всички)."""
-    tries = [(space, trellis2, "trellis2") for space in TRELLIS2_SPACES] + [(SPACE, trellis1, "trellis")]
+    """GLB и кой го е направил: Direct3D-V3, иначе TRELLIS.2 от някое от демата му, иначе TRELLIS, иначе Unavailable.
+    only: само този ("direct3d", "trellis2" или "trellis"). client: за тестовете (едно подправено демо за всички)."""
+    tries = [(DIRECT3D_SPACE, direct3d, "direct3d")]
+    tries += [(space, trellis2, "trellis2") for space in TRELLIS2_SPACES] + [(SPACE, trellis1, "trellis")]
+    # Без изрязан предмет снимката не може да се нанесе, а формата на Direct3D-V3 е без цветове: тогава е след другите.
+    if image_is_whole(image):
+        tries = tries[1:] + tries[:1]
     tries = [t for t in tries if only is None or t[2] == only]
     why = []
     for space, make, name in tries:
@@ -375,15 +483,25 @@ def standing(mesh: trimesh.Trimesh) -> np.ndarray:
 
 
 def on_photo(model: trimesh.Trimesh, raw: trimesh.Trimesh | None, img: Image.Image | None, im: Image.Image,
-             mask: np.ndarray) -> tuple[trimesh.Trimesh | None, Image.Image | None, str]:  # fmt: skip
-    """Самата снимка върху видяната страна на модела (app/projection.py): в текстурата на TRELLIS, а за TripoSR в
-    нова текстура (иначе с по един цвят на връх надписите са петна), и в цветовете на върховете. Връща текстурираната
-    мрежа, текстурата и бележка за дневника."""
+             mask: np.ndarray, bare: bool = False) -> tuple[trimesh.Trimesh | None, Image.Image | None, str]:  # fmt: skip
+    """Самата снимка върху видяната страна на модела (app/projection.py): в текстурата на TRELLIS, а за TripoSR и
+    Direct3D-V3 в нова текстура (иначе с по един цвят на връх надписите са петна), и в цветовете на върховете. bare:
+    моделът е без цветове; невидяното ги взима от видяното до него. Връща текстурираната мрежа, текстурата и бележка
+    за дневника."""
     view = PR.fit(np.asarray(model.vertices), np.asarray(model.faces), mask)
     if view.iou < PR.MIN_IOU:
+        if bare:  # поне средният цвят на предмета, не сиво
+            plain = np.asarray(im.convert("RGB"))[mask].mean(0)
+            model.visual.vertex_colors = np.tile(np.r_[plain, 255], (len(model.vertices), 1)).astype(np.uint8)
         return raw, img, f"photo to 3D: the model's outline matches the photo only {view.iou:.2f}, photo not painted on"
     photo = PR.Photo(im, mask, view, np.asarray(model.vertices), np.asarray(model.faces))
-    if raw is None or img is None or raw.visual.uv is None:
+    if bare:
+        # Текстурата е върху олекотено копие (вижте save_texture): при 300 000 стени квадратчетата стават по няколко
+        # пиксела.
+        model.visual.vertex_colors = PR.spread(photo, model)
+        light = M.decimate(model, BARE_FACES, keep_closed=False) if len(model.faces) > BARE_FACES else model
+        verts, faces, normals, uv, img = PR.atlas(light)
+    elif raw is None or img is None or raw.visual.uv is None:
         verts, faces, normals, uv, img = PR.atlas(model)
     else:
         verts, faces, normals, uv = raw.vertices, raw.faces, raw.vertex_normals, np.asarray(raw.visual.uv)
@@ -395,7 +513,7 @@ def on_photo(model: trimesh.Trimesh, raw: trimesh.Trimesh | None, img: Image.Ima
     return raw, img, f"photo to 3D: photo painted on {share:.0%} of the texture (outline match {view.iou:.2f})"
 
 
-NAMES = {"trellis2": "TRELLIS.2", "trellis": "TRELLIS", "triposr": "TripoSR"}
+NAMES = {"direct3d": "Direct3D-V3", "trellis2": "TRELLIS.2", "trellis": "TRELLIS", "triposr": "TripoSR"}
 
 
 def run(job: Path, flat_base: bool, set_state: Callable[[str], None], step: Callable[[str], None],
@@ -414,6 +532,7 @@ def run(job: Path, flat_base: bool, set_state: Callable[[str], None], step: Call
     sent = work / "sent.png"
     framed(im, mask).save(sent)
     raw = img = None
+    bare = False
     made_by = "triposr"
     if only == "triposr":
         P.note(job, "photo to 3D: TripoSR chosen")
@@ -422,16 +541,18 @@ def run(job: Path, flat_base: bool, set_state: Callable[[str], None], step: Call
             glb, made_by = free_model(sent, work, step, client, lambda s: P.note(job, s), only)
             raw = textured_mesh(glb)
             img = texture_image(raw)
+            bare = img is None
         except Unavailable as e:
             if only:
                 why = "квотата за деня на безплатната видеокарта е изчерпана" if "quota" in str(e).lower() else "услугата не отговаря"
                 raise PhotoError(f"{NAMES[only]} не е достъпен сега ({why}). Опитайте по-късно или с друг модел.") from e
-            P.note(job, f"photo to 3D: free GPU (TRELLIS) not available ({e}); TripoSR on the server")
+            P.note(job, f"photo to 3D: free GPU not available ({e}); TripoSR on the server")
     P.note(job, f"photo to 3D: {made_by}, object cut out by {by}")
     if raw is None:
         model = by_triposr(work, im, mask, sh)
     else:
         model = trimesh.Trimesh(raw.vertices, raw.faces, vertex_colors=vertex_colors(raw, img))
+        raw = None if bare else raw
     set_state("cleaning")
     up = standing(model)
     if not np.allclose(up, np.eye(4)):
@@ -444,7 +565,7 @@ def run(job: Path, flat_base: bool, set_state: Callable[[str], None], step: Call
     # (projection.PITCHES); ИИ понякога го дава наклонен и тогава гледната точка не се намираше.
     if mask is not None:
         try:
-            raw, img, note = on_photo(model, raw, img, im, mask)
+            raw, img, note = on_photo(model, raw, img, im, mask, bare)
             P.note(job, note)
         except Exception as e:  # noqa: BLE001 - тогава цветовете на ИИ, както бяха
             P.note(job, f"photo to 3D: photo not painted on ({e!r})")

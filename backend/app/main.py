@@ -300,9 +300,9 @@ class StartParams(BaseModel):
     # сканиране, премахнато от приложението: само с API ключа на сървъра (тестове, сравнения). quick или express от
     # по-старо приложение е scan (start_job).
     method: Literal["scan", "express", "single", "sam3", "claude", "photo"] = "scan"
-    # Модел от една снимка: кой ИИ (без него: TRELLIS.2, после TRELLIS, после TripoSR). Само за собственика, за
+    # Модел от една снимка: кой ИИ (без него: Direct3D-V3, TRELLIS.2, TRELLIS, TripoSR поред). Само за собственика, за
     # сравнения; провал вместо преминаване към следващия, за да е ясно кой е направил модела.
-    ai_model: Literal["trellis2", "trellis", "triposr"] | None = None
+    ai_model: Literal["direct3d", "trellis2", "trellis", "triposr"] | None = None
     tune: Tune | None = None
     extend: str | None = Field(None, pattern=r"^[0-9a-f]{32}$")  # това видео добавя липсваща страна към този модел
 

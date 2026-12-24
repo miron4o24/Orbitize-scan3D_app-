@@ -138,7 +138,7 @@ const PRO_PLANS: Record<ProMethod, [string, number][]> = {
     ['texturing', 20],
   ],
   single: SINGLE_PLAN,
-  // От една снимка (сървър app/photo3d.py): изрязване, TRELLIS на безплатна видеокарта (иначе TripoSR на сървъра), печат.
+  // От една снимка (сървър app/photo3d.py): изрязване, Direct3D-V3 на безплатна видеокарта (иначе TripoSR на сървъра), печат.
   photo: [
     ['finding the object', 10],
     ['ai modelling', 120],

@@ -3,8 +3,9 @@
 на връх, сиво петно. Тук всяка точка от повърхността, която камерата е видяла отпред, взима цвета си от снимката в
 пълен размер; невидяното (гърбът) остава на ИИ, с цветовете, изравнени към снимката, за да няма шев.
 
-1. Гледната точка (fit): завъртане и мащаб, при които силуетът на модела най-добре съвпада с предмета на снимката
-   (ортографски: телефонът е далеч спрямо предмета). Без добро съвпадение снимката не се нанася.
+1. Гледната точка (fit): завъртане, мащаб и перспектива, при които силуетът на модела най-добре съвпада с предмета на
+   снимката. Без добро съвпадение снимката не се нанася. Без перспектива мустаците на фигура излизаха върху носа ѝ:
+   телефонът е на две-три дължини от предмета и близкото е по-едро.
 2. Видимост: дълбочина от гледната точка (z-буфер), за да не се нанесе предната страна и върху гърба.
 3. Тегло: от 0 при стени, гледани под ъгъл (там снимката е разтеглена), до 1 при стени, обърнати към камерата; само
    вътре в изрязания предмет, на няколко пиксела от ръба му (фонът не влиза)."""
@@ -13,7 +14,7 @@ from dataclasses import dataclass
 
 import numpy as np
 import trimesh
-from PIL import Image
+from PIL import Image, ImageDraw
 from scipy.ndimage import binary_erosion
 
 from . import texture as TX
@@ -22,7 +23,14 @@ FIT_SIDE = 160  # пиксели на по-дългата страна на си
 FIT_FACES = 4000
 YAWS = np.arange(-40.0, 40.1, 8.0)  # градуса около вертикалата
 PITCHES = np.arange(-10.0, 45.1, 5.0)  # камерата над предмета е положителна
-FINE = (-3.0, 0.0, 3.0)
+AROUND = np.arange(-180.0, 180.0, 12.0)  # ако отпред не съвпада: целият кръг
+PERSP = (0.0, 0.4)  # начални перспективи: размерът на предмета спрямо разстоянието до телефона
+MAX_PERSP = 1.0
+STARTS = 3  # оттолкова най-добри начала (на поне START_APART градуса) се уточнява: високо гледане и перспектива си приличат
+START_APART = 12.0
+PITCH_LIMIT = (-15.0, 60.0)  # уточняването не излиза от ъглите, от които се снима (отгоре колона е кръг като топка)
+ROLL_LIMIT = 12.0
+FINE_SIDE = 320  # и пиксели при уточняването
 MIN_IOU = 0.75  # по-малко: моделът не прилича на снимката достатъчно, за да се нанесе
 FACING = (np.cos(np.radians(75)), np.cos(np.radians(45)))  # теглото расте от 0 до 1 между тези косинуси
 EDGE = 0.006  # маската се свива с този дял от размера на снимката: ръбът ѝ хваща фон
@@ -35,7 +43,8 @@ ATLAS_SIDE = 2048
 
 @dataclass
 class View:
-    """Ортографска камера: пиксел = scale * (R p) по x и -z + shift; дълбочина = (R p) по y (по-малко е по-близо)."""
+    """Камера: q = R p; пиксел = scale * (q_x, -q_z) / (1 + persp * (q_y - mid)) + shift; дълбочина q_y (по-малко е
+    по-близо). persp = 0: ортографска; 1 / persp е разстоянието до равнината q_y = mid."""
 
     R: np.ndarray
     scale: float
@@ -43,20 +52,28 @@ class View:
     iou: float = 0.0
     yaw: float = 0.0
     pitch: float = 0.0
+    persp: float = 0.0
+    mid: float = 0.0
 
     def pixels(self, p: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         q = p @ self.R.T
-        return np.c_[q[:, 0], -q[:, 2]] * self.scale + self.shift, q[:, 1]
+        return flat(q, self.persp, self.mid) * self.scale + self.shift, q[:, 1]
 
     def toward(self) -> np.ndarray:
         """Посоката към камерата в координатите на модела."""
         return self.R.T @ np.array([0.0, -1.0, 0.0])
 
 
-def turn(yaw: float, pitch: float) -> np.ndarray:
+def flat(q: np.ndarray, persp: float, mid: float) -> np.ndarray:
+    """Точките в координатите на камерата върху равнината на снимката (y надолу), преди мащаба."""
+    return np.c_[q[:, 0], -q[:, 2]] / np.maximum(1 + persp * (q[:, 1] - mid), 0.05)[:, None]
+
+
+def turn(yaw: float, pitch: float, roll: float = 0.0) -> np.ndarray:
     z = trimesh.transformations.rotation_matrix(np.radians(yaw), [0, 0, 1])[:3, :3]
     x = trimesh.transformations.rotation_matrix(np.radians(pitch), [1, 0, 0])[:3, :3]
-    return x @ z
+    y = trimesh.transformations.rotation_matrix(np.radians(roll), [0, 1, 0])[:3, :3]
+    return y @ x @ z
 
 
 def raster(px: np.ndarray, faces: np.ndarray, W: int, H: int) -> tuple[np.ndarray, np.ndarray]:
@@ -65,41 +82,85 @@ def raster(px: np.ndarray, faces: np.ndarray, W: int, H: int) -> tuple[np.ndarra
     return TX.rasterize(uv, W, H, np.arange(len(faces)))
 
 
-def outline(v: np.ndarray, f: np.ndarray, R: np.ndarray, small: np.ndarray) -> tuple[float, float, np.ndarray]:
+def silhouette(p: np.ndarray, f: np.ndarray, W: int, H: int) -> np.ndarray:
+    im = Image.new("1", (W, H))
+    draw = ImageDraw.Draw(im)
+    for t in p[f].reshape(-1, 6).tolist():
+        draw.polygon(t, fill=1)
+    return np.asarray(im)
+
+
+def outline(v: np.ndarray, f: np.ndarray, R: np.ndarray, small: np.ndarray, persp: float = 0.0,
+            nudge=(0.0, 0.0, 0.0)) -> tuple[float, float, np.ndarray]:  # fmt: skip
     """Съвпадението (IoU) на силуета на модела, завъртян с R, с маската small, след като кутиите им се изравнят; и
-    мащабът и отместването за това."""
+    мащабът и отместването за това. nudge: поправка на изравняването (дял от мащаба, пиксели по x и y)."""
     H, W = small.shape
     q = v @ R.T
-    p = np.c_[q[:, 0], -q[:, 2]]
+    p = flat(q, persp, (q[:, 1].min() + q[:, 1].max()) / 2)
     lo, hi = p.min(0), p.max(0)
-    s = float(np.sqrt(W / (hi[0] - lo[0]) * H / (hi[1] - lo[1])))
-    shift = np.array([W, H]) / 2 - (lo + hi) / 2 * s
-    _, owner, _ = zbuffer(p * s + shift, q[:, 1], f, W, H)
-    sil = owner >= 0
+    s = float(np.sqrt(W / (hi[0] - lo[0]) * H / (hi[1] - lo[1]))) * (1 + nudge[0])
+    shift = np.array([W, H]) / 2 - (lo + hi) / 2 * s + np.asarray(nudge[1:])
+    sil = silhouette(p * s + shift - 0.5, f, W, H)
     return float((sil & small).sum() / max(1, (sil | small).sum())), s, shift
 
 
 def fit(verts: np.ndarray, faces: np.ndarray, mask: np.ndarray) -> View:
     """Гледната точка, от която моделът има силуета на маската (размерите на маската са тези на снимката)."""
+    from scipy.optimize import minimize
+
     mesh = trimesh.Trimesh(verts, faces, process=False)
     if len(faces) > FIT_FACES:
         from . import mesh as M
 
         mesh = M.decimate(mesh, FIT_FACES, keep_closed=False)
     v, f = np.asarray(mesh.vertices), np.asarray(mesh.faces)
+    size = float(np.ptp(v, 0).max())
     ys, xs = np.nonzero(mask)
     x0, x1, y0, y1 = xs.min(), xs.max() + 1, ys.min(), ys.max() + 1
-    k = FIT_SIDE / max(x1 - x0, y1 - y0)
-    W, H = max(8, round((x1 - x0) * k)), max(8, round((y1 - y0) * k))
-    small = np.asarray(Image.fromarray(mask[y0:y1, x0:x1].astype(np.uint8) * 255).resize((W, H), Image.BILINEAR)) > 127
-    best = max((outline(v, f, turn(y, p), small)[0], y, p) for y in YAWS for p in PITCHES)
-    _, by, bp = best
-    best = max((outline(v, f, turn(by + a, bp + b), small)[0], by + a, bp + b) for a in FINE for b in FINE)
-    iou, by, bp = best
-    R = turn(by, bp)
-    _, s, shift = outline(v, f, R, small)
+
+    def shrunk(side: int) -> tuple[np.ndarray, float]:
+        k = side / max(x1 - x0, y1 - y0)
+        to = max(8, round((x1 - x0) * k)), max(8, round((y1 - y0) * k))
+        im = Image.fromarray(mask[y0:y1, x0:x1].astype(np.uint8) * 255).resize(to, Image.BILINEAR)
+        return np.asarray(im) > 127, k
+
+    small, _ = shrunk(FIT_SIDE)
+
+    def tried(yaws) -> list[tuple]:
+        return [(outline(v, f, turn(y, p), small, e / size)[0], y, p, e) for y in yaws for p in PITCHES for e in PERSP]
+
+    found = sorted(tried(YAWS), reverse=True)
+    if found[0][0] < MIN_IOU:
+        found = sorted(found + tried(AROUND), reverse=True)
+    starts: list[tuple] = []
+    for t in found:
+        if all(np.hypot(t[1] - o[1], t[2] - o[2]) >= START_APART or t[3] != o[3] for o in starts):
+            starts.append(t)
+        if len(starts) >= STARTS:
+            break
+    small, k = shrunk(FINE_SIDE)
+    # Градуси (завъртане, височина, наклон), перспектива, % мащаб, пиксели.
+    steps = np.diag([6, 6, 4, 0.3, 2, 3, 3.0])
+    lo = np.array([-np.inf, PITCH_LIMIT[0], -ROLL_LIMIT, 0, -10, -20, -20])
+    hi = np.array([np.inf, PITCH_LIMIT[1], ROLL_LIMIT, MAX_PERSP, 10, 20, 20])
+
+    def off(x) -> float:
+        x = np.clip(x, lo, hi)
+        return -outline(v, f, turn(*x[:3]), small, x[3] / size, (x[4] / 100, x[5], x[6]))[0]
+
+    ends = []
+    for _, y, p, e in starts:
+        x = np.array([y, p, 0, e, 0, 0, 0.0])
+        ends.append(minimize(off, x, method="Nelder-Mead",
+                             options={"initial_simplex": np.vstack([x, x + steps]), "maxfev": 250, "xatol": 0.05,
+                                      "fatol": 1e-4}))  # fmt: skip
+    x = np.clip(min(ends, key=lambda r: r.fun).x, lo, hi)
+    persp = float(x[3]) / size
+    R = turn(*x[:3])
+    iou, s, shift = outline(v, f, R, small, persp, (x[4] / 100, x[5], x[6]))
+    depth = v @ R[1]
     # Към пикселите на цялата снимка.
-    return View(R, s / k, shift / k + [x0, y0], iou, by, bp)
+    return View(R, s / k, shift / k + [x0, y0], iou, float(x[0]), float(x[1]), persp, float(depth.min() + depth.max()) / 2)
 
 
 def zbuffer(px: np.ndarray, depth: np.ndarray, faces: np.ndarray, W: int, H: int,
@@ -242,6 +303,44 @@ def paint_texture(photo: Photo, verts, faces, normals, uv, img: Image.Image) -> 
     a[on] = colors
     iy, ix = TX.nearest_covered(on)  # между частите: цветът на най-близката (старият, неизравнен, правеше шевове)
     return Image.fromarray(a[iy, ix]), float((w > 0.5).mean()) if len(w) else 0.0
+
+
+SURE = 0.5  # тегло на снимката, над което цветът на върха е от нея
+SPREAD_FROM, SPREAD_NEAR = 4000, 60  # от колко видени върха и колко от тях дават цвета на невидян
+HOLD = 0.02  # колко невидяният връх държи на цвета на най-близкия видян спрямо съседите си: по-малко размива повече
+
+
+def spread(photo: Photo, mesh: trimesh.Trimesh) -> np.ndarray:
+    """Цветове (n, 4) за модел без свои (Direct3D-V3): видените върхове ги взимат от снимката, а невидените (гърбът)
+    от най-близките видени, изгладени по повърхността (екраниран Поасон), за да няма рязка граница между петната."""
+    from scipy import sparse
+    from scipy.sparse.linalg import splu
+    from scipy.spatial import cKDTree
+
+    V = np.asarray(mesh.vertices)
+    w, colors = photo.weights(V, mesh.vertex_normals)
+    known = w > SURE
+    if not known.any():
+        plain = photo.a[photo.mask].mean(0) if photo.mask.any() else np.full(3, 180)  # един цвят: средният на предмета
+        return np.tile(np.r_[plain, 255], (len(V), 1)).astype(np.uint8)
+    rest = np.flatnonzero(~known)
+    if len(rest):
+        # Медианата на близките видени, не само най-близкият: иначе жълто копче до ръба оцветяваше половината гръб.
+        some = np.flatnonzero(known)
+        some = some[np.random.default_rng(0).permutation(len(some))[:SPREAD_FROM]]
+        k = min(SPREAD_NEAR, len(some))
+        at = cKDTree(V[some]).query(V[rest], k=k, workers=-1)[1].reshape(len(rest), k)
+        near = np.median(colors[some][at], axis=1).astype(float)
+        e = mesh.edges_unique
+        one = np.ones(len(e))
+        link = sparse.coo_matrix((np.r_[one, one], (np.r_[e[:, 0], e[:, 1]], np.r_[e[:, 1], e[:, 0]])),
+                                 shape=(len(V), len(V))).tocsr()  # fmt: skip
+        degree = np.asarray(link.sum(1)).ravel()
+        A = sparse.diags(degree[rest] + HOLD) - link[rest][:, rest]
+        b = link[rest][:, np.flatnonzero(known)] @ colors[known].astype(float) + HOLD * near
+        colors = colors.copy()
+        colors[rest] = splu(A.tocsc()).solve(b)
+    return np.c_[np.clip(colors, 0, 255), np.full(len(V), 255)].astype(np.uint8)
 
 
 def atlas(mesh: trimesh.Trimesh) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, Image.Image]:

@@ -29,7 +29,7 @@ from . import texture as TX
 # single: ИИ моделът. Очертанията от 3D се изрязват от SAM 3 в облака на Roboflow (app/sam3.py), когато сървърът има
 # ключа, иначе (и за всеки кадър, за който облакът не отговори) от MobileSAM. sam3: старият тестов трети режим от
 # приложения от 06.12.2026, вече същото като single.
-METHODS = ("single", "sam3", "photo")  # photo: от една снимка (app/photo3d.py: TRELLIS безплатно, иначе TripoSR)
+METHODS = ("single", "sam3", "photo")  # photo: от една снимка (app/photo3d.py: Direct3D-V3 безплатно, иначе TripoSR)
 CANDIDATES = 120  # кадри, прочетени от видеото за резервния път
 
 

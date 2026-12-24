@@ -57,11 +57,11 @@ export type Geometry = { dimensions_mm: [number, number, number]; volume_mm3: nu
 // express: старото сканиране, за вече направени с него модели. edit: нов модел от съществуващ (табелка с име, сървър
 // app/edit.py), направен от екрана за преглед. sam3: старият тестов трети режим, вече същото като single (и двата
 // изрязват кадрите със SAM 3 в облака, сървър app/sam3.py).
-// photo: от една снимка (сървър app/photo3d.py: TRELLIS безплатно, иначе TripoSR; гърбът е предположен).
+// photo: от една снимка (сървър app/photo3d.py: Direct3D-V3 безплатно, иначе TripoSR; гърбът е предположен).
 export type AiMethod = 'single' | 'sam3' | 'photo';
 export type ProMethod = 'express' | 'edit' | AiMethod;
 // Кой ИИ прави модела от една снимка (само собственикът избира, за сравнения; иначе сървърът пробва поред).
-export type PhotoModel = 'trellis2' | 'trellis' | 'triposr';
+export type PhotoModel = 'direct3d' | 'trellis2' | 'trellis' | 'triposr';
 export type Method = 'scan' | 'cad' | 'box' | 'shelf' | ProMethod; // cad: инженерният режим, box: кутия, shelf: поставка (не са сканирания)
 
 export type ResultFormat = 'glb' | 'stl' | 'obj' | '3mf';
