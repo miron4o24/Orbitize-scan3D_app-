@@ -1,6 +1,6 @@
 # Раздел А: карти на използваните ИИ инструменти
 
-А01 е инструментът, с който е разработен проектът. А02 – А10 са ИИ моделите, които са част от работещия проект.
+А01 е инструментът, с който е разработен проектът. А02 – А12 са ИИ моделите, които са част от работещия проект.
 Пароли, API ключове и данни за профили не се посочват.
 
 ---
@@ -108,12 +108,13 @@
 | А03 | IS-Net (`isnet-general-use.onnx`) | rembg (D. Gatis), модел на X. Qin | Намира предмета в кадъра | `backend/app/segment.py`, `backend/app/cad/vision.py`, `backend/app/photo3d.py` | 04.11.2026 – |
 | А04 | MobileSAM (ONNX, Acly/MobileSAM, ревизия 0d3b403) | Hugging Face | Точно очертание, резервен вариант на А02 | `backend/app/refine.py` | 04.11.2026 – |
 | А05 | Depth Anything V2 Small / Base / Large (ONNX, onnx-community) | Hugging Face | Дълбочина от един кадър; Large от 09.12.2026 за релефа | `backend/app/depth.py` (използва се и от `backend/app/cad/relief.py`) | 04.11.2026 – |
+| А12 | Depth Anything 3 Base (код 3d835ec, тегла f4a6c9b, Apache-2.0) | ByteDance Seed, Hugging Face | Дълбочина от до 17 кадъра заедно при видео; А05 остава резервен и за релефа. Сравнен с А05 върху предмет с точна форма: най-лошият 1% по гладката шапка 0,7% от размера вместо 2,1%, цялата фигура 0,194% вместо 0,185% | `backend/app/multiview.py`, `backend/app/depth.py`, `backend/app/fuse.py` | 24.12.2026 – |
 | А06 | SAM 2.1 hiera-large (ревизия 665f8e2) | Meta, Hugging Face | Инженерен режим: очертанието на детайла, резервен вариант на А02 | `backend/app/cad/locate.py` | 24.11.2026 – |
 | А07 | Florence-2 base (ревизия 00921df) | Microsoft, Hugging Face | Инженерен режим: кой е детайлът на снимката | `backend/app/cad/locate.py`, `backend/app/cad/vision.py` | 24.11.2026 – |
 | А08 | TripoSR (ревизия 5b52193) | Stability AI и Tripo AI, Hugging Face | 3D модел от един кадър; от 16.12.2026 и моделът от снимка, когато А10 не е достъпен | `backend/app/single3d.py`, `backend/app/ai.py`, `backend/app/photo3d.py` | 04.11.2026 – |
 | А09 | MoGe-2 small | Ruicheng Wang, Hugging Face | Посоките на повърхността | (премахнат) | 05.11 – 08.11.2026 |
 
-Тестове: `backend/tests/test_segment.py`, `test_depth.py`, `test_cad_sam.py`, `test_cad_relief.py` и др.
+Тестове: `backend/tests/test_segment.py`, `test_depth.py`, `test_multiview.py`, `test_cad_sam.py`, `test_cad_relief.py` и др.
 Пускане без лични ключове: `backend/scripts/models.ps1` изтегля всички модели. Сървърът работи и без ключа за
 Roboflow.
 

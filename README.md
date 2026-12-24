@@ -50,7 +50,7 @@ flowchart LR
     B --> C["Подбор на кадри по движението"]
     C --> D["Положение на камерите: COLMAP, ALIKED, LightGlue"]
     D --> E["Отделяне на предмета: IS-Net, MobileSAM"]
-    E --> F["Дълбочина: OpenMVS, Depth Anything V2"]
+    E --> F["Дълбочина: OpenMVS, Depth Anything 3"]
     F --> G["Сливане в обем: TSDF"]
     G --> H["Текстура от най-резките кадри"]
     H -->|"GLB, STL, 3MF, OBJ"| A
@@ -60,8 +60,8 @@ flowchart LR
 2. **Подбор на кадри.** Кадрите се избират според движението на камерата, а не на равни интервали във времето.
 3. **Камери.** COLMAP (с научени особености ALIKED и LightGlue) намира откъде е заснет всеки кадър.
 4. **Предметът.** IS-Net и MobileSAM изрязват предмета, с подсказки от вече изчислената 3D форма.
-5. **Форма.** Измерената дълбочина (OpenMVS) и ИИ дълбочината (Depth Anything V2) се сливат в един затворен обем
-   (TSDF), а повърхността се извлича с марширащи кубове.
+5. **Форма.** Измерената дълбочина (OpenMVS) и ИИ дълбочината (Depth Anything 3, гледа до 17 кадъра заедно) се
+   проверяват взаимно и се сливат в един затворен обем (TSDF), а повърхността се извлича с марширащи кубове.
 6. **Завършване.** Масата се отрязва, дупките се затварят, а цветът се взима от най-резките кадри.
 
 Ако кадрите не могат да се разположат в 3D (много кратко или размазано видео), резервен модел се прави от най-добрия
@@ -80,7 +80,7 @@ flowchart LR
 | Мобилно приложение | Expo SDK 58, React Native, TypeScript, Expo Router, three.js |
 | Сървър | Python, FastAPI, SQLAlchemy, SQLite или MySQL |
 | 3D възстановяване | COLMAP, OpenMVS, PyMeshLab, trimesh |
-| ИИ модели (на процесора, без видеокарта) | IS-Net, MobileSAM, Depth Anything V2, TripoSR, Florence-2, SAM 2.1 |
+| ИИ модели (на процесора, без видеокарта) | IS-Net, MobileSAM, Depth Anything 3 и V2, TripoSR, Florence-2, SAM 2.1 |
 | Облачни ИИ услуги (безплатни) | SAM 3 (Roboflow), Direct3D-V3 и TRELLIS (Hugging Face ZeroGPU, модел от една снимка) |
 | Инженерен режим | CadQuery (OpenCascade), STEP |
 | Публичен достъп | Tailscale Funnel или Docker под Linux |
