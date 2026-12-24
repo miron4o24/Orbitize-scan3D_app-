@@ -35,6 +35,7 @@ LID_TOP = 2.0  # дебелина на капака
 LID_WALL = 1.6
 LID_PLAY = 0.3  # хлабина между полата на капака и основата
 LID_SKIRT = 8.0  # колко се надява капакът върху основата
+LID_LIFT = 1.0  # при ниска кутия полата свършва толкова над масата: иначе капакът стъпва на нея, а не на основата
 GAP = 10.0  # между двете части на плочата
 SIMPLIFY = 0.2  # мм: по-гъсто от това очертанието само прави мрежата тежка
 MIN_MM, MAX_MM = 3.0, 400.0
@@ -170,7 +171,8 @@ def build(outer_px: list, L: float, W: float, H: float, text: str = "") -> dict:
 
     skirt_in = outside.buffer(LID_PLAY, quad_segs=8)
     skirt_out = skirt_in.buffer(LID_WALL, quad_segs=8)
-    lid = prism(skirt_out, 0, LID_TOP).union(prism(skirt_out.difference(skirt_in), LID_TOP, LID_TOP + LID_SKIRT))
+    skirt = min(LID_SKIRT, height - LID_LIFT)
+    lid = prism(skirt_out, 0, LID_TOP).union(prism(skirt_out.difference(skirt_in), LID_TOP, LID_TOP + skirt))
     if (letters := lettering(text, skirt_in)) is not None:
         letters = unary_union(letters)
         polys = list(getattr(letters, "geoms", [letters]))

@@ -150,3 +150,11 @@ def test_box_through_the_api(tmp_path, monkeypatch):
         mesh = trimesh.load(io.BytesIO(stl.content), file_type="stl")
         assert max(mesh.extents) == pytest.approx(report["real_mm"], abs=0.05)
         assert c.post(f"/jobs/{job}/ar", json={"longest_mm": report["real_mm"]}).status_code == 200
+
+
+@pytest.mark.parametrize("H", [3, 5, 20])
+def test_lid_rests_on_the_base_even_for_a_thin_object(H):
+    """Полата беше винаги 8 мм: при нисък предмет капакът стъпваше на масата и предметът се клатеше вътре."""
+    b = BX.build([(0, 0), (500, 0), (500, 200), (0, 200)], 50, 20, H)
+    skirt = b["lid"].extents[2] - BX.LID_TOP
+    assert 3 <= skirt <= b["base"].extents[2] - 0.9
