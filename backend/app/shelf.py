@@ -118,17 +118,85 @@ def find(sess, im: Image.Image) -> list[list[list[float]]]:
 
     W, H = im.size
     k = 4
-    soft = S.predict(sess, im, (max(1, W // k), max(1, H // k)))
     found: list[list[list[float]]] = []
-    for part in parts(soft):
-        outer = refine(sess, im, part, k)
-        if outer is None:  # грубото очертание стига
-            cs = [c[:, ::-1] * k for c in measure.find_contours(np.pad(part, 1).astype(float), 0.5)]
-            if not cs:
+    seen = im
+    for look in range(LOOKS):
+        soft = S.predict(sess, seen, (max(1, W // k), max(1, H // k)))
+        new = []
+        for part in parts(soft):
+            if look and covers(part, k, found):
                 continue
-            outer = np.round(max(cs, key=len) - k, 2).tolist()
-        found.append(outer)
-    return unique(found)
+            outer = refine(sess, seen, part, k)
+            if outer is None:
+                if look:  # при следващ поглед само ясните: иначе шарка от масата става инструмент
+                    continue
+                cs = [c[:, ::-1] * k for c in measure.find_contours(np.pad(part, 1).astype(float), 0.5)]
+                if not cs:
+                    continue
+                outer = np.round(max(cs, key=len) - k, 2).tolist()  # грубото очертание стига
+            if look and not clear(outer, part, k, W, H, found):
+                continue
+            new.append(outer)
+        if not new:
+            break
+        found = unique(found + new)
+        if look + 1 < LOOKS:
+            seen = without(im, found)
+    return found
+
+
+LOOKS = 3  # колко пъти се гледа снимката: всеки следващ път без вече намерените (закрити с цвета около тях)
+AGREE = 0.7  # при следващ поглед: очертанието отблизо и петното от цялата снимка съвпадат поне толкова (IoU)
+
+
+def clear(outer: list, part: np.ndarray, k: int, W: int, H: int, found: list) -> bool:
+    """Намереното при следващ поглед е инструмент: едно и също отдалеч и отблизо, цяло в кадъра и встрани от вече
+    намерените. Когато няма какво друго да види, мрежата посочва закритите места: те изместваха истинските очертания."""
+    from .cad import vision as VI
+
+    if VI.touches(np.asarray(outer), (W, H)):
+        return False
+    shape = Polygon(outer).buffer(0)
+    if any(shape.intersects(Polygon(o).buffer(0)) for o in found):
+        return False
+    near = Image.new("1", part.shape[::-1])
+    ImageDraw.Draw(near).polygon([(x / k, y / k) for x, y in outer], fill=1)
+    m = np.asarray(near)
+    return (m & part).sum() >= AGREE * max(1, (m | part).sum())
+
+
+def covers(part: np.ndarray, k: int, found: list) -> bool:
+    """Петното е върху вече намерен инструмент (закритото му място)."""
+    ys, xs = np.nonzero(part)
+    box = Polygon([(xs.min() * k, ys.min() * k), (xs.max() * k + k, ys.min() * k), (xs.max() * k + k, ys.max() * k + k),
+                   (xs.min() * k, ys.max() * k + k)])  # fmt: skip
+    for o in found:
+        p = Polygon(o).buffer(0)
+        if not p.intersects(box):
+            continue
+        im = Image.new("1", part.shape[::-1])
+        ImageDraw.Draw(im).polygon([(x / k, y / k) for x, y in o], fill=1)
+        if (np.asarray(im) & part).any():
+            return True
+    return False
+
+
+def without(im: Image.Image, found: list) -> Image.Image:
+    """Снимката без намерените инструменти: мястото им е с цвета на повърхността около тях."""
+    k = 8
+    size = (max(1, im.width // k), max(1, im.height // k))
+    small = np.asarray(im.resize(size, Image.BILINEAR), np.float32)
+    cover, coarse = Image.new("L", im.size, 0), Image.new("L", size, 0)
+    wide, thin = ImageDraw.Draw(cover), ImageDraw.Draw(coarse)
+    pad = round(0.012 * max(im.size))  # и меката сянка около тях
+    for o in found:
+        grown = Polygon(o).buffer(0).buffer(pad)
+        for g in getattr(grown, "geoms", [grown]):
+            wide.polygon(list(g.exterior.coords), fill=255)
+            thin.polygon([(x / k, y / k) for x, y in g.exterior.coords], fill=255, outline=255)
+    _, (iy, ix) = ndimage.distance_transform_edt(np.asarray(coarse) > 0, return_indices=True)
+    paint = ndimage.gaussian_filter(small[iy, ix], (4, 4, 0))
+    return Image.composite(Image.fromarray(paint.astype(np.uint8)).resize(im.size, Image.BILINEAR), im, cover)
 
 
 def unique(outlines: list) -> list:

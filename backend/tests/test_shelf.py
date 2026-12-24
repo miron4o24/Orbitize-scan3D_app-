@@ -223,3 +223,33 @@ def test_shelf_through_the_api(tmp_path, monkeypatch):
         mesh = trimesh.load(io.BytesIO(stl.content), file_type="stl")
         assert max(mesh.extents) == pytest.approx(report["real_mm"], abs=0.05)
         assert json.loads((tmp_path / job / "shelf" / "shelf.json").read_text())["grid"] is False
+
+
+def test_missed_tool_is_found_at_the_second_look_and_hidden_ones_are_not_found_again(monkeypatch):
+    """Мрежата вижда само най-открояващото се. След като то е закрито, намира пропуснатото; когато няма друго, посочва
+    закритите места (те изместваха истинските очертания)."""
+    from app import segment as S
+
+    img = np.full((600, 800, 3), 230, np.uint8)
+    img[100:500, 100:200] = 20  # откроява се
+    img[100:400, 500:560] = 120  # пропуснато при първия поглед
+    looks = []
+
+    def predict(sess, im, size):
+        a = np.asarray(im.convert("L"), float)
+        if im.size == (800, 600) and size == (200, 150):
+            looks.append(a)
+            dark, mid = a < 60, (a > 60) & (a < 170)
+            m = dark if dark.sum() > 5000 else mid
+            if m.sum() < 5000:  # нищо друго: призрак върху закритото
+                m = np.zeros_like(dark)
+                m[90:520, 90:220] = True
+        else:
+            m = a < 170
+        return np.asarray(Image.fromarray((m * 255).astype(np.uint8)).resize(size, Image.BILINEAR))
+
+    monkeypatch.setattr(S, "predict", predict)
+    found = [Polygon(o) for o in SH.find(None, Image.fromarray(img))]
+    assert len(looks) == 3 and len(found) == 2
+    assert found[0].symmetric_difference(box(100, 100, 200, 500)).area < 0.05 * 40000
+    assert found[1].symmetric_difference(box(500, 100, 560, 400)).area < 0.07 * 18000
