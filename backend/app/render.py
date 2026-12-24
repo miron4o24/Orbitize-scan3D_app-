@@ -18,7 +18,7 @@ from . import texture as TX
 
 SIDE = 480
 SUPER = 2  # рисува се при SUPER x SIDE и се смалява: гладки ръбове
-POINTS_PER_PIXEL = 3  # проби от повърхността на пиксел от рисунката; малкото останали дупки се запълват
+POINTS_PER_PIXEL = 5  # проби от повърхността на пиксел от рисунката; малкото останали дупки се запълват
 # Пиксел, в който близката повърхност няма проба, показва далечната страна на модела през него, като петънце в друг
 # цвят: проба толкова (от страната на рисунката) зад съседите си се смята за такава дупка.
 BEHIND = 0.02
@@ -64,6 +64,25 @@ def surface(job: Path, mesh: trimesh.Trimesh, count: int) -> tuple[np.ndarray, n
             out_c.append(np.full((len(pts), 3), 170.0))
         out_n.append(mesh.face_normals[face])
     return np.concatenate(out_p), np.concatenate(out_c), np.concatenate(out_n)
+
+
+GAP_PIXELS = 60  # празно, оградено от модела, до толкова пиксела от рисунката е липсваща проба, а не отвор
+
+
+def fill_gaps(rgb: np.ndarray, mask: np.ndarray) -> None:
+    """Пикселите без проба (на място) взимат цвета на най-близкия с проба: тесните пролуки и малките оградени петна.
+    По стръмните стени на кутиите пробите са редки и фонът прозираше като бели точки."""
+    holes = ndimage.binary_closing(mask, iterations=2) & ~mask
+    whole = mask | holes  # първо тесните: преди тях празните пиксели се допират в големи петна
+    lab, n = ndimage.label(ndimage.binary_fill_holes(whole) & ~whole)
+    if n:
+        small = np.bincount(lab.ravel()) <= GAP_PIXELS
+        small[0] = False
+        holes |= small[lab]
+    if holes.any():
+        _, (iy, ix) = ndimage.distance_transform_edt(~mask, return_indices=True)
+        rgb[holes] = rgb[iy[holes], ix[holes]]
+        mask |= holes
 
 
 def view_turn(azimuth: float) -> np.ndarray:
@@ -142,11 +161,7 @@ def spin_frame(pts: np.ndarray, col: np.ndarray, nrm: np.ndarray, azimuth: float
     nearest[y, x] = depth
     mask = np.isfinite(nearest)
     mask &= nearest <= ndimage.minimum_filter(nearest, size=5) + BEHIND * h
-    holes = ndimage.binary_closing(mask, iterations=2) & ~mask
-    if holes.any():
-        _, (iy, ix) = ndimage.distance_transform_edt(~mask, return_indices=True)
-        rgb[holes] = rgb[iy[holes], ix[holes]]
-        mask |= holes
+    fill_gaps(rgb, mask)
     return np.where(mask[..., None], rgb, ground).astype(np.uint8)
 
 
@@ -228,11 +243,7 @@ def picture(job: Path) -> Image.Image:
     nearest.flat[pix] = depth[sel]
     mask &= nearest <= ndimage.minimum_filter(nearest, size=5) + BEHIND * size
     # Малки дупки между пробите: запълват се от съседите им.
-    holes = ndimage.binary_closing(mask, iterations=2) & ~mask
-    if holes.any():
-        _, (iy, ix) = ndimage.distance_transform_edt(~mask, return_indices=True)
-        rgb[holes] = rgb[iy[holes], ix[holes]]
-        mask |= holes
+    fill_gaps(rgb, mask)
 
     t = np.linspace(0, 1, size)[:, None, None]
     bg = (BG_TOP * (1 - t) + BG_BOTTOM * t).repeat(size, 1)
