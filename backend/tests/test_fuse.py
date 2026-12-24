@@ -198,8 +198,8 @@ def test_measured_depth_no_other_frame_confirms_does_not_bend_the_ai_depth():
     wrong = real.copy()
     wrong[30:70, 30:70] += 0.08
     frames[0] = (*frames[0][:2], wrong)
-    sure = F.agreeing(frames, 0.02, views=2)[0]
-    assert not sure[32:68, 32:68].any() and sure[10:26, 10:90].all()
+    sure = F.agreeing(frames, 0.02, count=True)[0]
+    assert not sure[32:68, 32:68].any() and (sure[10:26, 10:90] == 4).all()
     (R, C, K), box, _ = frames[0]
     dm = F.DepthMap("a.jpg", (100, 100), K, R, C, wrong, np.ones((100, 100), np.float32))
     every = np.ones((100, 100), bool)
@@ -207,7 +207,28 @@ def test_measured_depth_no_other_frame_confirms_does_not_bend_the_ai_depth():
     bent, fixed = (F.completed(dm, disp, box, every, every, ~every, sure=k)[0] for k in (None, sure))
     assert np.abs((bent - real)[35:65, 35:65]).mean() > 0.05 and np.abs((fixed - real)[35:65, 35:65]).mean() < 0.02
     # Потвърдени са твърде малко: напасването е по всичко измерено, както преди.
-    assert np.array_equal(F.completed(dm, disp, box, every, every, ~every, sure=~every)[0], bent)
+    assert np.array_equal(F.completed(dm, disp, box, every, every, ~every, sure=0 * sure)[0], bent)
+
+
+def test_measured_depth_the_ai_depth_contradicts_hardly_votes():
+    """Петно, на което съседните кадри са се излъгали еднакво: само независимата AI дълбочина го издава. Дребен
+    релеф, по-малък от прага, остава измереният."""
+    K = np.array([[500.0, 0, 100], [0, 500.0, 100], [0, 0, 1]])
+    wall = np.broadcast_to(2.0 + 0.001 * np.arange(200, dtype=np.float32), (200, 200))
+    depth = wall.copy()
+    depth[40:80, 40:80] += 0.08  # погрешно съвпадение
+    depth[120:160, 120:160] -= 0.01  # истински релеф
+    dm = F.DepthMap("a.jpg", (200, 200), K, np.eye(3), np.zeros(3), depth, np.ones((200, 200), np.float32))
+    every = np.ones((200, 200), bool)
+    got = lambda prior: F.completed(dm, 1 / wall, (0, 0, 200, 200), every, every, ~every, prior=prior)[:2]  # noqa: E731
+    (bent, full), (fixed, light) = got(0.0), got(0.03)
+    assert np.abs(bent - wall)[50:70, 50:70].mean() > 0.04 and np.abs(fixed - wall)[50:70, 50:70].mean() < 0.005
+    assert np.allclose(light[50:70, 50:70] / full[50:70, 50:70], F.AI_WEIGHT * F.PRIOR_WEIGHT, rtol=0.05)
+    # Потвърдено от почти всички съседи: измереното остава, каквото и да казва AI.
+    many = np.full((200, 200), F.PRIOR_SURE)
+    kept = F.completed(dm, 1 / wall, (0, 0, 200, 200), every, every, ~every, sure=many, prior=0.03)[0]
+    assert np.array_equal(kept, bent)
+    assert np.abs(fixed - depth)[135:145, 135:145].mean() < 0.004 and (light[135:145, 135:145] > 0.9).all()
 
 
 def turned_body(bite: float = 0.0):

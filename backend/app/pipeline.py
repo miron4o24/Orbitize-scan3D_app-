@@ -513,7 +513,7 @@ def carved_hull(work: Path, dense: Path, views: M.Views, masks: list, cloud: M.C
     if hull is None:
         hull, frac, kept = outline, found[0], len(inside)
     note(work.parent, f"dense points see through {1 - kept / len(inside):.0%} of the outline shape")
-    if not D.MODEL.exists():
+    if not D.MODEL.exists() and not D.MV.ready():
         note(work.parent, f"AI depth: skipped, model missing ({D.MODEL}); install-task.ps1 downloads it")
         return hull
     samples, _, _, over = M.hull_samples(hull, cloud.points, cloud.normals)

@@ -18,6 +18,11 @@ $TRIPOSR_BASE = 'https://huggingface.co/stabilityai/TripoSR/resolve/5b521936b01f
 $TRIPOSR_CKPT_SHA256 = '429E2C6B22A0923967459DE24D67F05962B235F79CDE6B032AA7ED2FFCD970EE'
 $TRIPOSR_CONFIG_SHA256 = '74CA708CE086BF68E97709EA6B3D91F14717921C04691E84043F0EB8FCC68E62'
 $TRIPOSR_COMMIT = '107cefdc244c39106fa830359024f6a2f1c78871'
+# The video scan's depth from many frames at once (app/multiview.py): Depth Anything 3 Base, code and weights Apache-2.0.
+$DA3_COMMIT = '3d835ec1a5802d64a8b8b15f817a1ab54809bfe4'
+$DA3_BASE = 'https://huggingface.co/depth-anything/DA3-BASE/resolve/f4a6c9b3c95e41c82048423d3493a81ec3fa810e'
+$DA3_CONFIG_SHA256 = '5E34115EBC17BD2D8D43033C5F72E9446AC8833FD61D3FA160B7E67E0BB5B7B5'
+$DA3_WEIGHTS_SHA256 = 'E01067DC1659613083D9145A9A2547CCDBE6CCBBF83C4FE7B3E8A4E2BDAE78B5'
 # Engineering mode (app/cad/locate.py): Florence-2 base (MIT) finds which thing in the photo is the part, SAM 2.1 large
 # (Apache-2.0) cuts it out. Pinned revisions; file name -> SHA-256.
 $FLORENCE_BASE = 'https://huggingface.co/florence-community/Florence-2-base/resolve/00921df66db728a9ceb750f5eca43e5c203a2051'
@@ -62,6 +67,26 @@ function Install-TripoSRCode {
   Write-Host 'OK'
 }
 
+function Install-DA3Code {
+  $dir = Join-Path $modelDir 'da3'
+  $mark = Join-Path $dir "commit-$DA3_COMMIT"
+  if (Test-Path $mark) { Write-Host 'Already installed'; return }
+  New-Item -ItemType Directory -Force $dir | Out-Null
+  $zip = Join-Path $dir 'code.zip'
+  Write-Host "Downloading Depth Anything 3 code ($DA3_COMMIT)"
+  Invoke-WebRequest "https://github.com/ByteDance-Seed/Depth-Anything-3/archive/$DA3_COMMIT.zip" -OutFile $zip -UseBasicParsing
+  $tmp = Join-Path $dir 'code.tmp'
+  $src = Join-Path $dir 'src'
+  Remove-Item $tmp, $src -Recurse -Force -ErrorAction SilentlyContinue
+  Expand-Archive $zip $tmp -Force
+  Move-Item (Join-Path $tmp "Depth-Anything-3-$DA3_COMMIT\src") $src
+  Move-Item (Join-Path $tmp "Depth-Anything-3-$DA3_COMMIT\LICENSE") (Join-Path $dir 'LICENSE') -Force
+  Remove-Item $tmp, $zip -Recurse -Force
+  if (-not (Test-Path (Join-Path $src 'depth_anything_3\model\da3.py'))) { throw 'The Depth Anything 3 code download is incomplete. Run this again.' }
+  New-Item -ItemType File $mark | Out-Null
+  Write-Host 'OK'
+}
+
 function Install-Model($file, $url, $sha256) {
   if ((Test-Path $file) -and (Get-FileHash $file -Algorithm SHA256).Hash -eq $sha256) { Write-Host 'Already installed'; return }
   New-Item -ItemType Directory -Force (Split-Path $file) | Out-Null
@@ -83,6 +108,10 @@ function Install-Models {
   # The best one, used when present: Base still works if this download fails. Same CC BY-NC 4.0 licence.
   Write-Host "`n==> Best AI depth model (1.3 GB, Depth Anything V2 Large: fine raised and sunken detail)" -ForegroundColor Cyan
   Install-Model (Join-Path $modelDir 'depth\depth_anything_v2_large.onnx') $DEPTH_LARGE_URL $DEPTH_LARGE_SHA256
+  Write-Host "`n==> AI depth from many frames at once (540 MB, Depth Anything 3 Base: plain surfaces without dents)" -ForegroundColor Cyan
+  Install-Model (Join-Path $modelDir 'da3\model\config.json') "$DA3_BASE/config.json" $DA3_CONFIG_SHA256
+  Install-Model (Join-Path $modelDir 'da3\model\model.safetensors') "$DA3_BASE/model.safetensors" $DA3_WEIGHTS_SHA256
+  Install-DA3Code
   Write-Host "`n==> AI outline sharpener (45 MB, MobileSAM: cuts the object out where the 3D shape points)" -ForegroundColor Cyan
   Install-Model (Join-Path $modelDir 'sam\mobile_sam_image_encoder.onnx') "$SAM_BASE/mobile_sam_image_encoder.onnx" $SAM_ENCODER_SHA256
   Install-Model (Join-Path $modelDir 'sam\sam_mask_decoder_multi.onnx') "$SAM_BASE/sam_mask_decoder_multi.onnx" $SAM_DECODER_SHA256

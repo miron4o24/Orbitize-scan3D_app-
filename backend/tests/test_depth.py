@@ -54,6 +54,7 @@ def test_scan_goes_on_without_ai_depth(tmp_path, monkeypatch):
     masks = [np.ones((100, 100), np.uint8)]
     log = tmp_path / "log.txt"
 
+    monkeypatch.setattr(D.MV, "ready", lambda: False)
     monkeypatch.setattr(D, "MODEL", tmp_path / "missing.onnx")
     ball = P.carved_hull(work, tmp_path, views, masks, cloud, None)
     assert ball.is_watertight and "AI depth: skipped, model missing" in log.read_text()

@@ -99,6 +99,17 @@ CHECK_VIEWS = 2
 CHECK_ASK = 6
 CHECK_NEAR = 0.25
 CHECK_LEAST = 0.1
+# Втората проверка е от независим източник, само с дълбочината от всички кадри заедно (app/multiview.py; с тази от
+# един кадър лъвът стана 0,095% -> 0,183%): измерен пиксел, който се разминава с AI дълбочината на кадъра (напасната
+# само с мащаб и отместване) с над PRIOR_NEAR от размера, нито гласува, нито коригира AI, а на негово място AI гласува
+# с PRIOR_WEIGHT от обичайното. Двете грешат по различни причини и рядко на едно място; точка се вижда от около 14
+# кадъра, така че пропуснатите не липсват. 0: изключено. Потвърденото от поне PRIOR_SURE от CHECK_ASK съседи (всички) остава,
+# каквото и да казва AI: по добра повърхност се потвърждават взаимно 70-90% от кадрите, в кратерите - 35%.
+# Срещу точната форма (scripts/video_lab.py), шапката на фигурката: най-лошият 1% от 2,1% на 0,7% от размера, посоката на
+# 90% от повърхността от 33 на 14 градуса; цялата фигура 0,185% -> 0,194%. С 4 или 5 съседа остава дупка.
+PRIOR_NEAR = 0.015
+PRIOR_SURE = 6
+PRIOR_WEIGHT = 0.2
 AI_WEIGHT = 0.5  # глас, където само AI е видял повърхността (измерени пиксели: 1)
 FREE_WEIGHT = 0.3  # глас за празно пространство пред повърхността: издълбава, но един грешен кадър не може да пробие дупка
 AI_FREE = 0.3  # и от него, където само AI е видял повърхността (без това дръжката на дрелка се разкъсваше)
@@ -399,7 +410,7 @@ def islands(full: np.ndarray, inv: np.ndarray, good: np.ndarray, inner: np.ndarr
 
 def completed(dm: DepthMap, disp: np.ndarray, box, inner: np.ndarray, allowed: np.ndarray, core: np.ndarray,
               tone: np.ndarray | None = None, tight: np.ndarray | None = None, off: float = 0.0,
-              sure: np.ndarray | None = None):  # fmt: skip
+              sure: np.ndarray | None = None, prior: float = 0.0):  # fmt: skip
     """Дълбочината на кадъра върху изрязването му: AI дълбочината, напасната към измерената, върху пикселите на
     предмета: вътрешността на маската и на обвивката (`core`: където маската е пропуснала тъмна част, черен спусък
     на дрелка), но само където обвивката се вижда (`allowed`). Връща (depth, weight, free, own, near), 0 където няма
@@ -409,7 +420,8 @@ def completed(dm: DepthMap, disp: np.ndarray, box, inner: np.ndarray, allowed: n
     (вижте RAW_OFF). free: измерената дълбочина на другите пиксели, която показва само празно пространство (пред
     пропуснат пиксел от предмета пак е празно). own: измерената дълбочина там, където би гласувала сама (или None).
     near: най-близкото измерено в прозорец от THROUGH_PX пиксела около всеки пиксел (или None; вижте THROUGH_VIEWS).
-    sure: измерените пиксели, потвърдени от съседните кадри (вижте CHECK_VIEWS)."""
+    sure: колко съседни кадъра потвърждават всеки измерен пиксел (вижте CHECK_VIEWS). prior: световни единици, над които
+    измереното и AI се разминават (вижте PRIOR_NEAR)."""
     x0, y0, x1, y1 = box
     dep = dm.depth[y0:y1, x0:x1]
     if dep.shape != disp.shape:
@@ -418,8 +430,8 @@ def completed(dm: DepthMap, disp: np.ndarray, box, inner: np.ndarray, allowed: n
     measured = (dep > 0) & (conf >= MIN_CONF)
     inner = (inner | core) & allowed
     on = inner & measured
-    if sure is not None and (on & sure).sum() >= max(500, CHECK_LEAST * on.sum()):
-        measured &= sure | ~allowed  # около предмета (маса, стена) всичко измерено още показва празно пространство
+    if sure is not None and (on & (sure >= CHECK_VIEWS)).sum() >= max(500, CHECK_LEAST * on.sum()):
+        measured &= (sure >= CHECK_VIEWS) | ~allowed  # около предмета (маса, стена) всичко измерено още показва празно пространство
         on = inner & measured
     if on.sum() < 500:
         return None
@@ -428,6 +440,15 @@ def completed(dm: DepthMap, disp: np.ndarray, box, inner: np.ndarray, allowed: n
     if a <= 0 or err > D.MAX_ERROR:
         return None
     base = a * disp + b
+    apart = np.zeros(on.shape, bool)
+    if prior > 0:
+        apart = on & (np.abs(dep - 1 / np.maximum(base, 1e-12)) > prior)
+        if sure is not None:
+            apart &= sure < PRIOR_SURE
+        if (on & ~apart).sum() >= max(500, CHECK_LEAST * on.sum()):
+            measured, on = measured & ~apart, on & ~apart
+        else:
+            apart[:] = False
     # Каквото оставят мащабът и отместването, заглаждано в поле (мрежата леко огъва повърхностите); силно отклонените
     # отпадат.
     r = np.where(on, inv - base, 0)
@@ -443,7 +464,7 @@ def completed(dm: DepthMap, disp: np.ndarray, box, inner: np.ndarray, allowed: n
             full = islands(full, inv, good, inner, float(dm.K[0, 0]))
     ok = inner & (full > 0)
     depth = np.where(ok, 1 / np.maximum(full, 1e-12), 0).astype(np.float32)
-    weight = np.where(on, 1.0, AI_WEIGHT).astype(np.float32) * ok
+    weight = np.where(on, 1.0, np.where(apart, AI_WEIGHT * PRIOR_WEIGHT, AI_WEIGHT)).astype(np.float32) * ok
     own = near = None
     if off > 0 and tight is not None:
         own = np.where(measured & np.where(ok, np.abs(dep - depth) > off, tight), dep, 0).astype(np.float32)
@@ -503,12 +524,13 @@ def untrusted(share: float) -> float:
 
 
 def agreeing(frames: list, near: float, measured: list | None = None, margin: float = 0.0,
-             views: int | None = None, ask: int | None = None) -> list:  # fmt: skip
+             views: int | None = None, ask: int | None = None, count: bool = False) -> list:  # fmt: skip
     """За всеки кадър (поза, кутия, дълбочина, ...): пикселите, чиято точка от повърхността поне `views` (AGREE_VIEWS) от
     съседните кадри виждат на същото място (до `near`, световни единици, по техния лъч). Закрита от друга част
     точка не се брои нито за, нито против. През пиксел, после разширено: дълбочината е гладка. С `measured`
     (най-близкото измерено около всеки пиксел на всеки кадър; вижте completed): двойки (тези пиксели, пикселите,
-    през чиято точка поне THROUGH_VIEWS съседи виждат нещо с над `margin` по-далечно, без да са потвърдени)."""
+    през чиято точка поне THROUGH_VIEWS съседи виждат нещо с над `margin` по-далечно, без да са потвърдени). count:
+    вместо това по колко съседа потвърждават всеки пиксел."""
     views, ask = views or AGREE_VIEWS, ask or AGREE_ASK
     dirs = np.array([f[0][0][2] for f in frames])
     turn = np.degrees(np.arccos(np.clip(dirs @ dirs.T, -1, 1)))
@@ -538,13 +560,13 @@ def agreeing(frames: list, near: float, measured: list | None = None, margin: fl
                 there[ok] = measured[j][vj[ok], uj[ok]]
                 through += ok & (there - x[:, 2] > margin)
         outs = []
-        masks = [seen >= views]
+        masks = [seen >= views] if not count else [seen]
         if measured is not None:
             masks.append((through >= THROUGH_VIEWS) & (seen < views))
         for mask in masks:
-            out = np.zeros(depth[::2, ::2].shape, bool)
+            out = np.zeros(depth[::2, ::2].shape, mask.dtype)
             out[rows, cols] = mask
-            outs.append(np.kron(out, np.ones((2, 2), bool))[: depth.shape[0], : depth.shape[1]])
+            outs.append(np.kron(out, np.ones((2, 2), mask.dtype))[: depth.shape[0], : depth.shape[1]])
         return tuple(outs) if measured is not None else outs[0]
 
     return PAR.each(one, range(len(frames)))
@@ -1036,6 +1058,7 @@ def fuse(dense: Path, inputs: Path, crops_file: Path, out: Path) -> None:
         (n,) = struct.unpack_from("<H", head, o)
         maps[Path(head[o + 2 : o + 2 + n].decode("utf-8", "replace")).name] = p
     with np.load(crops_file) as crops:
+        prior = PRIOR_NEAR * size if "prior" in crops.files and bool(crops["prior"]) else 0.0
         todo = [(name, crops[f"disp_{i}"], tuple(int(v) for v in crops[f"box_{i}"]), crops[f"inner_{i}"],
                  crops[f"tone_{i}"] if f"tone_{i}" in crops else None)
                 for i, name in enumerate(names) if f"disp_{i}" in crops and name in maps]  # fmt: skip
@@ -1051,8 +1074,8 @@ def fuse(dense: Path, inputs: Path, crops_file: Path, out: Path) -> None:
     confirmed = [None] * len(todo)
     if CHECK_VIEWS > 0 and len(todo) > CHECK_VIEWS:
         raw = PAR.each(only_measured, todo)
-        confirmed = agreeing(raw, CHECK_NEAR * trunc, views=CHECK_VIEWS, ask=CHECK_ASK)
-        both = [(int((c & (f[2] > 0) & t[3]).sum()), int(((f[2] > 0) & t[3]).sum())) for c, f, t in zip(confirmed, raw, todo)]
+        confirmed = agreeing(raw, CHECK_NEAR * trunc, ask=CHECK_ASK, count=True)
+        both = [(int(((c >= CHECK_VIEWS) & (f[2] > 0) & t[3]).sum()), int(((f[2] > 0) & t[3]).sum())) for c, f, t in zip(confirmed, raw, todo)]
         note(f"{sum(b[0] for b in both) / max(1, sum(b[1] for b in both)):.0%} of the measured depth on the object is "
              "confirmed by the depth maps of the neighbouring frames")  # fmt: skip
         del raw
@@ -1061,7 +1084,7 @@ def fuse(dense: Path, inputs: Path, crops_file: Path, out: Path) -> None:
         (name, disp, box, inner, tone), sure = item
         dm = at_image_size(read_dmap(maps[name]))
         allowed, core, tight = hull_view(hull_points, spacing, dm, box)
-        got = completed(dm, disp, box, inner, allowed, core, tone, tight, RAW_OFF * trunc, sure)
+        got = completed(dm, disp, box, inner, allowed, core, tone, tight, RAW_OFF * trunc, sure, prior)
         if got is None:
             note(f"{name}: AI depth does not fit the depth map, left out")
             return None

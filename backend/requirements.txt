@@ -33,6 +33,7 @@ torch
 torchvision
 transformers>=4.57,<5
 omegaconf
+addict  # Depth Anything 3 (app/multiview.py)
 einops
 huggingface-hub
 # Модел от една снимка (app/photo3d.py): TRELLIS на безплатните видеокарти на Hugging Face (Apache-2.0)
