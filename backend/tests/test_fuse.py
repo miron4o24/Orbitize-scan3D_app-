@@ -213,6 +213,12 @@ def test_a_bumpy_bitten_body_of_revolution_gets_its_exact_profile():
     assert np.allclose(out.vertices[~side, 2], mesh.vertices[~side, 2], atol=0.01)  # капаците остават
 
 
+def test_a_round_hat_above_the_table_is_not_a_stand():
+    mesh, _ = turned_body()
+    assert F.turned_shape(mesh, 0.0) is not None
+    assert F.turned_shape(mesh, -1.0) is None  # същото тяло на височина над масата: шапка на фигура
+
+
 def test_a_box_and_a_ribbed_body_are_not_turned():
     import trimesh
 

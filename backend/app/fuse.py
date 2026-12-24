@@ -156,6 +156,9 @@ TURN_BAND = 0.01
 TURN_SECTORS = 36
 TURN_SHARE = 0.6
 TURN_TALL = 0.06
+# Поредицата започва най-много толкова пояса над масата: това е стойка, а не кръгла шапка на фигура (на Марио шапката
+# ставаше на ламаринен капак; срещу точната форма грешката падна от 0,220% на 0,210%, на лъв от 0,147% на 0,139%).
+TURN_FOOT = 5
 TURN_DENT = 0.05
 # Равнини и цилиндри (вижте snap_shapes) там, където държи обвивката (дълбочината не е за вярване: лъскав метал):
 # обвивката от очертанията е на фасети и леко крива, а предметът е точна форма. SNAP_TOL: от размера, колко далеч от
@@ -682,7 +685,9 @@ def turned_shape(mesh: trimesh.Trimesh, ground_z: float):
             if k is not None and np.linalg.norm(rings[k][0] - c) < tol:
                 part.append(k)
                 continue
-            best, part = (part if len(part) > len(best) else best), []
+            if part and part[0] <= TURN_FOOT and len(part) > len(best):
+                best = part
+            part = []
     if not best or len(best) * band < TURN_TALL * size:
         return None
     c = np.median([rings[k][0] for k in best], axis=0)
