@@ -767,11 +767,13 @@ def glb(stl: Path, dest: Path, shape=None):
     """GLB за прегледа в приложението, в мм: всяко тяло (капачка, тяло) в свой цвят, с нормали, при които острите
     ръбове (над 30°) са остри, а заоблените повърхности гладки. Без нормали прегледът сам решаваше как да осветява, а
     с общи нормали през ръбовете (както при сканиране) детайлът изглеждаше размазан и закръглен. Записва и
-    display.ply (същото, за модела в историята: service.build)."""
+    display.ply (същото, за модела в историята: service.build). С shape и stl става едно леко затворено тяло
+    (relief.slim)."""
     import numpy as np
     import trimesh
 
     from .. import mesh as M
+    from .relief import slim
 
     solids = sorted(shape.Solids(), key=lambda x: -x.Volume()) if shape is not None else []
     parts = []
@@ -783,8 +785,14 @@ def glb(stl: Path, dest: Path, shape=None):
             vs, fs = sol.tessellate(max(0.005, max(bb.xlen, bb.ylen, bb.zlen) / 4000), 0.08)
             parts.append(trimesh.Trimesh(np.array([(v.x, v.y, v.z) for v in vs]), np.array(fs), process=True))
     shown = []
-    for k, m in enumerate(parts):
+    for m in parts:
         trimesh.repair.fix_normals(m)
+    light = [slim([m]) or m for m in parts]
+    if shape is not None:  # файлът за печат: едно затворено тяло (релефът вече е такъв)
+        solid_mesh = slim(parts)
+        if solid_mesh is not None:
+            solid_mesh.export(stl)
+    for k, m in enumerate(light):
         m.visual = trimesh.visual.ColorVisuals(m, face_colors=np.tile(PART_COLORS[k % len(PART_COLORS)], (len(m.faces), 1)))
         shown.append(trimesh.graph.smooth_shade(m, angle=np.radians(30), facet_minarea=None))
     whole = trimesh.util.concatenate(shown) if len(shown) > 1 else shown[0]

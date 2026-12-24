@@ -745,7 +745,9 @@ def result(job_id: str, fmt: str, longest_mm: float | None = Query(None, gt=0, l
     if fmt == "glb" and (out / "part.py").exists() and not (out / "display.ply").exists():
         CAD.refresh(job)  # построен преди цветните части: същото тяло с новия вид (и нова картинка в историята)
     cad = (out / "display.ply").exists() and fmt == "glb"
-    mesh = trimesh.load(job / "model.ply", force="mesh", process=not cad)
+    mesh = CAD.print_model(job) if fmt == "stl" else None
+    if mesh is None:
+        mesh = trimesh.load(job / "model.ply", force="mesh", process=not cad)
     flat = BX.is_box(job) or SH.is_shelf(job)  # кутия и поставка: равни стени, острите ръбове остават остри
     sharp = (out / "part.stl").exists() or flat
     if fmt == "glb" and not cad and sharp:  # построен преди display.ply: само острите ръбове
@@ -848,7 +850,8 @@ class Bed(BaseModel):
 def done_model(job_id: str, p: Principal) -> trimesh.Trimesh:
     if existing(job_id, p)["state"] != "done":
         raise HTTPException(409, "Моделът още не е готов.")
-    return trimesh.load(jobs.job_dir(job_id) / "model.ply", force="mesh")
+    solid = CAD.print_model(jobs.job_dir(job_id))
+    return solid if solid is not None else trimesh.load(jobs.job_dir(job_id) / "model.ply", force="mesh")
 
 
 @app.post("/jobs/{job_id}/print/plan")

@@ -191,6 +191,31 @@ def prism(region, z0: float, z1: float):
     return mf.Manifold.extrude(mf.CrossSection(rings), z1 - z0).translate((0, 0, z0))
 
 
+SLIM = 0.005  # мм: толкова може да се мести повърхността при олекотяване (слой на принтер е 0,1-0,2 мм)
+
+
+def slim(meshes: list):
+    """Затворените тела (trimesh, мм) като едно тяло без излишни триъгълници, или None, ако не излиза затворено.
+    Заобляне от 0,1 мм по гладко очертание излизаше от OpenCascade с 1,1 милиона триъгълника (GLB 33 MB в телефона);
+    с SLIM остават 19 000 и обемът се променя с 0,02%. Допрените тела (капачка и тяло) споделяха стената помежду си и
+    моделът не минаваше за затворен: обединени, стената вътре изчезва."""
+    import manifold3d as mf
+    import trimesh
+
+    try:
+        solids = [to_manifold(m.vertices, m.faces) for m in meshes]
+        whole = mf.Manifold.batch_boolean(solids, mf.OpType.Add) if len(solids) > 1 else solids[0]
+        want = sum(abs(float(m.volume)) for m in meshes)
+        for tol in (SLIM, SLIM / 5, 0.0):  # при запис като STL близки върхове могат да се слеят: по-малко олекотяване
+            got = (whole.simplify(tol) if tol else whole).to_mesh()
+            out = trimesh.Trimesh(np.asarray(got.vert_properties)[:, :3], np.asarray(got.tri_verts), process=False)
+            if len(out.faces) and abs(float(out.volume) - want) < 0.01 * want and closed_after_save(out):
+                return out
+    except (ValueError, RuntimeError):
+        pass
+    return None
+
+
 def amplitude(region, thickness: float) -> float:
     x0, y0, x1, y1 = region.bounds
     k, lo, hi = AMPLITUDE
@@ -291,6 +316,8 @@ def run(req: dict, depth_fn=None) -> dict:
             mesh = got if used else mesh
         report.append({"name": f["name"], "relief": used, "shading": round(share, 2), "fit": round(fit, 3),
                        "height_mm": round(a, 3)})  # fmt: skip
+    if any(f["relief"] for f in report):
+        mesh = slim([mesh]) or mesh
     mesh.export(req["out"])
     return {"faces": report, "watertight": bool(mesh.is_watertight)}
 

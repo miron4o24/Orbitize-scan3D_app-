@@ -1227,6 +1227,25 @@ def history_model(job: Path, out: Path) -> float:
     return real
 
 
+def print_model(job: Path):
+    """Моделът за печат на детайл от няколко части (капачка и тяло): едно затворено тяло с размерите и мястото на
+    model.ply, който пази частите отделно заради цветовете им. None: детайл от една част или не е детайл."""
+    import trimesh
+
+    stl, report = job / "cad" / "out" / "part.stl", job / "cad" / "out" / "report.json"
+    try:
+        if not stl.exists() or json.loads(report.read_text(encoding="utf-8")).get("solids", 1) < 2:
+            return None
+        mesh = trimesh.load(stl, force="mesh")
+    except (OSError, ValueError):
+        return None
+    if not mesh.is_watertight:  # построен преди обединяването
+        return None
+    mesh.apply_translation(-mesh.bounds.mean(0) * [1, 1, 0] - [0, 0, mesh.bounds[0][2]])
+    mesh.apply_scale(100.0 / float(max(mesh.extents)))
+    return mesh
+
+
 def refresh(job: Path) -> bool:
     """Детайл, построен преди цветните части и острите ръбове в прегледа (без display.ply): прегледът и моделът в
     историята се правят наново от същото тяло (part.py, записан при строенето), така че да изглежда като новите.

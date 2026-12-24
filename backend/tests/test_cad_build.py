@@ -752,3 +752,37 @@ def test_the_relief_choice_from_the_app_is_kept_and_nothing_else():
     assert B.clean(d | {"relief": "on"})["relief"] == "on"
     assert B.clean(d | {"relief": "off"})["relief"] == "off"
     assert "relief" not in B.clean(d | {"relief": "maybe"})
+
+
+def test_two_touching_parts_print_as_one_closed_body(tmp_path):
+    """Капачката и тялото споделят стената помежду си: файлът за печат е едно затворено тяло, а не две допрени."""
+    import json
+
+    import trimesh
+
+    from app.cad import service as S
+
+    d = measured(D.add_split(D.new("block", 50, 20, 8), 35.0, 31.0))
+    out = tmp_path / "cad" / "out"
+    report = B.build(d, out)
+    stl = trimesh.load(out / "part.stl", force="mesh")
+    assert report["solids"] == 2 and stl.is_watertight and stl.volume == pytest.approx(50 * 20 * 8, rel=1e-3)
+    assert len(stl.split()) == 1
+    mesh = S.print_model(tmp_path)
+    assert mesh.is_watertight and max(mesh.extents) == pytest.approx(100) and mesh.bounds[0][2] == pytest.approx(0)
+    (out / "report.json").write_text(json.dumps(report | {"solids": 1}))
+    assert S.print_model(tmp_path) is None  # от една част: model.ply става както е
+    assert S.print_model(tmp_path / "scan") is None
+
+
+def test_needless_triangles_go_and_the_shape_stays():
+    import numpy as np
+    import trimesh
+
+    from app.cad.relief import SLIM, slim
+
+    dense = trimesh.creation.cylinder(radius=20, height=5, sections=6000)
+    light = slim([dense])
+    assert light.is_watertight and len(light.faces) < len(dense.faces) / 10
+    assert light.volume == pytest.approx(dense.volume, rel=1e-3) and np.allclose(light.extents, dense.extents, atol=2 * SLIM)
+    assert slim([trimesh.Trimesh([[0, 0, 0], [1, 0, 0], [0, 1, 0]], [[0, 1, 2]])]) is None  # не е тяло
