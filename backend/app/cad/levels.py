@@ -730,6 +730,38 @@ def primitive(poly: Polygon, U: float, V: float, cover=None, cell: float = 0.0, 
     return free | {"touch": touch, "score": best[0], "free": True}
 
 
+OPEN_END = 0.03  # канал, който спира на по-малко от толкова (дял от размера) от ръба: има ли там стена, казва картата
+
+
+def opened(m: dict, level: float, s: dict) -> dict:
+    """Канал, стигащ почти до ръба, без стена между края му и ръба: излиза навън (мрежата размазва самия край)."""
+    if s["t"] != "rect" or s.get("shape") or s.get("r"):
+        return s
+    Z, M, size = m["Z"], m["M"], (m["U"], m["V"])
+    ends = [[s["u"] - s["w"] / 2, s["u"] + s["w"] / 2], [s["v"] - s["h"] / 2, s["v"] + s["h"] / 2]]
+    touch = list(s["touch"])
+    for i, key in enumerate("uv"):
+        n, other = Z.shape[i], 1 - i
+        a, b = ends[other]
+        k = Z.shape[other] / size[other]
+        mid = slice(int((a + 0.25 * (b - a)) * k), max(int((a + 0.25 * (b - a)) * k) + 1, int((b - 0.25 * (b - a)) * k)))
+        for j, side in enumerate("-+"):
+            gap = ends[i][0] if j == 0 else size[i] - ends[i][1]
+            if key + side in touch or not 0 <= gap <= OPEN_END * size[i] or ends[i][1] - ends[i][0] < 0.3 * size[i]:
+                continue
+            cells = max(1, math.ceil(gap / size[i] * n))
+            strip = slice(0, cells) if j == 0 else slice(n - cells, n)
+            z, seen = (Z[strip, mid], M[strip, mid]) if i == 0 else (Z[mid, strip].T, M[mid, strip].T)
+            wall = (seen & (z > level + 0.5 * (m["T"] - level))).any(0).mean()  # редовете, в които има нещо високо
+            if wall < 0.5:
+                ends[i][j] = 0.0 if j == 0 else size[i]
+                touch.append(key + side)
+    if len(touch) == len(s["touch"]):
+        return s
+    (u0, u1), (v0, v1) = ends
+    return s | {"u": (u0 + u1) / 2, "v": (v0 + v1) / 2, "w": u1 - u0, "h": v1 - v0, "touch": touch}
+
+
 def spill(poly: Polygon, U: float, V: float, touch: list) -> Polygon:
     out = poly
     for s in touch:
@@ -1155,7 +1187,7 @@ class Reader:
                     for g in parts]
         else:
             out.append(one)
-        out[:] = [q for q in out if polygon_of(q).area > 0]
+        out[:] = [opened(m, node["level"], q) for q in out if polygon_of(q).area > 0]
         if not out:
             return out
         inside = node.get("in")
@@ -1486,7 +1518,8 @@ class Reader:
         нивата, а и почти слепените ѝ повърхности провалят строенето: там разликата може да е двойна."""
         outer = self.views[view]["outer"]
         slack = 2.0 if self.d["views"].get(view, {}).get("curve") else 1.0
-        diff = self.model.shadow(axis) ^ self.model.raster(axis, [outer])
+        # Очертанието само маха: сянката, влязла в него между ребрата, не е причина да остане.
+        diff = self.model.shadow(axis) & ~self.model.raster(axis, [outer])
         gap = 2 * float(ndimage.distance_transform_edt(np.pad(diff, 1)).max()) * self.model.h
         self.gaps[axis] = round(gap, 2)
         return gap <= slack * max(EXPLAINED * max(self.model.size.values()), 1.0)

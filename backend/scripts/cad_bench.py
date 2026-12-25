@@ -112,7 +112,7 @@ def parts() -> dict:
     for k in range(8):
         b = b.union(at(35, 1.25 + k * (47.5 / 7), 4).rect(70, 2.5).extrude(18))
     b = b.cut(at(35, 25, -1).rect(12, 60).extrude(4))
-    out["heat_sink"] = (b, [70, 50, 22, 5, 17, 2.5, 6.79, 4.29, 12, 3], (52, 54, 58))
+    out["heat_sink"] = (b, [70, 50, 22, 5, 17, 2.5, 6.79, 4.29, 12, 3, 9.29, 16.08, 22.87], (52, 54, 58))
 
     b = at(50, 35).rect(100, 70).extrude(8).edges("|Z").fillet(10)
     b = b.union(at(32, 38, 7).slot2D(40, 22, 90).extrude(10))

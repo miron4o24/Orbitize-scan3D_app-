@@ -255,3 +255,24 @@ def test_large_print_is_not_a_socket():
     assert not LV.printed({"top": m}, "top", box(60, 20, 80, 40))
     assert not LV.printed({"top": m}, "top", box(15, 20, 20, 23))  # малък порт: картата не го вижда
     assert not LV.printed({}, "top", box(15, 20, 35, 40))
+
+
+def test_groove_runs_out_at_the_ends(tmp_path):
+    """Радиатор: каналите излизат от двете страни, а не спират на половин милиметър от ръба; джоб с тънка стена остава."""
+    L, W, H = 70.0, 50.0, 22.0
+    d = design_of(steps((box(0, 0, L, W), H), (box(0, 10, L, 16), 5.0), (box(0, 30, L, 36), 5.0)), L, W, H, None, None)
+    cuts = [f for f in d["features"] if f["t"] == "rect"]
+    assert len(cuts) == 2 and all(set(f["over"]) == {"u-", "u+"} for f in cuts)
+    assert volume(d, tmp_path) == pytest.approx(L * W * H - 2 * L * 6 * 17, rel=0.04)
+
+
+def test_a_thin_end_wall_stays():
+    """Каналът се удължава до ръба само ако между края му и ръба няма нищо високо."""
+    Z = np.full((140, 100), 22.0, np.float32)
+    Z[2:138, 30:70] = 5.0
+    m = {"Z": Z, "M": np.ones(Z.shape, bool), "U": 70.0, "V": 50.0, "T": 22.0}
+    s = {"t": "rect", "u": 35.0, "v": 25.0, "w": 68.0, "h": 20.0, "r": 0.0, "touch": [], "score": 0.95}
+    assert LV.opened(m, 5.0, s) == s
+    m["Z"] = np.where((np.arange(100) >= 30) & (np.arange(100) < 70), 5.0, 22.0) * np.ones((140, 1))
+    got = LV.opened(m, 5.0, s)
+    assert set(got["touch"]) == {"u-", "u+"} and got["w"] == 70.0 and got["h"] == 20.0
