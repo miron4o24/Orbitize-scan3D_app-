@@ -117,7 +117,9 @@ def ortho(disp: np.ndarray, crop: tuple, shot: dict, eu, ev, U: float, V: float,
     high = float(np.percentile(disp[core & ~gone], 98.5))
     if high <= table:
         raise ValueError("flat depth")
-    outer = without_shadow(outer, inside, disp, table, high, (crop, kx, ky))
+    if "shade" in shot:
+        outer = without_shadow(outer, inside, disp, table, high, (crop, kx, ky), shot["shade"])
+    found = outer
     inside = drawn(disp.shape, [local(outer)])
     core = ndimage.distance_transform_edt(inside) > edge
     core = core if core.sum() >= 200 else inside
@@ -162,22 +164,23 @@ def ortho(disp: np.ndarray, crop: tuple, shot: dict, eu, ev, U: float, V: float,
     Z[iu[ok][order], iv[ok][order]] = hq[ok][order]  # по-високото накрая: то закрива по-ниското
     Z, M = filled(Z, T)
     cam = {"fpx": fpx, "zc": zc, "a0": a0, "b0": b0, "su": su, "sv": sv, "table": table, "high": high, "curve": curve}
-    return {"Z": Z, "M": M, "step": (U / nu, V / nv), "outer": flat, "ratio": su / sv, "cam": cam, "T": T, "U": U,
+    return {"Z": Z, "M": M, "step": (U / nu, V / nv), "outer": flat, "found": found, "ratio": su / sv, "cam": cam, "T": T, "U": U,
             "V": V}  # fmt: skip
 
 
-SHADOW = 0.16  # до толкова от височината на детайла до нея (над масата), до ръба: сянката, влязла в очертанието
-SHADOW_MOST = 0.15  # повече от толкова от детайла не е сянка, а тънка основа
+SHADOW = {0.09: 0.0, 0.05: 0.006, 0.14: 0.01, None: 0.03}  # {праг: с колко по-добре трябва да пасне мярката}
+# до толкова (дял от височината) над масата точно до това място: сянката, влязла в очертанието
+SHADOW_MOST = 0.35  # повече от толкова от детайла не е сянка, а тънка основа
 
 
-def without_shadow(outer, inside, d, table, high, place) -> np.ndarray:
-    """Очертанието без сянката до детайла: тя е на масата, а детайлът - над нея."""
+def without_shadow(outer, inside, d, table, high, place, most) -> np.ndarray:
+    """Очертанието без сянката до детайла (тя е на масата, а детайлът - над нея) и с тъмните части, изпуснати от него.
+    most: сянка е по-ниското от толкова; None: само изпуснатото."""
     from skimage import measure
 
     crop, kx, ky = place
     size = max(inside.shape)
     near = ndimage.maximum_filter(d, 2 * max(3, round(0.012 * size)) + 1)
-    low = inside & (d < table + SHADOW * (np.clip(near, table, high) - table))
     tall = d > table + 0.6 * (high - table)  # тъмна част, изпусната от очертанието, а на картата е висока
     more = ndimage.binary_opening(tall & ~inside, iterations=max(3, round(0.004 * size)))
     more = ndimage.binary_propagation(more, mask=tall & ~inside) & ndimage.binary_dilation(inside, iterations=round(0.12 * size))
@@ -186,33 +189,45 @@ def without_shadow(outer, inside, d, table, high, place) -> np.ndarray:
         beside = np.unique(parts[ndimage.binary_dilation(inside, iterations=2) & more])
         more = np.isin(parts, beside[beside > 0])
     more = more if more.sum() < SHADOW_MOST * inside.sum() else np.zeros_like(more)
-    parts, n = ndimage.label(low)
     rim = inside & ~ndimage.binary_erosion(inside, iterations=3, border_value=0)
-    ids = np.unique(parts[rim & low])
-    ids = ids[ids > 0]
-    if len(ids):  # по-тънкото е размазаният ръб на мрежата; тесен език навън обаче е сянка
+    # Масата точно до всяко място: тя не е съвсем равна на картата, а сянката преминава в нея без стъпало.
+    out = ~ndimage.binary_dilation(inside, iterations=max(6, round(0.02 * size)))
+    if out.sum() < 200:
+        return outer
+    wide = 0.025 * size
+    soft = ndimage.gaussian_filter(np.where(out, d, 0.0).astype(np.float64), wide) / np.maximum(ndimage.gaussian_filter(out.astype(np.float64), wide), 1e-6)
+    iy, ix = ndimage.distance_transform_edt(~out, return_distances=False, return_indices=True)
+    beside = soft[iy, ix]
+    rise = (d - table) / np.maximum(np.clip(near, table, high) - table, 1e-9)
+
+    def shade(most: float) -> np.ndarray:
+        low = inside & (d < beside + most * (high - table))
+        parts, _ = ndimage.label(low)
+        ids = np.unique(parts[rim & low])
+        ids = ids[ids > 0]
+        if not len(ids):
+            return np.zeros_like(low)
+        # По-тънкото е размазаният ръб на мрежата; тесен език навън обаче е сянка.
         wide = np.asarray(ndimage.maximum(ndimage.distance_transform_edt(np.pad(low, 1))[1:-1, 1:-1], parts, ids))
         out = np.asarray(ndimage.maximum(ndimage.distance_transform_edt(~(inside & ~low)), parts, ids))
         low = np.isin(parts, ids[(wide >= max(2.5, 0.003 * size)) | (out >= max(5.0, 0.007 * size))])
-    else:
-        low = np.zeros_like(low)
-    if not low.any() and not more.any():
-        return outer
-    half = inside & (d < table + 0.5 * (np.clip(near, table, high) - table))  # и размазаният ѝ край
-    if low.any():
-        by = ndimage.binary_dilation(low, iterations=max(3, round(0.01 * size)))
-        low = ndimage.binary_propagation(low, mask=(half & by) | low)
-    if low.sum() > SHADOW_MOST * inside.sum():
-        low[:] = False
+        if low.any():  # и размазаният ѝ край
+            by = ndimage.binary_dilation(low, iterations=max(3, round(0.01 * size)))
+            low = ndimage.binary_propagation(low, mask=(inside & (rise < 0.5) & by) | low)
+        return low
+
     open_ = max(1, round(0.011 * size))
-    left = ndimage.binary_closing(np.pad((inside & ~low) | more, 4), iterations=2)[4:-4, 4:-4] & ~low  # остатъците се махат само до сянката: другите ъгли остават остри
-    by = ndimage.binary_dilation(low, iterations=2 * open_)
+    low = shade(most) if most else np.zeros_like(inside)
+    if not low.any() and not more.any() or low.sum() > SHADOW_MOST * inside.sum():
+        return outer
+    left = ndimage.binary_closing(np.pad((inside & ~low) | more, 4), iterations=2)[4:-4, 4:-4] & ~low
+    by = ndimage.binary_dilation(low, iterations=2 * open_)  # остатъците се махат само до сянката
     left = np.where(by, ndimage.binary_opening(left, iterations=open_), left)
     parts, n = ndimage.label(left)
     if not n:
         return outer
     left = parts == 1 + int(np.argmax(np.bincount(parts.ravel())[1:]))
-    if left.sum() < 0.8 * inside.sum():
+    if left.sum() < 0.6 * inside.sum():
         return outer
     f = ndimage.gaussian_filter(np.pad(left.astype(float), 3), 1.0)
     ring = max(measure.find_contours(f, 0.5), key=len) - 3 + 0.5
@@ -858,13 +873,27 @@ def read(job: Path, sh: dict, lay: dict, paths: dict, L: float, W: float, H: flo
         o = lay["orient"][name]
         U, V = P.view_sizes(o["view"], L, W, H)
         try:
-            first = ortho(disp, crop, sh[name], o["eu"], o["ev"], U, V, T[o["view"]])
+            first, shot = trimmed(disp, crop, sh[name], o["eu"], o["ev"], U, V, T[o["view"]])
         except (ValueError, ZeroDivisionError, IndexError):
             continue
         if not 1 / P.RATIO_DROP <= first["ratio"] <= P.RATIO_DROP:
             continue
-        out[name] = placed(first, o, sh[name], disp, crop) | {"name": name}
+        out[name] = placed(first, o, shot, disp, crop) | {"name": name}
     return out
+
+
+def trimmed(disp, crop, shot: dict, eu, ev, U: float, V: float, T: float) -> tuple[dict, dict]:
+    """(картата, снимката с поправеното очертание): кое ниско до ръба е сянка и кое дъно на детайла решава мярката -
+    без сянката отношението на страните е това на измерения детайл."""
+    best = None
+    for most, worse in SHADOW.items():
+        m = ortho(disp, crop, dict(shot, shade=most), eu, ev, U, V, T)
+        cost = abs(math.log(m["ratio"])) + worse
+        if best is None or cost < best[0]:
+            best = (cost, m)
+        if cost < 0.012:
+            break
+    return best[1], dict(shot, outer=best[1]["found"])
 
 
 def placed(m: dict, o: dict, shot: dict, disp, crop) -> dict:

@@ -1,5 +1,7 @@
 """Нивата по стените (app/cad/levels.py) върху изчислена дълбочина: детайлите са измислени, височините - известни."""
 
+import copy
+import functools
 import math
 
 import numpy as np
@@ -65,6 +67,11 @@ def design_of(field, L, W, H, side, end):
 
 
 def plate_with_boss():
+    return copy.deepcopy(plate_once())
+
+
+@functools.cache
+def plate_once():
     L, W, H = 80.0, 60.0, 20.0
     field = steps((box(0, 0, L, W), 6.0), (Point(40, 30).buffer(12, 32), H))
     side = [(0, 0), (L, 0), (L, 6), (52, 6), (52, H), (28, H), (28, 6), (0, 6)]
