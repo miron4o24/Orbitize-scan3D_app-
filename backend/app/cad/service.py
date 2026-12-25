@@ -314,6 +314,8 @@ def read(job: Path, L: float | None = None, W: float | None = None, H: float | N
     sh = shots(job)
     lay = P.layout(sh) | {"flat": bool(flat)}
     write_json(job / "cad" / "plan.json", lay)
+    if not flat:
+        warm_levels(job, sh)
     return {"photos": present(job), "overall": guesses(sh, lay, P.overall(lay, flat)), "warnings": lay["warnings"],
             "round": lay["round"], "stamp": str(int(time.time() * 1000))}  # fmt: skip
 
@@ -437,6 +439,26 @@ def assemble(job: Path, values: dict, flips: dict | None = None, flat: bool = Fa
     return response(job, d, lay["warnings"] + warnings)
 
 
+_warming: set[str] = set()
+
+
+def warm_levels(job: Path, sh: dict) -> None:
+    """Дълбочината (около 10 секунди на снимка) се смята, докато човекът мери: после описанието излиза веднага."""
+    if not LEVELS or not LV.available() or job.name in _warming:
+        return
+
+    def run() -> None:
+        try:
+            LV.warm(job, sh, {n: photo_path(job, n) for n in sh})
+        except Exception:  # noqa: BLE001 - само предварително: assemble ще я сметне сам
+            log.exception("дълбочината не се сметна предварително")
+        finally:
+            _warming.discard(job.name)
+
+    _warming.add(job.name)
+    threading.Thread(target=run, name="cad-warm", daemon=True).start()
+
+
 def level_maps(job: Path, sh: dict, lay: dict, L: float, W: float, H: float) -> dict:
     """Картите на височините от снимките (levels.py); празно без модела за дълбочина или при грешка."""
     if not LEVELS or not LV.available():
@@ -488,7 +510,7 @@ def add_details(d: dict, sh: dict, lay: dict, L: float, W: float, H: float, flat
             poly = Polygon(mm).buffer(0)
             if poly.is_empty or poly.geom_type != "Polygon" or taken(d, axis, poly):
                 continue
-            if LV.covered(maps or {}, name, poly):
+            if LV.covered(maps or {}, name, poly) or (found["kind"] == "port" and LV.printed(maps or {}, name, poly)):
                 continue
             dirs = {k: (inv @ np.asarray(found[k], float)).tolist() for k in ("light", "wide") if found.get(k)}
             AS.add_detail(d, np.asarray(poly.exterior.coords)[:-1], axis, view, max(U, V), P.FACE[name],

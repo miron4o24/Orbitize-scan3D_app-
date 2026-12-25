@@ -6,6 +6,7 @@ import math
 
 import numpy as np
 import pytest
+from PIL import Image
 from shapely.geometry import Point, Polygon, box
 
 from app.cad import assemble as AS
@@ -206,3 +207,43 @@ def test_features_have_their_own_ids():
     d = plate_with_boss()
     ids = [f["id"] for f in d["features"]]
     assert len(ids) == len(set(ids))
+
+
+def test_depth_is_read_once_when_two_ask_together(tmp_path):
+    """Предварителното четене и описанието може да поискат една и съща снимка едновременно."""
+    import threading
+    import time
+
+    (tmp_path / "photos").mkdir()
+    path = tmp_path / "photos" / "top.jpg"
+    Image.new("RGB", (200, 160), (120, 120, 120)).save(path)
+    shot = {"outer": [[50, 40], [150, 40], [150, 120], [50, 120]], "size": [200, 160]}
+    calls, got = [], []
+
+    def load():
+        def run(im):
+            calls.append(im.size)
+            time.sleep(0.2)
+            return np.zeros((im.size[1], im.size[0]), np.float32)
+
+        return run
+
+    work = [threading.Thread(target=lambda: got.append(LV.disparity(tmp_path, "top", path, shot, load))) for _ in range(3)]
+    for t in work:
+        t.start()
+    for t in work:
+        t.join()
+    assert len(calls) == 1 and len(got) == 3 and all(g[1] == got[0][1] for g in got)
+
+
+def test_large_print_is_not_a_socket():
+    """QR код или лого: на картата е наравно със стената, значит е печат; вдлъбнатото е отвор."""
+    from shapely.geometry import box
+
+    Z = np.full((100, 60), 20.0, np.float32)
+    Z[60:80, 20:40] = 8.0
+    m = {"Z": Z, "M": np.ones(Z.shape, bool), "U": 100.0, "V": 60.0, "T": 20.0, "axis": "z"}
+    assert LV.printed({"top": m}, "top", box(15, 20, 35, 40))
+    assert not LV.printed({"top": m}, "top", box(60, 20, 80, 40))
+    assert not LV.printed({"top": m}, "top", box(15, 20, 20, 23))  # малък порт: картата не го вижда
+    assert not LV.printed({}, "top", box(15, 20, 35, 40))

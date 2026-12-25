@@ -18,6 +18,7 @@
 import json
 import logging
 import math
+import threading
 import warnings
 from pathlib import Path
 
@@ -69,16 +70,17 @@ def disparity(job: Path, name: str, path: Path, shot: dict, load) -> tuple[np.nd
     pad = PAD * max(x1 - x0, y1 - y0)
     w, h = shot["size"]
     crop = (int(max(0, x0 - pad)), int(max(0, y0 - pad)), int(min(w, x1 + pad)), int(min(h, y1 + pad)))
-    if cache.exists():
-        z = np.load(cache)
-        if tuple(int(v) for v in z["box"]) == crop:
-            return z["disp"].astype(np.float32), crop
-    disp = np.asarray(load()(open_photo(path).crop(crop)), np.float32)
-    k = max(1, math.ceil(max(disp.shape) / 1000))
-    disp = disp[::k, ::k]
-    cache.parent.mkdir(parents=True, exist_ok=True)
-    np.savez_compressed(cache, disp=disp, box=np.array(crop))
-    return disp, crop
+    with _net_lock:  # предварителното четене (warm) може още да върви: изчаква се снимката, а не се смята втори път
+        if cache.exists():
+            z = np.load(cache)
+            if tuple(int(v) for v in z["box"]) == crop:
+                return z["disp"].astype(np.float32), crop
+        disp = np.asarray(load()(open_photo(path).crop(crop)), np.float32)
+        k = max(1, math.ceil(max(disp.shape) / 1000))
+        disp = disp[::k, ::k]
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        np.savez_compressed(cache, disp=disp, box=np.array(crop))
+        return disp, crop
 
 
 def drawn(shape: tuple[int, int], polys: list) -> np.ndarray:
@@ -118,7 +120,7 @@ def ortho(disp: np.ndarray, crop: tuple, shot: dict, eu, ev, U: float, V: float,
     if high <= table:
         raise ValueError("flat depth")
     if "shade" in shot:
-        outer = without_shadow(outer, inside, disp, table, high, (crop, kx, ky), shot["shade"])
+        outer = without_shadow(outer, inside, disp, table, high, (crop, kx, ky), shot["shade"], shot.setdefault("memo", {}))
     found = outer
     inside = drawn(disp.shape, [local(outer)])
     core = ndimage.distance_transform_edt(inside) > edge
@@ -151,6 +153,8 @@ def ortho(disp: np.ndarray, crop: tuple, shot: dict, eu, ev, U: float, V: float,
     a, b = (oq @ eu) * r, (oq @ ev) * r
     (a0, a1), (b0, b1) = np.percentile(a, [0.4, 99.6]), np.percentile(b, [0.4, 99.6])
     su, sv = U / (a1 - a0), V / (b1 - b0)
+    if "shade" in shot:  # проба (trimmed): само пропорциите
+        return {"ratio": su / sv, "found": found}
     flat = np.c_[np.clip((a - a0) * su, 0, U), np.clip((b - b0) * sv, 0, V)]
     hq = height(dq)
     r = (zc - hq) / fpx
@@ -164,7 +168,7 @@ def ortho(disp: np.ndarray, crop: tuple, shot: dict, eu, ev, U: float, V: float,
     Z[iu[ok][order], iv[ok][order]] = hq[ok][order]  # по-високото накрая: то закрива по-ниското
     Z, M = filled(Z, T)
     cam = {"fpx": fpx, "zc": zc, "a0": a0, "b0": b0, "su": su, "sv": sv, "table": table, "high": high, "curve": curve}
-    return {"Z": Z, "M": M, "step": (U / nu, V / nv), "outer": flat, "found": found, "ratio": su / sv, "cam": cam, "T": T, "U": U,
+    return {"Z": Z, "M": M, "step": (U / nu, V / nv), "outer": flat, "ratio": su / sv, "cam": cam, "T": T, "U": U,
             "V": V}  # fmt: skip
 
 
@@ -173,12 +177,9 @@ SHADOW = {0.09: 0.0, 0.05: 0.006, 0.14: 0.01, None: 0.03}  # {праг: с ко�
 SHADOW_MOST = 0.35  # повече от толкова от детайла не е сянка, а тънка основа
 
 
-def without_shadow(outer, inside, d, table, high, place, most) -> np.ndarray:
-    """Очертанието без сянката до детайла (тя е на масата, а детайлът - над нея) и с тъмните части, изпуснати от него.
-    most: сянка е по-ниското от толкова; None: само изпуснатото."""
-    from skimage import measure
-
-    crop, kx, ky = place
+def beside_it(inside, d, table, high) -> tuple | None:
+    """За without_shadow: (изпуснатото от очертанието, ръбът му, масата точно до всяко място, височината спрямо
+    най-високото наблизо)."""
     size = max(inside.shape)
     near = ndimage.maximum_filter(d, 2 * max(3, round(0.012 * size)) + 1)
     tall = d > table + 0.6 * (high - table)  # тъмна част, изпусната от очертанието, а на картата е висока
@@ -193,12 +194,31 @@ def without_shadow(outer, inside, d, table, high, place, most) -> np.ndarray:
     # Масата точно до всяко място: тя не е съвсем равна на картата, а сянката преминава в нея без стъпало.
     out = ~ndimage.binary_dilation(inside, iterations=max(6, round(0.02 * size)))
     if out.sum() < 200:
-        return outer
+        return None
     wide = 0.025 * size
-    soft = ndimage.gaussian_filter(np.where(out, d, 0.0).astype(np.float64), wide) / np.maximum(ndimage.gaussian_filter(out.astype(np.float64), wide), 1e-6)
+    k = 4 if wide >= 12 else 1  # широкото размиване се смята на по-едра мрежа
+    few = out[::k, ::k].astype(np.float64)
+    soft = ndimage.gaussian_filter(np.where(out, d, 0.0)[::k, ::k].astype(np.float64), wide / k) / np.maximum(ndimage.gaussian_filter(few, wide / k), 1e-6)
+    soft = np.repeat(np.repeat(soft, k, 0), k, 1)[: d.shape[0], : d.shape[1]]
     iy, ix = ndimage.distance_transform_edt(~out, return_distances=False, return_indices=True)
     beside = soft[iy, ix]
     rise = (d - table) / np.maximum(np.clip(near, table, high) - table, 1e-9)
+    return more, rim, beside, rise
+
+
+def without_shadow(outer, inside, d, table, high, place, most, memo: dict | None = None) -> np.ndarray:
+    """Очертанието без сянката до детайла (тя е на масата, а детайлът - над нея) и с тъмните части, изпуснати от него.
+    most: сянка е по-ниското от толкова; None: само изпуснатото. memo: общото за всички прагове на една снимка."""
+    from skimage import measure
+
+    crop, kx, ky = place
+    size = max(inside.shape)
+    memo = {} if memo is None else memo
+    if "got" not in memo:
+        memo["got"] = beside_it(inside, d, table, high)
+    if memo["got"] is None:
+        return outer
+    more, rim, beside, rise = memo["got"]
 
     def shade(most: float) -> np.ndarray:
         low = inside & (d < beside + most * (high - table))
@@ -839,6 +859,13 @@ def available() -> bool:
 
 
 _net = None
+_net_lock = threading.RLock()  # една мрежа (1,3 GB) и едно смятане наведнъж
+
+
+def release() -> None:
+    global _net
+    with _net_lock:
+        _net = None
 
 
 def network():
@@ -853,18 +880,16 @@ def network():
 
 def warm(job: Path, sh: dict, paths: dict) -> None:
     """Дълбочината на всички снимки, запазена на диска, докато човекът мери общите размери."""
-    global _net
     try:
         for name in ORDER:
             if name in sh and paths.get(name):
                 disparity(job, name, paths[name], sh[name], network)
     finally:
-        _net = None
+        release()
 
 
 def read(job: Path, sh: dict, lay: dict, paths: dict, L: float, W: float, H: float) -> dict:
     """{снимка: картата ѝ с "axis", "sign", "face", "view"} за снимките, които пасват на мерките."""
-    global _net
     T = {"top": H, "side": W, "end": L}
     out, raw = {}, {}
     try:
@@ -873,7 +898,7 @@ def read(job: Path, sh: dict, lay: dict, paths: dict, L: float, W: float, H: flo
                 continue
             raw[name] = disparity(job, name, paths[name], sh[name], network)
     finally:
-        _net = None
+        release()
     for name, (disp, crop) in raw.items():
         o = lay["orient"][name]
         U, V = P.view_sizes(o["view"], L, W, H)
@@ -890,15 +915,16 @@ def read(job: Path, sh: dict, lay: dict, paths: dict, L: float, W: float, H: flo
 def trimmed(disp, crop, shot: dict, eu, ev, U: float, V: float, T: float) -> tuple[dict, dict]:
     """(картата, снимката с поправеното очертание): кое ниско до ръба е сянка и кое дъно на детайла решава мярката -
     без сянката отношението на страните е това на измерения детайл."""
-    best = None
+    best, memo = None, {}
     for most, worse in SHADOW.items():
-        m = ortho(disp, crop, dict(shot, shade=most), eu, ev, U, V, T)
+        m = ortho(disp, crop, dict(shot, shade=most, memo=memo), eu, ev, U, V, T)
         cost = abs(math.log(m["ratio"])) + worse
         if best is None or cost < best[0]:
             best = (cost, m)
         if cost < 0.012:
             break
-    return best[1], dict(shot, outer=best[1]["found"])
+    shot = dict(shot, outer=best[1]["found"])
+    return ortho(disp, crop, shot, eu, ev, U, V, T), shot
 
 
 def placed(m: dict, o: dict, shot: dict, disp, crop) -> dict:
@@ -1747,6 +1773,23 @@ def edges(maps: dict) -> list[float]:
             iu = np.flatnonzero(node["mask"].any(1))
             out += [iu.min() * m["step"][0], (iu.max() + 1) * m["step"][0]]
     return out
+
+
+PRINT_SIZE = 0.12  # петно, по-голямо от толкова (дял от стената), би се видяло и на картата, ако беше отвор
+
+
+def printed(maps: dict, name: str, poly: Polygon) -> bool:
+    """Голямо тъмно петно, което на картата е наравно със стената: печат (QR код, лого), а не порт."""
+    m = maps.get(name) or next((q for q in maps.values() if q["axis"] == ("z" if name in ("top", "bottom") else q["axis"])), None)
+    if m is None or poly.is_empty:
+        return False
+    x0, y0, x1, y1 = poly.bounds
+    if min(x1 - x0, y1 - y0) < PRINT_SIZE * max(m["U"], m["V"]):
+        return False
+    if name not in maps:  # снимката не пасва на мерките: няма как да се потвърди
+        return True
+    inside, around = depth_at(m, poly)
+    return around > 0 and inside > around - max(0.04 * m["T"], 0.8)
 
 
 def covered(maps: dict, name: str, poly: Polygon) -> bool:
