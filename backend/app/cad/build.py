@@ -335,17 +335,34 @@ def cut_tool(axis, side, u, v, size, depth, sketch):
     return sketch(cq.Workplane(plane(axis, at)).center(u, v)).extrude(hi - lo)
 
 
-def lower(body, axis, side, size, depth, area, keep):
-    """Стената е по-ниска с `depth`: маха се всичко над това ниво в `area` (u, v, сечение; None: цялата стена), без
-    издатините `keep` (също (u, v, сечение))."""
+def cut(body, tool):
+    """body без tool. Сливането на лицата след рязане понякога не успява (много криви ръбове): тогава без него."""
+    try:
+        return body.cut(tool)
+    except Exception:
+        return body.cut(tool, clean=False)
+
+
+def lower(body, axis, side, size, depth, area, islands):
+    """Стената е по-ниска с `depth`: маха се всичко над това ниво в `area` (u, v, сечение; None: цялата стена), а
+    издатините `islands` (u, v, сечение, колко е върхът под стената) се връщат от предишното тяло. Рязане около тях
+    оставяше слепени стени и тялото се разпадаше."""
     if area is None:
         bb = body.val().BoundingBox()
         span = 2 * max(bb.xmax, bb.ymax, bb.zmax) + 10
         area = (0, 0, lambda wp: wp.rect(span, span))
-    tool = cut_tool(axis, side, area[0], area[1], size, depth, area[2])
-    for u, v, sketch in keep:
-        tool = tool.cut(cut_tool(axis, side, u, v, size, depth, sketch))
-    return body.cut(tool)
+    out = cut(body, cut_tool(axis, side, area[0], area[1], size, depth, area[2]))
+    root = min(0.5, (size - depth) / 2)  # издатината влиза малко в основата
+    for u, v, sketch, top in islands:
+        if top >= depth:
+            continue
+        lo, hi = (size - depth - root, size - top) if side == "+" else (top, depth + root)
+        at = hi if axis == "y" else lo
+        post = sketch(cq.Workplane(plane(axis, at)).center(u, v)).extrude(hi - lo)
+        post = post.intersect(body)
+        if post.vals() and post.val().Volume() > 0:
+            out = out.union(post)
+    return out
 
 
 def round_view(pl, u, v, u0=0.0, v0=0.0):
@@ -553,7 +570,6 @@ def code(d: dict) -> str:
     feats = [f for f in d["features"] if D.present(d, f)]  # с размер 0 ги няма
     edge_feats = [f for f in feats if f["t"] in ("fillet", "chamfer")]
     byid = {f["id"]: f for f in feats}
-    around = {i for f in feats for i in f.get("islands") or []}
     levels = [f for f in feats if f["t"] == "layer" or f.get("islands") or f.get("keep")]
     cut_feats = [f for f in feats if f["t"] in ("rect", "slot") and f not in levels]
     holes = [f for f in feats if f["t"] == "hole" and f not in levels]
@@ -567,9 +583,10 @@ def code(d: dict) -> str:
     if levels:
         lines += ["", "# --- Нива: стъпала, джобове и издатините в тях ---"]
         for f in levels:
-            if f.get("keep") and (f["id"] not in around or not f.get("depth") or D.zero(d, f["depth"])):
-                continue  # на нивото на стената: само се пази
-            keep = "[" + ", ".join(area_expr(byid[i], lv) for i in f.get("islands") or [] if i in byid) + "]"
+            if f.get("keep"):
+                continue  # строи се със стъпалото или джоба, в който е
+            keep = "[" + ", ".join(area_expr(byid[i], lv)[:-1] + f", {byid[i].get('depth') or '0.0'})"
+                                   for i in f.get("islands") or [] if i in byid) + "]"  # fmt: skip
             area = "None" if f["t"] == "layer" else area_expr(f, lv)
             lines.append(f"body = lower(body, '{f['axis']}', '{f['side']}', {axis_total_expr(d, f['axis'])}, "
                          f"{f.get('depth') or 'None'}, {area}, {keep})  # {_txt(D.label(d, f), 80)}")  # fmt: skip
@@ -597,7 +614,7 @@ def code(d: dict) -> str:
                 lines.append(f"body = boss(body, '{f['axis']}', '{f['side']}', {u}, {v}, {size}, {depth}, {sk}, "
                              f"{bool(f.get('outside'))})  # {_txt(note, 70)}")  # fmt: skip
                 continue
-            lines.append(f"body = body.cut(cut_tool('{f['axis']}', '{f['side']}', {u}, {v}, {size}, {depth}, {sk}))"
+            lines.append(f"body = cut(body, cut_tool('{f['axis']}', '{f['side']}', {u}, {v}, {size}, {depth}, {sk}))"
                          f"  # {_txt(note, 80)}")  # fmt: skip
     splits = [f for f in feats if f["t"] == "split"]
     if splits:

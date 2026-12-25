@@ -341,7 +341,7 @@ def depth_of(d: dict, f: dict, truth: trimesh.Trimesh) -> float | None:
 
 
 def measured(d: dict, sizes: list[float], truth: trimesh.Trimesh) -> dict:
-    """Въпросите, отговорени с шублер: най-близкият до оценката размер на детайла (до 25% или 1,5 мм), а
+    """Въпросите, отговорени с шублер: най-близкият до оценката размер на детайла (до 12% или 1 мм), а
     дълбочините - както ги показва дълбокомерът."""
     from app.cad import design as D
 
@@ -351,7 +351,7 @@ def measured(d: dict, sizes: list[float], truth: trimesh.Trimesh) -> dict:
             continue
         v = float(q["est"])
         t = min(sizes, key=lambda s: abs(s - v))
-        vals[q["id"]] = t if abs(t - v) <= max(1.5, 0.25 * t) else None
+        vals[q["id"]] = t if abs(t - v) <= max(1.0, 0.12 * t) else None
     for f in d["features"]:
         if isinstance(f.get("depth"), str) and f["depth"] in vals and not f.get("kind"):
             got = depth_of(d, f, truth)
@@ -365,6 +365,7 @@ def one(args) -> dict:
     from app.cad import build as B
     from app.cad import service as S
 
+    S.LEVELS = True
     job, row = home / name, {"name": name}
     _, sizes, _ = parts()[name]
     truth = trimesh.load(job / "truth.stl", force="mesh")
