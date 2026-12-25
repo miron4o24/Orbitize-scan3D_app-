@@ -41,6 +41,7 @@ from . import video as V
 COLMAP = os.environ.get("COLMAP", "colmap")
 FFMPEG = shutil.which("ffmpeg") or imageio_ffmpeg.get_ffmpeg_exe()
 THREADS = str(os.cpu_count() or 2)
+SIFT_THREADS = str(max(1, (os.cpu_count() or 2) // 2))  # по една на ядро: всяка държи около половин GB
 MAX_IMAGE = os.environ.get("MAX_IMAGE_SIZE", "1600")
 MAX_POINTS = 1_500_000  # пази почистването и Поасон в рамките на няколко GB памет
 VIDEO = "video.mp4"  # в папката на задачата; съдържание MP4 или MOV, ffmpeg се води по съдържанието
@@ -836,7 +837,7 @@ def solve_cameras(job: Path, work: Path, photos: Path, n_photos: int, sh: Callab
     ext, match = colmap_prefixes()
     sh("feature extraction", [COLMAP, "feature_extractor", "--database_path", db, "--image_path", photos,
         "--ImageReader.single_camera", "1", f"--{ext}.use_gpu", "0",
-        f"--{ext}.max_image_size", MAX_IMAGE, f"--{ext}.num_threads", THREADS,
+        f"--{ext}.max_image_size", MAX_IMAGE, f"--{ext}.num_threads", SIFT_THREADS,
         "--SiftExtraction.peak_threshold", "0.002",
         *(["--SiftExtraction.max_num_features", str(features)] if features else [])])  # fmt: skip
     # По-нисък праг на пика: повече особености по еднообразни повърхности (велурена възглавница: 80 от 80 разположени

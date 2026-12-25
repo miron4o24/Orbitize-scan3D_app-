@@ -12,7 +12,7 @@ import time
 import uuid
 from pathlib import Path
 
-from . import ai, edit, notify, pipeline
+from . import ai, edit, guard, notify, pipeline
 from .mesh import MeshError
 
 DATA = Path(os.environ.get("DATA_DIR", "data")).resolve()
@@ -342,6 +342,7 @@ class Worker:
                     start_new_session=not WINDOWS,
                     **low_priority(low),
                 )
+            held = guard.Hold(proc)  # на същия компютър има сайтове и поща: за тях винаги остава памет
             try:
                 rc = proc.wait(timeout=STEP_TIMEOUT_S)
             except subprocess.TimeoutExpired:
@@ -349,6 +350,7 @@ class Worker:
                 logf.write(f"\ntimed out during {step}\n")
                 raise pipeline.Failed("Обработката продължи твърде дълго и беше спряна. Опитайте с по-кратко видео.")
             finally:
+                held.close()
                 with self.lock:
                     self.procs.pop(job_id, None)
                 # OpenMVS не печата нищо при пренасочване; вместо това записва <Tool>-<време>.log до файловете си.

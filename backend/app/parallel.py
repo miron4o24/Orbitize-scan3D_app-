@@ -5,6 +5,7 @@ Python, докато изчисляват. Никога не умножавай�
 `turned` прави същото като `X @ R.T` без него. AI моделите работят по няколко наведнъж, всеки с няколко свои нишки: на
 процесор един кадър на всички ядра губи голяма част от тях в чакане едно на друго."""
 
+import gc
 import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -52,12 +53,11 @@ def each_model(make: Callable, work: Callable, items: Iterable) -> list:
         if MODELS <= 1 or not out_of_memory(e):
             raise
         print(f"out of memory with {MODELS} models at once ({e}): again with one", flush=True)
-        import gc
-
-        del local
-        gc.collect()
-        model = make()
-        return [work(model, item) for item in items]
+    # Извън except: дотук грешката държеше моделите на нишките и за новия пак нямаше памет.
+    del local
+    gc.collect()
+    model = make()
+    return [work(model, item) for item in items]
 
 
 def onnx_options():

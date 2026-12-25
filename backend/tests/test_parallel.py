@@ -35,6 +35,29 @@ def test_out_of_memory_with_several_models_retries_with_one(monkeypatch):
     assert PAR.each_model(make, work, range(8)) == [i * 2 for i in range(8)]
 
 
+def test_the_models_that_did_not_fit_are_gone_before_the_retry(monkeypatch):
+    """Грешката държеше моделите на трите нишки, докато се зареждаше новият: и за него нямаше памет."""
+    monkeypatch.setattr(PAR, "MODELS", 3)
+    alive, seen = [0], []
+
+    class Model:
+        def __init__(self):
+            seen.append(alive[0])
+            alive[0] += 1
+
+        def __del__(self):
+            alive[0] -= 1
+
+    def work(model, item):
+        time.sleep(0.02)
+        if alive[0] > 1:
+            raise RuntimeError("[ONNXRuntimeError] : 1 : FAIL : bad allocation")
+        return item
+
+    assert PAR.each_model(Model, work, range(6)) == list(range(6))
+    assert seen[-1] == 0
+
+
 def test_other_errors_are_not_hidden(monkeypatch):
     monkeypatch.setattr(PAR, "MODELS", 3)
 
