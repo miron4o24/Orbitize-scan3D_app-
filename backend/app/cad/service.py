@@ -941,7 +941,7 @@ def set_through(d: dict, fid: str, through: bool) -> dict:
 
     d = copy.deepcopy(d)
     f = next((f for f in d["features"] if f["id"] == fid), None)
-    if f is None or f["t"] not in ("hole", "rect", "slot"):
+    if f is None or f["t"] not in ("hole", "rect", "slot") or f.get("keep"):
         raise D.DesignError("Непознат елемент.")
     if f.get("open"):
         raise D.DesignError("Каналът до стената минава по целия детайл.")

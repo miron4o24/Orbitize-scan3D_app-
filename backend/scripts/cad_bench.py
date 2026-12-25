@@ -79,7 +79,7 @@ def parts() -> dict:
     b = b.cut(at(40, 40, -1).circle(10).extrude(30)).cut(at(40, 51, -1).rect(6, 4).extrude(30))
     b = b.cut(at(40, 40, -1).polarArray(30, 0, 360, 6).circle(3.3).extrude(12))
     b = b.cut(at(40, 40, 4).polarArray(30, 0, 360, 6).circle(5.5).extrude(4))
-    out["flange_hub"] = (b, [80, 25, 8, 40, 20, 6.6, 11, 60, 4, 17, 6, 2, 21], (176, 180, 186))
+    out["flange_hub"] = (b, [80, 25, 8, 40, 20, 6.6, 11, 60, 4, 17, 6, 2, 21, 10, 14, 25, 55, 66, 70], (176, 180, 186))
 
     b = at(40, 25).rect(80, 50).extrude(30)
     b = b.cut(at(40, 25, 18).rect(44, 28).extrude(13).edges("|Z").fillet(5))

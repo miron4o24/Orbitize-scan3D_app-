@@ -183,3 +183,19 @@ def test_a_step_can_be_taken_out_of_the_model():
     assert m.occ.sum() == pytest.approx(2 * both, rel=0.03)
     m.replay(None)
     assert m.occ.sum() == both
+
+
+def test_side_outline_follows_the_levels():
+    from app.cad import render as R
+
+    d = plate_with_boss()
+    side = Polygon(R.silhouette(d, "side")).buffer(0)
+    want = box(0, 0, 80, 6).union(box(28, 6, 52, 20))
+    assert LV.iou(side, want) > 0.95
+    assert Polygon(R.silhouette(d, "top")).area == pytest.approx(80 * 60, rel=0.01)
+
+
+def test_features_have_their_own_ids():
+    d = plate_with_boss()
+    ids = [f["id"] for f in d["features"]]
+    assert len(ids) == len(set(ids))

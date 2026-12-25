@@ -44,6 +44,7 @@ LEAST_MM = 1.6  # и поне квадрат с такава страна
 TILT = 0.22  # равна област: наклонът ѝ от край до край е най-много толкова от височината (мрежата леко накланя дъното)
 ROUGH = 0.045  # и отклонението от равнината е до толкова
 FLUSH = 0.06  # до толкова (дял от височината) под най-високото е на нивото на стената
+EXACT = 0.95  # а когато ръбът ѝ е от самата снимка - толкова
 LIKE = 0.93  # форма (кръг, правоъгълник, канал) съвпада с областта поне толкова
 TOUCH = 0.035  # страна на област до толкова от ръба на изгледа е на него
 MODEL_CELLS = 190  # кубчета по най-дългата страна на формата за сравнение
@@ -116,6 +117,10 @@ def ortho(disp: np.ndarray, crop: tuple, shot: dict, eu, ev, U: float, V: float,
     high = float(np.percentile(disp[core & ~gone], 98.5))
     if high <= table:
         raise ValueError("flat depth")
+    outer = without_shadow(outer, inside, disp, table, high, (crop, kx, ky))
+    inside = drawn(disp.shape, [local(outer)])
+    core = ndimage.distance_transform_edt(inside) > edge
+    core = core if core.sum() >= 200 else inside
     # По самия ръб мрежата смесва детайла с масата: височината е тази малко по-навътре.
     iy, ix = ndimage.distance_transform_edt(~core, return_distances=False, return_indices=True)
     d = disp[iy, ix]
@@ -125,12 +130,6 @@ def ortho(disp: np.ndarray, crop: tuple, shot: dict, eu, ev, U: float, V: float,
     ys, xs = np.nonzero(inside & ~gone)
     q = np.c_[crop[0] + (xs + 0.5) * kx, -(crop[1] + (ys + 0.5) * ky)] - c
     dq = d[ys, xs]
-    outer = without_shadow(outer, inside, disp, table, high, (crop, kx, ky))
-    if len(outer) != len(shot["outer"]):
-        inside = drawn(disp.shape, [local(outer)])
-        ys, xs = np.nonzero(inside & ~gone)
-        q = np.c_[crop[0] + (xs + 0.5) * kx, -(crop[1] + (ys + 0.5) * ky)] - c
-        dq = d[ys, xs]
     oq = np.c_[outer[:, 0], -outer[:, 1]] - c
     lo = np.clip(local(outer).astype(int), 0, [n_x - 1, n_y - 1])
     do = ndimage.gaussian_filter1d(d[lo[:, 1], lo[:, 0]], max(1.0, len(lo) / 700), mode="wrap")
@@ -179,18 +178,34 @@ def without_shadow(outer, inside, d, table, high, place) -> np.ndarray:
     size = max(inside.shape)
     near = ndimage.maximum_filter(d, 2 * max(3, round(0.012 * size)) + 1)
     low = inside & (d < table + SHADOW * (np.clip(near, table, high) - table))
+    tall = d > table + 0.6 * (high - table)  # тъмна част, изпусната от очертанието, а на картата е висока
+    more = ndimage.binary_opening(tall & ~inside, iterations=max(3, round(0.004 * size)))
+    more = ndimage.binary_propagation(more, mask=tall & ~inside) & ndimage.binary_dilation(inside, iterations=round(0.12 * size))
+    parts, n = ndimage.label(more)
+    if n:
+        beside = np.unique(parts[ndimage.binary_dilation(inside, iterations=2) & more])
+        more = np.isin(parts, beside[beside > 0])
+    more = more if more.sum() < SHADOW_MOST * inside.sum() else np.zeros_like(more)
     parts, n = ndimage.label(low)
     rim = inside & ~ndimage.binary_erosion(inside, iterations=3, border_value=0)
     ids = np.unique(parts[rim & low])
     ids = ids[ids > 0]
-    if not len(ids):
+    if len(ids):  # по-тънкото е размазаният ръб на мрежата; тесен език навън обаче е сянка
+        wide = np.asarray(ndimage.maximum(ndimage.distance_transform_edt(np.pad(low, 1))[1:-1, 1:-1], parts, ids))
+        out = np.asarray(ndimage.maximum(ndimage.distance_transform_edt(~(inside & ~low)), parts, ids))
+        low = np.isin(parts, ids[(wide >= max(2.5, 0.003 * size)) | (out >= max(5.0, 0.007 * size))])
+    else:
+        low = np.zeros_like(low)
+    if not low.any() and not more.any():
         return outer
-    wide = ndimage.maximum(ndimage.distance_transform_edt(np.pad(low, 1))[1:-1, 1:-1], parts, ids)
-    low = np.isin(parts, ids[np.asarray(wide) >= max(2.5, 0.003 * size)])  # по-тънкото е размазаният ръб на мрежата
-    if not low.any() or low.sum() > SHADOW_MOST * inside.sum():
-        return outer
+    half = inside & (d < table + 0.5 * (np.clip(near, table, high) - table))  # и размазаният ѝ край
+    if low.any():
+        by = ndimage.binary_dilation(low, iterations=max(3, round(0.01 * size)))
+        low = ndimage.binary_propagation(low, mask=(half & by) | low)
+    if low.sum() > SHADOW_MOST * inside.sum():
+        low[:] = False
     open_ = max(1, round(0.011 * size))
-    left = inside & ~low  # остатъците се махат само до сянката: другите ъгли остават остри
+    left = ndimage.binary_closing(np.pad((inside & ~low) | more, 4), iterations=2)[4:-4, 4:-4] & ~low  # остатъците се махат само до сянката: другите ъгли остават остри
     by = ndimage.binary_dilation(low, iterations=2 * open_)
     left = np.where(by, ndimage.binary_opening(left, iterations=open_), left)
     parts, n = ndimage.label(left)
@@ -211,6 +226,11 @@ def filled(Z: np.ndarray, T: float) -> tuple[np.ndarray, np.ndarray]:
     M = ndimage.binary_closing(np.pad(seen, 12), iterations=8)[12:-12, 12:-12] | seen
     M = ndimage.binary_fill_holes(M)
     M = ndimage.binary_opening(np.pad(M, 3), iterations=2)[3:-3, 3:-3] if M.any() else M
+    parts, n = ndimage.label(M)
+    if n > 1:  # трохи от сянката
+        size = np.bincount(parts.ravel())
+        size[0] = 0
+        M = np.isin(parts, np.flatnonzero(size > 0.01 * size.max()))
     small = np.where(seen, Z, -1.0)
     near = ndimage.maximum_filter(small, 3)
     count = ndimage.uniform_filter(seen.astype(np.float32), 3)
@@ -255,6 +275,19 @@ def regions(m: dict) -> tuple[np.ndarray, dict]:
     small = size < 0.6 * least
     small[0] = False
     marks[small[marks]] = 0
+    # Малък отвор е купа без равно дъно: белег за него е самото вдлъбване спрямо околното.
+    r = max(4, round(0.06 * max(Z.shape)))
+    small = np.where(M, Z, T)[::2, ::2]
+    dip = np.repeat(np.repeat(ndimage.grey_closing(small, size=(r + 1, r + 1)), 2, 0), 2, 1)[: Z.shape[0], : Z.shape[1]] - Z
+    pits, k = ndimage.label(ndimage.binary_opening(inner & (dip > 0.1 * T), iterations=2))
+    for i, box in enumerate(ndimage.find_objects(pits), start=1):
+        C = pits[box] == i
+        if C.sum() < least or (marks[box][C] > 0).sum() > 0.2 * C.sum() or (C & ~ndimage.binary_erosion(M, iterations=5)[box]).any():
+            continue
+        core = C & (dip[box] > 0.5 * np.percentile(dip[box][C], 90))
+        marks[box][C] = 0
+        n += 1
+        marks[box][core] = n
     if not (marks > 0).any():
         return np.zeros(Z.shape, int), {}
     lab = watershed(slope, marks, mask=M)
@@ -561,10 +594,11 @@ def rounded(x0, y0, x1, y1, r) -> Polygon:
     return b if r <= 0 else b.buffer(-r).buffer(r, 16)
 
 
-def primitive(poly: Polygon, U: float, V: float, cover=None, cell: float = 0.0, clip=None) -> dict:
+def primitive(poly: Polygon, U: float, V: float, cover=None, cell: float = 0.0, clip=None, exact=False) -> dict:
     """Формата, с която конструкторът би начертал областта: кръг, правоъгълник (със заоблени ъгли), канал или, ако
     никоя не пасва, самото очертание. cover: по-високото до нея (под него тя може да продължава: ребро до втулка).
-    clip: очертанието на изгледа; извън него няма детайл и формата може да излиза. "touch": страните по ръба му."""
+    clip: очертанието на изгледа; извън него няма детайл и формата може да излиза. "touch": страните по ръба му.
+    exact: областта е от самата снимка (точен ръб) и шпонков канал в голям отвор личи."""
     seen = poly if cover is None or cover.is_empty else poly.difference(cover)
     if seen.area < 0.1 * poly.area:
         seen, cover = poly, None
@@ -640,6 +674,8 @@ def primitive(poly: Polygon, U: float, V: float, cover=None, cell: float = 0.0, 
         cands.append((score + (0.008 if k == 0 else 0), base | {"t": "rect", "w": w, "h": h,
                                                                 "r": 0.0 if k == 0 else k * half}))  # fmt: skip
     best = max(cands, key=lambda c: c[0]) if cands else (0, None)
+    if exact and best[1] is not None and cover is None and not touch and min(x1 - x0, y1 - y0) > 0.14 * max(U, V):
+        need = max(need, EXACT + (0.03 if best[1]["t"] == "slot" else 0.01))
     if best[0] >= need:
         return best[1] | {"touch": touch, "score": best[0]}
     from . import fit
@@ -962,7 +998,8 @@ class Reader:
                 continue
             if not z and not all(m["root"] is not None and m["root"]["flat"] for m in maps if "root" in m):
                 continue
-            self.d["features"].append(f)
+            taken = {g["id"] for g in self.d["features"]}
+            self.d["features"].append(dict(f, id=D.new_feature_id(self.d, f["t"])) if f["id"] in taken else f)
             self.model.cut(axis, 1, mask, None)
             self.through[axis].append(poly)
 
@@ -1048,7 +1085,7 @@ class Reader:
         if beyond:
             polys = [p for p in (outline_of(k["mask"], m) for k in beyond) if p is not None]
             cover = unary_union([p.buffer(2.5 * cell) for p in polys])
-        one = primitive(poly, m["U"], m["V"], cover, cell, clip)
+        one = primitive(poly, m["U"], m["V"], cover, cell, clip, exact=photo is not None)
         parts = []
         if cover is not None and (one.get("free") or one["score"] < 0.85):
             left = poly.difference(cover).buffer(-1.5 * cell).buffer(1.5 * cell)
@@ -1061,11 +1098,21 @@ class Reader:
         out[:] = [q for q in out if polygon_of(q).area > 0]
         if not out:
             return out
+        inside = node.get("in")
+        if len(out) == 1 and inside is not None and not node.get("up") and out[0]["t"] in ("slot", "rect"):
+            q = out[0]  # малък отвор в кръгъл зенкер е кръгъл: на дълбокото дъно се вижда само част от него
+            a, b = (q["len"], q["w"]) if q["t"] == "slot" else (max(q["w"], q["h"]), min(q["w"], q["h"]))
+            if a < min(1.4 * b, 0.14 * max(m["U"], m["V"])) and math.hypot(q["u"] - inside["u"], q["v"] - inside["v"]) < 0.2 * inside["d"]:
+                out[0] = {"t": "hole", "u": inside["u"], "v": inside["v"], "d": math.sqrt(a * b * (4 / math.pi if q["t"] == "rect" else 1)),
+                          "touch": [], "score": q["score"]}  # fmt: skip
         whole = unary_union([polygon_of(q) for q in out])
         whole = whole.intersection(clip) if clip is not None else whole
         seen = poly if cover is None else poly.difference(cover)
         node["score"] = iou(seen, whole if cover is None else whole.difference(cover))
         node["shape"] = out[0]
+        for k in node["kids"]:
+            if len(out) == 1 and out[0]["t"] == "hole":
+                k["in"] = out[0]
         return out
 
     def by_colour(self, m: dict, node: dict, poly) -> Polygon | None:
@@ -1549,7 +1596,7 @@ def straight(poly: Polygon, U: float, V: float) -> np.ndarray | None:
     size = max(U, V)
     q = poly.simplify(0.014 * size)
     pts = np.asarray(q.exterior.coords)[:-1]
-    if not 4 <= len(pts) <= 24:
+    if not 4 <= len(pts) <= 70:
         return None
     a = np.diff(np.r_[pts[-1:], pts, pts[:1]], axis=0)
     turn = np.degrees(np.arctan2(a[:-1, 0] * a[1:, 1] - a[:-1, 1] * a[1:, 0], (a[:-1] * a[1:]).sum(1)))
@@ -1598,7 +1645,7 @@ def straight(poly: Polygon, U: float, V: float) -> np.ndarray | None:
             c = p1 + d1 * l1 / 2
             out += [c, p2 + d2 * float((c - p2) @ d2)]
     got = Polygon(out) if len(out) >= 3 else None
-    if got is None or not got.is_valid or len(out) > 16 or iou(got, poly) < 0.94:
+    if got is None or not got.is_valid or len(out) > 44 or iou(got, poly) < 0.94:
         return None
     if got.exterior.hausdorff_distance(poly.exterior) > 0.045 * size:
         return None

@@ -11,6 +11,8 @@ import math
 import numpy as np
 from PIL import Image, ImageDraw, ImageEnhance, ImageFont
 from shapely.geometry import Polygon
+from shapely.geometry import box as rectangle
+from shapely.ops import unary_union
 
 from . import design as D
 
@@ -22,6 +24,7 @@ FILL = (233, 236, 241)
 ACCENT = (232, 93, 4)  # оранжево: това се мери
 BLUE = (37, 99, 235)
 PAPER = (252, 252, 253)
+LOW = (243, 245, 248)  # дъното на джоб
 VIEW_NORMAL = {"top": "z", "side": "y", "end": "x", "profile": "y"}
 
 
@@ -69,6 +72,8 @@ def silhouette(d: dict, view: str) -> np.ndarray:
         t = np.linspace(0, 2 * math.pi, 144, endpoint=False)
         return np.c_[U / 2 + U / 2 * np.cos(t), V / 2 + V / 2 * np.sin(t)]
     pts = arc_outline(D.outline(d, view))
+    if stepped(d):
+        pts = stepped_outline(d, view, pts)
     cuts = [p for f, p in features_in(d, view, channels=True) if f.get("open")]
     if not cuts:
         return pts
@@ -80,6 +85,79 @@ def silhouette(d: dict, view: str) -> np.ndarray:
     if shape.geom_type != "Polygon":
         shape = max(shape.geoms, key=lambda g: g.area)
     return np.asarray(shape.exterior.coords)[:-1]
+
+
+def stepped(d: dict) -> bool:
+    """Има нива по стените: очертанията отстрани следват и от тях (плоча с втулка е записана като блок със стъпало)."""
+    return any(f["t"] == "layer" or f.get("islands") or f.get("over") for f in d["features"])
+
+
+def stepped_outline(d: dict, view: str, pts: np.ndarray) -> np.ndarray:
+    """Очертанието на изгледа след стъпалата и джобовете, срязани по другите две оси: детайлът е резени по оста на
+    срязването и всеки се вижда отстрани колкото е широк."""
+    shape = Polygon(pts).buffer(0)
+    u, v = D.VIEW_AXES[view]
+    for axis in (u, v):
+        shape = shape.intersection(seen_across(d, axis, view)).buffer(0)
+    if shape.is_empty:
+        return pts
+    if shape.geom_type != "Polygon":
+        shape = max(shape.geoms, key=lambda g: g.area)
+    return np.asarray(shape.exterior.coords)[:-1]
+
+
+def seen_across(d: dict, axis: str, view: str):
+    """Какво се вижда в `view` от детайла, ако се гледат само очертанието и елементите по `axis` (ос на изгледа)."""
+    normal = next(k for k, n in VIEW_NORMAL.items() if n == axis and k != "profile")
+    T = D.total(d, axis)
+    outline = Polygon(arc_outline(D.outline(d, normal))).buffer(0)
+    shapes = {f["id"]: (f, Polygon(p).buffer(0)) for f, p in features_in(d, normal, channels=True)}
+    whole = outline.buffer(10 * T)
+    U, V = view_size(d, normal)
+
+    def area(f: dict, poly):
+        if f["t"] == "layer":
+            return whole
+        x0, y0, x1, y1 = poly.bounds  # елементът, който излиза през ръба
+        over = f.get("over") or []
+        more = [rectangle(-T, y0, x1, y1)] if "u-" in over else []
+        more += [rectangle(x0, y0, U + T, y1)] if "u+" in over else []
+        more += [rectangle(x0, -T, x1, y1)] if "v-" in over else []
+        more += [rectangle(x0, y0, x1, V + T)] if "v+" in over else []
+        return unary_union([poly, *more])
+
+    cuts = []  # (от коя страна, дълбочина, площ, [(площ, колко е върхът под стената)])
+    for f in d["features"]:
+        if f.get("axis") != axis or f.get("keep") or f.get("boss") or not D.present(d, f):
+            continue
+        if f["t"] != "layer" and f["id"] not in shapes:
+            continue
+        deep = D.value(d, f["depth"]) if f.get("depth") else T + 1
+        tops = [(shapes[i][1], D.value(d, shapes[i][0]["depth"]) if shapes[i][0].get("depth") else 0.0)
+                for i in f.get("islands") or [] if i in shapes]  # fmt: skip
+        cuts.append((f.get("side", "+"), deep, area(f, shapes.get(f["id"], (None, None))[1]), tops))
+    at = {0.0, T}
+    for side, deep, _, tops in cuts:
+        at |= {T - x if side == "+" else x for x in [deep, *(t for _, t in tops)] if 0 < x < T}
+    at = sorted(at)
+    other = next(a for a in D.VIEW_AXES[view] if a != axis)
+    k = D.plane_axes(axis).index(other)
+    out = []
+    for a, b in zip(at, at[1:]):
+        mid, left = (a + b) / 2, outline
+        for side, deep, where, tops in cuts:
+            under = T - mid if side == "+" else mid
+            if under >= deep:
+                continue
+            kept = [q for q, top in tops if under >= top]
+            left = left.difference(where.difference(unary_union(kept)) if kept else where)
+        for g in getattr(left, "geoms", [left]):
+            if g.area < 1e-6:
+                continue
+            lo, hi = g.bounds[k], g.bounds[k + 2]
+            first = D.VIEW_AXES[view][0] == axis
+            out.append(rectangle(a - 1e-6, lo, b + 1e-6, hi) if first else rectangle(lo, a - 1e-6, hi, b + 1e-6))
+    return unary_union(out)
 
 
 def features_in(d: dict, view: str, channels: bool = False) -> list[tuple[dict, np.ndarray]]:
@@ -284,8 +362,11 @@ def base_view(d: dict, view: str, size=(1000, 640), margin=120) -> Sheet:
     im = Image.new("RGB", size, PAPER)
     sh = Sheet(im, (margin, margin, size[0] - margin, size[1] - margin), U, V)
     sh.poly(silhouette(d, view), fill=FILL, outline=INK, width=4)
-    for _, pts in features_in(d, view):
-        sh.poly(pts, fill=PAPER, outline=INK, width=3)
+    shapes = features_in(d, view)
+    if stepped(d):  # първо големите: издатината е върху джоба, а отворът - в издатината
+        shapes.sort(key=lambda q: -Polygon(q[1]).area)
+    for f, pts in shapes:
+        sh.poly(pts, fill=FILL if f.get("keep") else (LOW if stepped(d) and f.get("depth") else PAPER), outline=INK, width=3)
     for x0, x1 in split_lines(d, view):  # граница между части (капачка и тяло): отдолу x0, отгоре x1
         sh.line((x0, -V * 0.04), (x1, V * 1.04), BLUE, 3, dash=16)
     slant, sections = narrow_marks(d, view)
