@@ -4,7 +4,7 @@ import math
 
 import numpy as np
 import pytest
-from shapely.geometry import Point, box
+from shapely.geometry import Point, Polygon, box
 
 from app.cad import assemble as AS
 from app.cad import design as D
@@ -143,3 +143,43 @@ def test_clean_keeps_the_levels():
     bad = dict(d, features=[dict(f, islands=["x y"]) if f.get("islands") else f for f in d["features"]])
     with pytest.raises(D.DesignError):
         B.clean(bad)
+
+
+def noisy(points):
+    rng = np.random.default_rng(0)
+    r = np.asarray(Polygon(points).segmentize(0.3).exterior.coords)[:-1]
+    return Polygon(r + rng.normal(0, 0.12, r.shape)).buffer(0)
+
+
+@pytest.mark.parametrize("points, U, V", [
+    ([(0, 0), (56, 0), (56, 10), (40, 10), (40, 20), (15, 20), (15, 10), (0, 10)], 56, 20),
+    ([(0, 6), (30, 6), (30, 0), (75, 0), (75, 9), (41, 9), (41, 21), (75, 21), (75, 30), (30, 30), (30, 24), (0, 24)], 75, 30),
+    ([(0, 0), (60, 0), (60, 5), (45, 5), (5, 40), (5, 50), (0, 50)], 60, 50),
+])  # fmt: skip
+def test_straight_outline_keeps_its_corners(points, U, V):
+    got = LV.straight(noisy(points), U, V)
+    assert got is not None and len(got) == len(points)
+    for p in points:
+        assert np.linalg.norm(got - p, axis=1).min() < 0.8
+
+
+def test_an_arc_is_not_straight():
+    t = np.linspace(-np.pi / 2, np.pi / 2, 60)
+    end = [(30, 0), (60, 0), *np.c_[60 + 15 * np.cos(t), 15 + 15 * np.sin(t)], (60, 30), (30, 30)]
+    assert LV.straight(noisy(end), 75, 30) is None
+    t = np.linspace(0, 2 * np.pi, 90)[:-1]
+    assert LV.straight(noisy(np.c_[20 + 20 * np.cos(t), 20 + 20 * np.sin(t)]), 40, 40) is None
+
+
+def test_a_step_can_be_taken_out_of_the_model():
+    m = LV.Model(40.0, 30.0, 20.0)
+    m.start()
+    half = np.zeros((m.n["x"], m.n["y"]), bool)
+    half[: m.n["x"] // 2] = True
+    m.keep("z", half)
+    m.cut("z", 1, np.ones_like(half), 5.0)
+    both = m.occ.sum()
+    m.replay(0)
+    assert m.occ.sum() == pytest.approx(2 * both, rel=0.03)
+    m.replay(None)
+    assert m.occ.sum() == both

@@ -278,18 +278,31 @@ def solid_of(m: trimesh.Trimesh):
 
 def compare(got: trimesh.Trimesh, truth: trimesh.Trimesh) -> dict:
     """Най-доброто от четирите завъртания, които пазят размерите (началото на осите е избор на четенето)."""
-    from scipy.spatial import cKDTree
+    from scipy.spatial import ConvexHull, cKDTree
 
     A, best = solid_of(truth), None
     c = truth.bounds.mean(0)
-    for R in (np.diag([1, 1, 1]), np.diag([-1, -1, 1]), np.diag([1, -1, -1]), np.diag([-1, 1, -1]),
-              np.array([[0, -1, 0], [1, 0, 0], [0, 0, 1]]), np.array([[0, 1, 0], [-1, 0, 0], [0, 0, 1]])):
+    turns = []
+    if abs(truth.extents[0] / truth.extents[1] - 1) < 0.02:  # зъбно колело: как е завъртяно на масата е без значение
+        if ConvexHull(truth.vertices[:, :2]).volume / np.prod(truth.extents[:2]) < 0.85:
+            turns = list(range(2, 90, 2))
+
+    def turn(t):
+        return trimesh.transformations.rotation_matrix(math.radians(t), [0, 0, 1])[:3, :3]
+
+    def tried(R):
         g = got.copy()
-        g.vertices = (g.vertices - g.bounds.mean(0)) @ R.T + c
+        g.vertices = g.vertices @ R.T
+        g.vertices += c - g.bounds.mean(0)
         B = solid_of(g)
-        i = (A ^ B).volume() / max((A + B).volume(), 1e-9)
-        if best is None or i > best[0]:
-            best = (i, g)
+        return (A ^ B).volume() / max((A + B).volume(), 1e-9), g
+
+    for R in (np.diag([1, 1, 1]), np.diag([-1, -1, 1]), np.diag([1, -1, -1]), np.diag([-1, 1, -1]), turn(90), turn(-90)):
+        best = max(best, tried(R), key=lambda q: q[0]) if best else tried(R)
+    if turns:
+        most = max(turns, key=lambda t: tried(turn(t))[0])
+        for t in np.arange(most - 1.6, most + 1.7, 0.4):
+            best = max(best, tried(turn(t)), key=lambda q: q[0])
     i, g = best
     a, b = trimesh.sample.sample_surface(truth, 20000, seed=1)[0], trimesh.sample.sample_surface(g, 20000, seed=1)[0]
     d = np.r_[cKDTree(b).query(a)[0], cKDTree(a).query(b)[0]]
@@ -340,6 +353,13 @@ def depth_of(d: dict, f: dict, truth: trimesh.Trimesh) -> float | None:
     return float(vals[np.argmax(n)])
 
 
+def area(d: dict, f: dict) -> float:
+    from app.cad import levels as LV
+
+    q = None if f["t"] == "layer" else LV.feature_polygon(d, f)
+    return 1e9 if f["t"] == "layer" else (q.area if q is not None else 0.0)
+
+
 def measured(d: dict, sizes: list[float], truth: trimesh.Trimesh) -> dict:
     """Въпросите, отговорени с шублер: най-близкият до оценката размер на детайла (до 12% или 1 мм), а
     дълбочините - както ги показва дълбокомерът."""
@@ -352,7 +372,7 @@ def measured(d: dict, sizes: list[float], truth: trimesh.Trimesh) -> dict:
         v = float(q["est"])
         t = min(sizes, key=lambda s: abs(s - v))
         vals[q["id"]] = t if abs(t - v) <= max(1.0, 0.12 * t) else None
-    for f in d["features"]:
+    for f in sorted(d["features"], key=lambda f: area(d, f)):  # общ размер: мери се на най-голямото
         if isinstance(f.get("depth"), str) and f["depth"] in vals and not f.get("kind"):
             got = depth_of(d, f, truth)
             if got is not None:

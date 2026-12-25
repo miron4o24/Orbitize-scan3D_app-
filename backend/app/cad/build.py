@@ -335,12 +335,51 @@ def cut_tool(axis, side, u, v, size, depth, sketch):
     return sketch(cq.Workplane(plane(axis, at)).center(u, v)).extrude(hi - lo)
 
 
+def volume(wp):
+    try:
+        return sum(s.Volume() for s in wp.vals() if hasattr(s, "Volume"))
+    except Exception:
+        return 0.0
+
+
+def sure(ways, good):
+    """Първият опит, чийто обем е възможен. При точно допиращи се стени (кръгла дръжка в квадрат със същия размер)
+    ядрото понякога мълчаливо връща празно или цялото тяло: тогава се опитва с малък допуск."""
+    last = None
+    for way in ways:
+        try:
+            out = way()
+        except Exception:
+            continue
+        if good(volume(out)):
+            return out
+        last = out if last is None else last
+    if last is None:
+        raise ValueError("boolean operation failed")
+    return last
+
+
 def cut(body, tool):
     """body без tool. Сливането на лицата след рязане понякога не успява (много криви ръбове): тогава без него."""
-    try:
-        return body.cut(tool)
-    except Exception:
-        return body.cut(tool, clean=False)
+    a, b = volume(body), volume(tool)
+    good = lambda v: a - b - 1e-3 * a <= v <= a * (1 + 1e-6)  # noqa: E731
+    return sure([lambda: body.cut(tool), lambda: body.cut(tool, clean=False),
+                 lambda: body.cut(tool, clean=False, tol=1e-3)], good)  # fmt: skip
+
+
+def common(body, tool, least=0.0):
+    """Общото на двете; least: поне толкова от tool се очаква да е в body."""
+    a, b = volume(body), volume(tool)
+    good = lambda v: least * b < v <= min(a, b) * (1 + 1e-4)  # noqa: E731
+    return sure([lambda: body.intersect(tool), lambda: tool.intersect(body), lambda: body.intersect(tool, clean=False),
+                 lambda: body.intersect(tool, clean=False, tol=1e-3)], good)  # fmt: skip
+
+
+def joined(body, more):
+    a, b = volume(body), volume(more)
+    good = lambda v: max(a, b) * (1 - 1e-4) <= v <= (a + b) * (1 + 1e-4)  # noqa: E731
+    return sure([lambda: body.union(more), lambda: body.union(more, clean=False),
+                 lambda: body.union(more, clean=False, tol=1e-3)], good)  # fmt: skip
 
 
 def lower(body, axis, side, size, depth, area, islands):
@@ -359,9 +398,9 @@ def lower(body, axis, side, size, depth, area, islands):
         lo, hi = (size - depth - root, size - top) if side == "+" else (top, depth + root)
         at = hi if axis == "y" else lo
         post = sketch(cq.Workplane(plane(axis, at)).center(u, v)).extrude(hi - lo)
-        post = post.intersect(body)
-        if post.vals() and post.val().Volume() > 0:
-            out = out.union(post)
+        post = common(body, post, 0.02)
+        if volume(post) > 0:
+            out = joined(out, post)
     return out
 
 
@@ -555,7 +594,7 @@ def code(d: dict) -> str:
         else:
             lines.append("body = " + parts[0])
             for p in parts[1:]:
-                lines.append(f"body = body.intersect({p})")
+                lines.append(f"body = common(body, {p})")
         for n in D.narrow_ends(d):
             lines += narrow_lines(d, n, lv)
         for f in d["features"]:
