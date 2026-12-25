@@ -315,7 +315,7 @@ def regions(m: dict) -> tuple[np.ndarray, dict]:
         use = use if use.any() else cells
         iu, iv = np.nonzero(use)
         z = Z[iu, iv]
-        level, flat, sag = float(np.median(z)), True, 0.0
+        level, flat, sag, bows = float(np.median(z)), True, 0.0, [0.0, 0.0]
         if len(z) >= 30:
             A = np.c_[iu * du, iv * dv, np.ones(len(iu))]
             coef, *_ = np.linalg.lstsq(A, z, rcond=None)
@@ -323,14 +323,15 @@ def regions(m: dict) -> tuple[np.ndarray, dict]:
             rms = float(np.sqrt(np.mean((z - plane) ** 2)))
             flat = np.ptp(np.percentile(plane, [2, 98])) <= TILT * T and rms <= ROUGH * T
             sag = 0.0
-            for x in (iu * du, iv * dv):
+            for i, x in enumerate((iu * du, iv * dv)):
                 wide = float(np.ptp(x))
                 if wide > 0.08 * max(m["U"], m["V"]) and (b := bow(x, z)) <= 0.6 * wide:  # по тясно ребро размазването
-                    sag = max(sag, b)  # на ръбовете изглежда като дъга
+                    bows[i] = b  # на ръбовете изглежда като дъга
+            sag = max(bows)
             flat = flat and sag <= BOW * T
         if not flat:
             level = float(np.percentile(z, 97))
-        info[int(k)] = {"sag": round(sag, 2), "level": level, "flat": bool(flat), "area": int(cells.sum()), "mid": float(np.median(z)),
+        info[int(k)] = {"sag": round(sag, 2), "bows": bows, "level": level, "flat": bool(flat), "area": int(cells.sum()), "mid": float(np.median(z)),
                         "low": float(np.percentile(z, 15))}  # fmt: skip
     return lab, info
 
@@ -416,7 +417,7 @@ def anchor(m: dict, lab: np.ndarray, info: dict, views: dict, axis: str, sign: i
     for k, r in info.items():
         img[lab == k] = r["level"]
     found: dict[int, list] = {}
-    sure: dict[int, int] = {}  # от колко страни се вижда права линия по голяма част от изгледа
+    sure: dict[int, set] = {}  # по кои оси отстрани се вижда права линия по голяма част от изгледа
     loose = set()  # отстрани височината се мени: наклонена или крива
     for ax, (view, along) in enumerate(OTHER[axis]):
         v = views.get(view)
@@ -437,21 +438,25 @@ def anchor(m: dict, lab: np.ndarray, info: dict, views: dict, axis: str, sign: i
             wave = float(np.ptp(np.percentile(got, [10, 90])))
             if not r["flat"] and wave > 0.08 * T:
                 loose.add(k)
-            if spread < 0.02 * T and wave < 0.08 * T and abs(z - r["mid"]) < 0.3 * T:
-                sure[k] = sure.get(k, 0) + (len(got) > 0.2 * n)
+            # Границата на областта може да влиза малко в съседната по-висока част: стига повечето да е на една височина.
+            level = wave < 0.08 * T or (r["flat"] and np.mean(np.abs(got - z) < 0.03 * T) > 0.7)
+            if spread < 0.02 * T and level and abs(z - r["mid"]) < 0.3 * T:
+                if len(got) > 0.2 * n:
+                    sure.setdefault(k, set()).add(ax)
                 found.setdefault(k, []).append((spread - 0.02 * T * min(1.0, len(got) / n), z))
     for k in list(found):
         if not info[k]["flat"]:
-            if k in loose or (info[k]["sag"] > BOW * T and sure.get(k, 0) < 2):  # цилиндърът е прав само от едната
+            # Извита по ос, по която отстрани не се вижда права: цилиндър (прав е само по другата си ос).
+            if k in loose or any(b > BOW * T and i not in sure.get(k, ()) for i, b in enumerate(info[k]["bows"])):
                 del found[k]
             else:
                 info[k]["flat"], info[k]["level"] = True, info[k]["mid"]
     known = sorted((info[k]["level"], min(v)[1]) for k, v in found.items())
     xs, zs = [0.0], [0.0]
     for x, z in known:
-        if x > xs[-1] + 1e-3 and z >= zs[-1] and x < T:
+        if x > xs[-1] + 1e-3 and z >= zs[-1] - 0.02 * T and x < T:
             xs.append(x)
-            zs.append(z)
+            zs.append(max(z, zs[-1]))
     if xs[-1] < T:
         xs.append(T)
         zs.append(T)
@@ -876,8 +881,8 @@ def read(job: Path, sh: dict, lay: dict, paths: dict, L: float, W: float, H: flo
             first, shot = trimmed(disp, crop, sh[name], o["eu"], o["ev"], U, V, T[o["view"]])
         except (ValueError, ZeroDivisionError, IndexError):
             continue
-        if not 1 / P.RATIO_DROP <= first["ratio"] <= P.RATIO_DROP:
-            continue
+        if not 1 / P.RATIO_WARN <= first["ratio"] <= P.RATIO_WARN:
+            continue  # друга страна или част от детайла: височините от нея биха изрязали здраво място
         out[name] = placed(first, o, shot, disp, crop) | {"name": name}
     return out
 
