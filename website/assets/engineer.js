@@ -363,7 +363,7 @@
       const f = feature(item.id);
       const isFeature = item.kind !== "body" && item.kind !== "view";
       const plain = item.kind === "view" && item.text.includes("правоъгълник") && !item.text.includes("заобл");
-      const cut = ["hole", "rect", "slot"].includes(item.kind) && !(f && (f.open || f.keep)); // издатината не е отвор
+      const cut = ["hole", "rect", "slot"].includes(item.kind) && !(f && (f.open || f.keep || (f.depth && state.design.dims[f.depth].hidden))); // издатина или отвор само през стената
       const through = !(f && f.depth);
       return el("div", { class: "eng-item" }, icon(KIND_ICON[item.kind] || "target"), el("span", {}, item.text),
         cut ? el("button", { class: "chip-btn", type: "button", onclick: () => op({ through: [item.id, !through] }) }, through ? "проходен" : "глух") : null,

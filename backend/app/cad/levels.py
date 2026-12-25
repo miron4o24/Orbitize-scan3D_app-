@@ -15,6 +15,7 @@
    добавя само това, което още го няма във формата (Model): така едно стъпало не се брои два пъти.
 5. Очертание отстрани, което вече следва от елементите, става правоъгълник: без излишни мерки."""
 
+import itertools
 import json
 import logging
 import math
@@ -860,16 +861,20 @@ class Model:
         has = v.any(2)
         return np.where(has, (n - np.argmax(v[..., ::-1], 2)) / n * self.size[axis], 0.0)
 
-    def wall(self, axis: str, sign: int, mask: np.ndarray) -> float | None:
-        """Дебелината на стената под mask до първото празно зад нея; None: зад нея няма празно."""
+    def wall(self, axis: str, sign: int, mask: np.ndarray) -> tuple[float, float] | None:
+        """(дебелината на стената под mask, колко е празното зад нея); None: зад нея няма празно."""
         v = self.view(axis)[mask]
         v = v[:, ::-1] if sign > 0 else v
         if not len(v):
             return None
         first = np.argmax(v, 1)
         after = np.array([np.argmax(~row[f:]) + f if (~row[f:]).any() else -1 for row, f in zip(v, first)])
-        good = after[after > 0]
-        return float(np.median(good)) / v.shape[1] * self.size[axis] if len(good) > 0.5 * len(after) else None
+        good = after > 0
+        if good.sum() <= 0.5 * len(after):
+            return None
+        ends = [np.argmax(row[a:]) if row[a:].any() else len(row) - a for row, a in zip(v[good], after[good])]
+        k = self.size[axis] / v.shape[1]
+        return float(np.median(after[good])) * k, float(np.median(ends)) * k
 
     def shadow(self, axis: str) -> np.ndarray:
         return self.view(axis).any(2)
@@ -1139,7 +1144,8 @@ class Reader:
         детайлът е дълбок колкото дължината си и грешката ѝ е милиметри: там нивото трябва да личи и в другите
         очертания, или да е отвор насред стената."""
         extra = node["base"] & (self.near > node["level"] + self.tol)
-        r = max(1, round(0.006 * max(extra.shape)))
+        thin = 0.006 if m["axis"] == "z" else 0.018  # отстрани по-тясна ивица е размазаният ръб на ребро
+        r = max(1, round(thin * max(extra.shape)))
         if not ndimage.binary_opening(extra, iterations=r).sum() >= least_cells(m):
             return False
         rim = m["M"] & ~ndimage.binary_erosion(m["M"], iterations=3, border_value=0)
@@ -1288,8 +1294,9 @@ class Reader:
                     self.through[axis].append(small)
                     return
                 wall = self.model.wall(axis, sign, mask)
-                if wall is not None and wall < 0.45 * T and not s["touch"]:  # прозорец в стената на кутия: само през нея
-                    depth = wall + 0.5
+                if wall is not None and wall[0] < 0.45 * T and not s["touch"]:  # прозорец в стената на кутия: само през нея
+                    self.window(m, s, mask, wall)
+                    return
             elif not s["touch"]:
                 f = self.add(m, s, depth)
                 self.deep.append((f, m, s, node["level"], mask, self.model.view(axis)[mask].copy()))
@@ -1427,19 +1434,24 @@ class Reader:
                 self.settle()
         self.settle()
         self.missed(True)
+        if "top" in self.maps:
+            self.fourth(self.maps["top"])
         self.gaps = {}
         kept = {}
         model.start()
         for view, axis in (("side", "y"), ("end", "x")):
             if view in views and not self.explained(axis, view):
                 kept[axis] = len(model.steps)
-                model.keep(axis, model.raster(axis, [views[view]["outer"]]))
+                model.keep(axis, self.with_edges(axis, model.raster(axis, [views[view]["outer"]])))
         sides = [n for n, m in self.maps.items() if m["axis"] != "z"]
         for name in sides:
             self.maps[name] = self.best_turn(self.maps[name])
         for name in sides:
             self.where = name
+            if name != sides[0]:  # отворите от предишните стени вече са във формата: по тях личи кое е горе
+                self.maps[name] = self.best_turn(self.maps[name])
             self.face(self.maps[name])
+            self.fourth(self.maps[name])
             self.windows(self.maps[name])
         self.missed(False)
         for view, axis in (("side", "y"), ("end", "x")):
@@ -1481,6 +1493,46 @@ class Reader:
                 d["features"].append(g)
                 self.new.append(g)
 
+    def fourth(self, m: dict) -> None:
+        """Три еднакви отвора в ъглите на правоъгълник: и четвъртият е там, ако картата показва вдлъбване (сам е твърде
+        малък, за да се познае)."""
+        axis, d = m["axis"], self.d
+        holes = [f for f in self.new if f["t"] == "hole" and f["axis"] == axis and not f.get("keep")
+                 and (f["face"] == m["face"] or not f.get("depth"))]  # fmt: skip
+        spots = [(f, D.feature_place(d, f), D.value(d, f["d"])) for f in holes]
+        near = lambda p, q, r: math.hypot(p["u"] - q[0], p["v"] - q[1]) < max(0.3 * r, 0.02 * max(m["U"], m["V"]))  # noqa: E731
+        for (fa, a, ra), (fb, b, rb), (fc, c, rc) in itertools.permutations(spots, 3):
+            if max(ra, rb, rc) > 1.2 * min(ra, rb, rc) or max(ra, rb, rc) > 0.15 * max(m["U"], m["V"]):
+                continue
+            tol = 0.02 * max(m["U"], m["V"])
+            if abs(a["v"] - b["v"]) > tol or abs(a["u"] - c["u"]) > tol or min(abs(a["u"] - b["u"]), abs(a["v"] - c["v"])) < 1.5 * ra:
+                continue  # a е ъгълът: b е на същата височина, c - над или под него
+            at = (b["u"], c["v"])
+            if any(near(p, at, r) for _, p, r in spots):
+                continue
+            disc = Point(at).buffer(ra / 2, 24)
+            inside, around = depth_at(m, disc)
+            if around <= 0 or inside > around - 0.01 * m["T"]:
+                continue
+            f = dict(fa, id=D.new_feature_id(d, "hole"), u=dict(fb["u"]), v=dict(fc["v"]))
+            d["features"].append(f)
+            self.new.append(f)
+            deep = D.value(d, f["depth"]) if f.get("depth") else None
+            self.model.cut(axis, m["sign"], self.model.raster(axis, [disc.exterior.coords]), deep)
+            if deep is None:
+                self.through[axis].append(disc)
+            return
+
+    def window(self, m: dict, s: dict, mask: np.ndarray, wall: tuple[float, float]) -> None:
+        """Отвор през стената до празното зад нея. Дълбочина не се пита (дъно няма): до средата на празното, за да е
+        отвор и ако стената се окаже по-дебела."""
+        depth = wall[0] + min(0.5 * wall[1], max(wall[0], 2.0))
+        f = self.add(m, s, None)
+        f["depth"] = D.add_dim(self.d, "t", depth, "Отвор през стената", "Отворът минава през цялата стена", "",
+                               show={"feature": f["id"]})  # fmt: skip
+        self.d["dims"][f["depth"]] |= {"hidden": True, "optional": True}
+        self.model.cut(m["axis"], m["sign"], mask, depth)
+
     def windows(self, m: dict) -> None:
         """Прозорец в стената на кутия: през него мрежата вижда съвсем малко по-далеч (стъпало от 1-2%), но с рязък
         ръб, а зад стената формата е празна."""
@@ -1508,10 +1560,29 @@ class Reader:
                 continue
             mask = self.model.raster(axis, [polygon_of(s).exterior.coords])
             wall = self.model.wall(axis, sign, mask)
-            if wall is None or wall > 0.25 * T:
+            if wall is None or wall[0] > 0.25 * T:
                 continue
-            self.add(m, s, wall + 0.5)
-            self.model.cut(axis, sign, mask, wall + 0.5)
+            self.window(m, s, mask, wall)
+
+    def with_edges(self, axis: str, mask: np.ndarray) -> np.ndarray:
+        """Очертанието отстрани с тънките ивици по края, които то би отрязало, а отгоре там се вижда материал до същата
+        височина: по-далечната част (ребро зад стена) на снимката отстрани изглежда по-тясна."""
+        top = self.maps.get("top")
+        if top is None or axis == "z":
+            return mask
+        n, high = mask.shape
+        heights = resized(np.where(top["M"], top["Z"], 0), (self.model.n["x"], self.model.n["y"]))
+        heights = heights if axis == "y" else heights.T  # [мястото по общата ос, навътре]
+        parts, k = ndimage.label(self.model.shadow(axis) & ~mask)
+        out = mask.copy()
+        for i, box in enumerate(ndimage.find_objects(parts), start=1):
+            a, z = box
+            if a.stop - a.start > EDGE_STRIP * n or (a.start > 0 and a.stop < n):
+                continue
+            seen = np.percentile(heights[a], 98, axis=1) / top["T"] * high  # най-високото отгоре на всяко място
+            if np.median(seen) >= z.stop - 0.06 * high:
+                out |= parts == i
+        return out
 
     def explained(self, axis: str, view: str) -> bool:
         """Очертанието отстрани вече следва от другите: разликата е само по ръба. Свободната крива е по-неточна от
@@ -1519,7 +1590,7 @@ class Reader:
         outer = self.views[view]["outer"]
         slack = 2.0 if self.d["views"].get(view, {}).get("curve") else 1.0
         # Очертанието само маха: сянката, влязла в него между ребрата, не е причина да остане.
-        diff = self.model.shadow(axis) & ~self.model.raster(axis, [outer])
+        diff = self.model.shadow(axis) & ~self.with_edges(axis, self.model.raster(axis, [outer]))
         gap = 2 * float(ndimage.distance_transform_edt(np.pad(diff, 1)).max()) * self.model.h
         self.gaps[axis] = round(gap, 2)
         return gap <= slack * max(EXPLAINED * max(self.model.size.values()), 1.0)
@@ -1575,6 +1646,7 @@ class Reader:
         return best[1]
 
 
+EDGE_STRIP = 0.07  # ивица по края, по-тясна от толкова (дял от размера): перспективата отстрани, ако отгоре е материал
 WINDOW = 0.012
 EXPLAINED = 0.022  # разликата е по-тънка от толкова (дял от най-големия размер)
 
@@ -1759,7 +1831,7 @@ def better_views(views: dict, maps: dict) -> dict:
         cs = corners(np.asarray(outer), U, V)
         poly = Polygon(outer).buffer(0)
         far = [1 - iou(poly, q) for q in seen.get(view, [])]
-        return (FREE if cs is None else len(cs) + sum(1 for c in cs if c[2] > 0)) + 150 * float(np.mean(far or [0]))
+        return (FREE if cs is None else len(cs) + 0.1 * sum(1 for c in cs if c[2] > 0)) + 150 * float(np.mean(far or [0]))
 
     seen: dict[str, list] = {}
     for m in maps.values():

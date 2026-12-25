@@ -695,11 +695,17 @@ def describe(d: dict) -> list[dict]:
         through = (f["t"] in ("hole", "rect", "slot") and f.get("depth") is None and not f.get("open")
                    and not f.get("keep"))  # fmt: skip
         out.append({"id": f["id"], "view": f.get("view"), "kind": f["t"],
-                    "text": label(d, f) + where + (" (проходен)" if through else "")})  # fmt: skip
+                    "text": label(d, f) + where + (" (проходен)" if through else through_wall(d, f))})  # fmt: skip
     return out
 
 
 # --- Въпросите -----------------------------------------------------------------------------------------------------
+
+
+def through_wall(d: dict, f: dict) -> str:
+    """Отвор само през стената до празното зад нея (levels.py window): дълбочината му не се пита."""
+    dim = d["dims"].get(f["depth"]) if isinstance(f.get("depth"), str) else None
+    return " (през стената)" if dim and dim.get("hidden") else ""
 
 
 def used_dims(d: dict) -> list[str]:

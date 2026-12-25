@@ -276,3 +276,41 @@ def test_a_thin_end_wall_stays():
     m["Z"] = np.where((np.arange(100) >= 30) & (np.arange(100) < 70), 5.0, 22.0) * np.ones((140, 1))
     got = LV.opened(m, 5.0, s)
     assert set(got["touch"]) == {"u-", "u+"} and got["w"] == 70.0 and got["h"] == 20.0
+
+
+@pytest.mark.parametrize("dip, count", [(0.4, 4), (0, 3)])
+def test_the_fourth_mounting_hole(dip, count):
+    """Три еднакви отвора в ъглите и слабо вдлъбване в четвъртия: отворите са четири. Без вдлъбване остават три."""
+    L, W, H = 70.0, 50.0, 12.0
+    at = [(10, 10), (60, 10), (10, 40)]
+    parts = [(box(0, 0, L, W), H)] + [(Point(p).buffer(3, 24), 0.0) for p in at]
+    if dip:
+        parts.append((Point(60, 40).buffer(3, 24), H - dip))
+    d = design_of(steps(*parts), L, W, H, None, None)
+    holes = [f for f in d["features"] if f["t"] == "hole"]
+    assert len(holes) == count
+    if dip:
+        spots = [D.feature_place(d, f) for f in holes]
+        assert any(math.hypot(p["u"] - 60, p["v"] - 40) < 1.5 for p in spots)
+        assert len({round(D.value(d, f["d"]), 1) for f in holes}) == 1
+
+
+def test_a_hole_through_a_wall_asks_for_no_depth():
+    """Прозорец в стената на кутия няма дъно: дълбочина не се пита, а отворът стига до празното зад стената."""
+    L, W, H = 80.0, 50.0, 30.0
+    views = {"top": rect_view(L, W), "side": rect_view(L, H), "end": rect_view(W, H)}
+    d = AS.assemble(views, L, W, H)
+    r = LV.Reader(d, {}, views)
+    r.model.cut("z", 1, r.model.raster("z", [box(3, 3, L - 3, W - 3).exterior.coords]), H - 3)
+    spot = {"t": "hole", "u": 30.0, "v": 15.0, "d": 8.0, "touch": [], "score": 1.0}
+    mask = r.model.raster("y", [LV.polygon_of(spot).exterior.coords])
+    wall = r.model.wall("y", -1, mask)
+    assert wall[0] == pytest.approx(3, abs=0.6) and wall[1] == pytest.approx(W - 6, abs=1.0)
+    m = {"axis": "y", "sign": -1, "face": "front", "view": "side", "U": L, "V": H, "T": W}
+    before = {q["id"] for q in D.questions(d)}
+    r.window(m, spot, mask, wall)
+    f = d["features"][-1]
+    assert 3 < D.value(d, f["depth"]) < W - 3
+    asked = {q["id"] for q in D.questions(d)} - before
+    assert f["depth"] not in asked and f["d"] in asked
+    assert next(i for i in D.describe(d) if i["id"] == f["id"])["text"].endswith("(през стената)")
