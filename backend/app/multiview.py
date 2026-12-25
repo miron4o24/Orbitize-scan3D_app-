@@ -18,6 +18,7 @@ import numpy as np
 DIR = Path(os.environ.get("DA3_DIR") or Path(__file__).resolve().parent.parent / "tools" / "da3")
 CODE, CONFIG, WEIGHTS = DIR / "src", DIR / "model" / "config.json", DIR / "model" / "model.safetensors"
 GROUP = 17  # кадъра наведнъж: 46 s и 4,7 GB на сървъра; времето расте с квадрата им
+FEWEST = 5  # при недостиг на памет - наполовина, но поне толкова: пак по-точно от кадър по кадър
 SIDE = 504  # страната на преснимания кадър (кратно на 14); на толкова е обучена
 FILL = 0.88  # дял от нея, запълнен от предмета
 MEAN, STD = np.array([0.485, 0.456, 0.406], np.float32), np.array([0.229, 0.224, 0.225], np.float32)
@@ -27,9 +28,9 @@ def ready() -> bool:
     return CONFIG.exists() and WEIGHTS.exists() and (CODE / "depth_anything_3" / "model" / "da3.py").exists()
 
 
-def groups(n: int) -> list[np.ndarray]:
-    """Кадрите на групи до GROUP, през равно: всяка група обикаля целия предмет."""
-    parts = max(1, -(-n // GROUP))
+def groups(n: int, most: int = GROUP) -> list[np.ndarray]:
+    """Кадрите на групи до most, през равно: всяка група обикаля целия предмет."""
+    parts = max(1, -(-n // most))
     return [np.arange(k, n, parts) for k in range(parts)]
 
 
@@ -105,14 +106,15 @@ def network():
     return net.eval()
 
 
-def disparities(load, boxes: list, crops: list, R, t, K) -> list[np.ndarray]:
+def disparities(load, boxes: list, crops: list, R, t, K, most: int = GROUP) -> list[np.ndarray]:
     """Обратната дълбочина (до мащаб) на всеки кадър върху пикселите на crops[i]. load(i): кадърът (h, w, 3).
-    boxes: кутията на самия предмет в кадъра (без полето на crops). R, t: свят -> камера; K: (n, 4) fx fy cx cy."""
+    boxes: кутията на самия предмет в кадъра (без полето на crops). R, t: свят -> камера; K: (n, 4) fx fy cx cy.
+    most: кадрите в група."""
     import torch
 
     torch.set_num_threads(max(1, (os.cpu_count() or 2) // 2))  # по една на ядро
     net, out = network(), [None] * len(boxes)
-    for group in groups(len(boxes)):
+    for group in groups(len(boxes), most):
         shots, Rs, Cs, Ks, cams = [], [], [], [], []
         for i in group:
             k = np.array([[K[i][0], 0, K[i][2]], [0, K[i][1], K[i][3]], [0, 0, 1.0]])

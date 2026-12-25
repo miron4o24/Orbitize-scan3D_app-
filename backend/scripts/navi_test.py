@@ -3,10 +3,11 @@ https://navidataset.github.io): истинска ръка, маса, светл�
 video_test.py. Пуска целия път на приложението (app/ai.py) върху видеото и сравнява модела с точната форма, със същите
 мерки. Нищо в приложението и в data не се променя.
 
-python navi_test.py <папка на набора> <папка за пробата> <предмет>/<сцена>...
+python navi_test.py <папка на набора> <папка за пробата> <предмет>/<сцена>... (rate:<проба>: само сравнението)
 """
 
 import json
+import math
 import re
 import shutil
 import subprocess
@@ -64,16 +65,52 @@ def upright(scan: trimesh.Trimesh, up: np.ndarray) -> np.ndarray:
     return N
 
 
-def onto(M: np.ndarray, mesh: trimesh.Trimesh, truth: tuple) -> np.ndarray:
-    """VT.settle наобратно: всяка точка от точната форма към модела. Така и модел с парче от масата се подравнява."""
-    P0, _ = VT.samples(mesh, 300_000)
-    T = truth[0][:: max(1, len(truth[0]) // 30_000)]
-    T = T[T[:, 2] > 3]
-    for _ in range(40):
-        d, i = cKDTree(VT.moved(M, P0)).query(T, workers=-1)
-        ok = d <= np.quantile(d, 0.85)
-        M = VT.similarity(P0[i[ok]], T[ok])
-    return M
+def icp(M: np.ndarray, X: np.ndarray, T: np.ndarray, steps: int) -> tuple[np.ndarray, float]:
+    """Точките X на модела върху точната форма T, по най-близките в двете посоки (само в едната мащабът избягва).
+    Връща и колко далеч е моделът от 85% от точната форма."""
+    size = np.cbrt(np.linalg.det(M[:3, :3]))
+    tree = cKDTree(T)
+    for _ in range(steps):
+        Q = VT.moved(M, X)
+        a, i = cKDTree(Q).query(T, workers=-1)
+        b, j = tree.query(Q, workers=-1)
+        p, q = a <= np.quantile(a, 0.85), b <= np.quantile(b, 0.8)  # парче маса или липсващо място не тегли
+        M = VT.similarity(np.r_[X[i[p]], X[q]], np.r_[T[p], T[j[q]]])
+        k = np.cbrt(np.linalg.det(M[:3, :3])) / size
+        if not 0.8 < k < 1.25:
+            break
+    a, _ = cKDTree(VT.moved(M, X)).query(T, workers=-1)
+    return M, float(np.sort(a)[: int(0.85 * len(a))].mean())
+
+
+def base_up(mesh: trimesh.Trimesh) -> np.ndarray:
+    """Нагоре по плоското дъно на готовия модел (записан е в осите на камерите): най-голямата равна стена е долу."""
+    n, w = mesh.face_normals, mesh.area_faces
+    off = (mesh.triangles_center * n).sum(1) / mesh.scale
+    _, i = np.unique(np.round(np.c_[n * 200, off * 500]).astype(int), axis=0, return_inverse=True)
+    i = np.ravel(i)
+    on = i == np.argmax(np.bincount(i, w))
+    return -np.average(n[on], axis=0, weights=w[on])
+
+
+def aligned(mesh: trimesh.Trimesh, truth: tuple) -> np.ndarray:
+    """4 x 4: моделът върху точната форма, без камерите. И двата са изправени: посоката около отвесната ос се търси."""
+    rng = np.random.default_rng(0)
+    X, _ = VT.samples(mesh, 60_000)
+    T = truth[0][truth[0][:, 2] > 3]
+    few_x, few_t = X[rng.permutation(len(X))[:2500]], T[rng.permutation(len(T))[:2500]]
+    cx, ct = few_x.mean(0), few_t.mean(0)
+    s = math.sqrt(((few_t - ct) ** 2).sum() / ((few_x - cx) ** 2).sum())
+    best = None
+    for turn in range(0, 360, 15):
+        c, d = math.cos(math.radians(turn)), math.sin(math.radians(turn))
+        M = np.eye(4)
+        M[:3, :3] = s * np.array([[c, -d, 0], [d, c, 0], [0, 0, 1]])
+        M[:3, 3] = ct - M[:3, :3] @ cx
+        M, far = icp(M, few_x, few_t, 25)
+        if best is None or far < best[1]:
+            best = (M, far)
+    return icp(best[0], X, T[rng.permutation(len(T))[:30_000]], 40)[0]
 
 
 def extra(mesh: trimesh.Trimesh, M: np.ndarray, truth: tuple) -> float:
@@ -130,21 +167,33 @@ def one(data: Path, home: Path, which: str) -> None:
     away = np.median(np.linalg.norm(VT.moved(N @ S, views.centers[ok]) - VT.moved(N, real[ok]), axis=1))
     VT.say(f"{tag}: {spent:.0f} s, {report.get('photos_used')} of {report.get('photos_total')} frames, cameras off by "
            f"{away:.2f}% ({ok.sum()} compared), object {report.get('object_width')} of the frame")  # fmt: skip
-    M = N @ S
-    rows = [("exact scan", exact)]
-    for label in ("fused", "final"):
-        if label not in kept:
-            continue
-        M = onto(M, kept[label], truth)
-        s = VT.score(kept[label], M, truth)
-        VT.say(f"{tag} | {label:6} | off {s['off']:.3f}% | off90 {s['off90']:.2f}% | within0.5 {s['within']:.1%} | "
-               f"turn {s['turn']:.2f} deg | extra {extra(kept[label], M, truth):.1%} | {len(kept[label].faces)} faces")  # fmt: skip
-        rows.append((label, trimesh.Trimesh(VT.moved(M, kept[label].vertices), kept[label].faces, process=False)))
-        kept[label].export(job / f"{label}.ply")
     exact.export(job / "exact.ply")
-    np.savez(job / "align.npz", M=M, N=N)
+    for label in ("fused", "final"):  # преди сравнението: при грешка в него моделът остава
+        if label in kept:
+            kept[label].export(job / f"{label}.ply")
+    rate(job, truth, exact)
+
+
+def rate(job: Path, truth: tuple | None = None, exact: trimesh.Trimesh | None = None) -> None:
+    """Сравнението на записаните модели на пробата с точната форма."""
+    if exact is None:
+        exact = trimesh.load(job / "exact.ply", process=False)
+        truth = VT.samples(exact, 300_000)
+    rows = [("exact scan", exact)]
+    R = np.asarray(P.M.rotation_to(base_up(trimesh.load(job / "final.ply", process=False))))
+    for label in ("fused", "final"):
+        if not (job / f"{label}.ply").exists():
+            continue
+        mesh = trimesh.load(job / f"{label}.ply", process=False)
+        mesh.vertices = mesh.vertices @ R.T
+        M = aligned(mesh, truth)
+        s = VT.score(mesh, M, truth)
+        VT.say(f"{job.name} | {label:6} | off {s['off']:.3f}% | off90 {s['off90']:.2f}% | within0.5 {s['within']:.1%} | "
+               f"turn {s['turn']:.2f} deg | extra {extra(mesh, M, truth):.1%} | {len(mesh.faces)} faces")  # fmt: skip
+        rows.append((label, trimesh.Trimesh(VT.moved(M, mesh.vertices), mesh.faces, process=False)))
+        np.savez(job / f"align_{label}.npz", M=M)
     VT.sheet(rows, job / "sheet.png")
-    strip(job, views.names)
+    strip(job, sorted(p.name for p in (job / "photos").glob("*.jpg")))
 
 
 def strip(job: Path, names: list[str], n: int = 620) -> None:
@@ -161,6 +210,9 @@ if __name__ == "__main__":
     data, home = (Path(p).resolve() for p in sys.argv[1:3])
     for which in sys.argv[3:]:
         try:
+            if which.startswith("rate:"):  # само сравнението на вече направен модел
+                rate(home / "runs" / which[5:])
+                continue
             one(data, home, which)
         except Exception as e:  # noqa: BLE001 - следващото видео
             traceback.print_exc()

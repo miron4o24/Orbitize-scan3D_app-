@@ -6,7 +6,8 @@
 виждат, виждат повърхността зад нея средно с повече от CARVE_MARGIN. При осредняване малките грешки на кадрите се
 компенсират; като точки, натрупани от 80 кадъра (както беше преди), те даваха груби, раирани повърхности с ръбове и
 кутия излизаше с една трета по-плоска. Работи като собствен процес (стъпка "estimating depth"): python depth.py
-<папка с изображения> <inputs.npz> <out.npz> [<crops.npz>]. inputs.npz: R (n,3,3), t (n,3), K (n,4) fx fy cx cy,
+<папка с изображения> <inputs.npz> <out.npz> [<crops.npz> [light]] (light: с най-малко памет, за втори опит).
+inputs.npz: R (n,3,3), t (n,3), K (n,4) fx fy cx cy,
 names (n,), masks_<i> (uint8, всякакъв размер), refs (m,3) световни точки върху повърхността на предмета,
 ref_weights (m,), probes (k,3) световни точки вътре в обвивката, margin (световни единици), agree (нивото на
 обвивката). out.npz: limit (k,) най-големият дял на обвивката за всяка проба (вижте mesh.visual_hull), fits:
@@ -14,6 +15,7 @@ ref_weights (m,), probes (k,3) световни точки вътре в обв�
 изрязването с дълбочина на всеки кадър за app/fuse.py: disp_<i>, box_<i> (x0, y0, x1, y1), inner_<i>, tone_<i>
 (сивото на изрязването)."""
 
+import gc
 import os
 import sys
 from dataclasses import dataclass
@@ -159,9 +161,9 @@ def predict(sess, image: Image.Image, mask: np.ndarray, R, t, K) -> Frame | None
     return Frame(box, disp, inner, R, t, K, np.asarray(crop.convert("L")), tight)
 
 
-def together(photos: list[Path], masks: list, R, t, K) -> list | None:
+def together(photos: list[Path], masks: list, R, t, K, most: int = MV.GROUP) -> list | None:
     """Изрязванията на всички кадри (None, където няма предмет) с дълбочина от Depth Anything 3, или None: няма го или
-    не е успял (тогава Depth Anything V2, кадър по кадър)."""
+    не е успял (тогава Depth Anything V2, кадър по кадър). most: кадрите наведнъж; при недостиг на памет - по-малко."""
     if not MV.ready() or len(photos) < 3:
         return None
 
@@ -177,17 +179,25 @@ def together(photos: list[Path], masks: list, R, t, K) -> list | None:
         with Image.open(photos[i]) as im:
             return predict(None, im, masks[i], R[i], t[i], K[i])
 
-    try:
-        frames = PAR.each(one, range(len(photos)))
-        on = [i for i, f in enumerate(frames) if f is not None]
-        if len(on) < 3:
-            return None
-        got = MV.disparities(lambda k: load(on[k]), [frames[i].tight for i in on], [frames[i].box for i in on],
-                             [np.asarray(frames[i].R) for i in on], [np.asarray(frames[i].t) for i in on],
-                             [frames[i].K for i in on])  # fmt: skip
-    except Exception as e:  # noqa: BLE001 (без него сканирането продължава с другия модел)
-        print(f"Depth Anything 3 failed ({e!r}): one frame at a time with Depth Anything V2", flush=True)
+    frames = PAR.each(one, range(len(photos)))
+    on = [i for i, f in enumerate(frames) if f is not None]
+    if len(on) < 3:
         return None
+    got = None
+    while got is None:
+        try:
+            got = MV.disparities(lambda k: load(on[k]), [frames[i].tight for i in on], [frames[i].box for i in on],
+                                 [np.asarray(frames[i].R) for i in on], [np.asarray(frames[i].t) for i in on],
+                                 [frames[i].K for i in on], most)  # fmt: skip
+        except Exception as e:  # noqa: BLE001 (без него сканирането продължава с другия модел)
+            less = (most + 1) // 2 if PAR.out_of_memory(e) else 0
+            print(f"Depth Anything 3 failed with {most} frames together ({e!r}): "
+                  + ("again with fewer" if less >= MV.FEWEST else "one frame at a time with Depth Anything V2"), flush=True)  # fmt: skip
+        gc.collect()  # извън except: дотук грешката държеше мрежата и за следващия опит нямаше памет
+        if got is None:
+            if less < MV.FEWEST:
+                return None
+            most = less
     for i, d in zip(on, got):
         frames[i].disp = d
     return frames
@@ -288,13 +298,15 @@ def save_crops(path: Path, seen: dict, prior: bool = False) -> None:
     np.savez(path, **arrays)
 
 
-def main(images: Path, inputs: Path, out: Path, crops: Path | None = None):
+def main(images: Path, inputs: Path, out: Path, crops: Path | None = None, light: bool = False):
     z = np.load(inputs)
     names = [str(n) for n in z["names"]]
     masks = [z[f"masks_{i}"] for i in range(len(names))]
     seen = {} if crops is not None else None
     photos = [images / n for n in names]
-    frames = together(photos, masks, z["R"], z["t"], z["K"])
+    if light:
+        PAR.MODELS = 1
+    frames = together(photos, masks, z["R"], z["t"], z["K"], MV.FEWEST if light else MV.GROUP)
     fits = fit_frames(photos, masks, z["R"], z["t"], z["K"], z["refs"], z["ref_weights"], seen, frames)
     if crops is not None:
         save_crops(crops, seen, frames is not None)
@@ -305,4 +317,4 @@ def main(images: Path, inputs: Path, out: Path, crops: Path | None = None):
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3]), Path(sys.argv[4]) if len(sys.argv) > 4 else None)
+    main(*map(Path, sys.argv[1:5]), light="light" in sys.argv[5:])

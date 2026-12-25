@@ -78,6 +78,16 @@ def test_scan_goes_on_without_ai_depth(tmp_path, monkeypatch):
     capped = P.carved_hull(work, tmp_path, views, masks, cloud, carve(21))  # шапка с височина 4 от 20: около 10% от кълбото
     assert 0.85 * ball.volume < capped.volume < 0.92 * ball.volume and capped.bounds[1, 2] < 21.5
     assert log.read_text().rstrip().endswith("of the outline shape: using it")
+    tries = []
+
+    def short_of_memory(step, argv):  # първият опит не се побира: вторият е в нов процес и с по-малко памет
+        tries.append(argv[-1])
+        if argv[-1] != "light":
+            failing_sh(step, argv)
+        carve(21)(step, argv)
+
+    again = P.carved_hull(work, tmp_path, views, masks, cloud, short_of_memory)
+    assert again.volume == pytest.approx(capped.volume) and len(tries) == 2
     halved = P.carved_hull(work, tmp_path, views, masks, cloud, carve(15))  # повече от MAX_CARVE: лошо напасване
     assert halved.volume == pytest.approx(ball.volume)
     assert log.read_text().rstrip().endswith("of the outline shape: not used")

@@ -78,7 +78,7 @@ def test_without_the_new_model_or_when_it_fails_the_old_one_is_used(tmp_path, mo
     monkeypatch.setattr(MV, "ready", lambda: True)
 
     def broken(*a):
-        raise MemoryError("not enough memory")
+        raise ValueError("weights do not fit the code")
 
     monkeypatch.setattr(MV, "disparities", broken)
     assert D.together(photos, [mask] * 3, *cams) is None and "Depth Anything V2" in capsys.readouterr().out
@@ -87,7 +87,7 @@ def test_without_the_new_model_or_when_it_fails_the_old_one_is_used(tmp_path, mo
     masks = [mask, 0 * mask, mask, mask]
     cams = [np.concatenate([c, c[:1]]) for c in cams]
 
-    def fake(load, boxes, crops, R, t, K):
+    def fake(load, boxes, crops, R, t, K, most):
         assert load(0).shape == (150, 200, 3) and boxes[0] == (60, 40, 140, 110)
         return [np.full((c[3] - c[1], c[2] - c[0]), k + 1.0) for k, c in enumerate(crops)]
 
@@ -95,3 +95,37 @@ def test_without_the_new_model_or_when_it_fails_the_old_one_is_used(tmp_path, mo
     got = D.together(photos, masks, *cams)
     assert got[1] is None and [f.disp[0, 0] for f in got if f] == [1, 2, 3]
     assert all(f.disp.shape == f.inner.shape for f in got if f)
+
+
+def test_short_memory_means_fewer_frames_together_before_the_old_model(tmp_path, monkeypatch, capsys):
+    """Дълбочината от 17 кадъра заедно не се побра: опитът с по-малко кадри е без мрежата от първия, а старият модел
+    идва чак когато и най-малката група не се побира."""
+    photo = tmp_path / "0.png"
+    Image.new("RGB", (200, 150), (90, 90, 90)).save(photo)
+    mask = np.zeros((150, 200), np.uint8)
+    mask[40:110, 60:140] = 255
+    cams = (np.tile(np.eye(3), (3, 1, 1)), np.zeros((3, 3)), np.tile([200.0, 200, 100, 75], (3, 1)))
+    alive, before, room = [0], [], [9]
+
+    class Net:
+        def __init__(self):
+            self.me = self  # и да сочи към себе си, както мрежите на torch
+            before.append(alive[0])
+            alive[0] += 1
+
+        def __del__(self):
+            alive[0] -= 1
+
+    def fake(load, boxes, crops, R, t, K, most):
+        net = Net()  # noqa: F841 (държи се от грешката)
+        if most > room[0]:
+            raise RuntimeError("DefaultCPUAllocator: not enough memory: you tried to allocate 339738624 bytes.")
+        return [np.ones((c[3] - c[1], c[2] - c[0])) for c in crops]
+
+    monkeypatch.setattr(MV, "ready", lambda: True)
+    monkeypatch.setattr(MV, "disparities", fake)
+    assert D.together([photo] * 3, [mask] * 3, *cams) is not None
+    assert before == [0, 0] and "again with fewer" in capsys.readouterr().out  # 17, после 9
+    room[0], before[:] = 1, []
+    assert D.together([photo] * 3, [mask] * 3, *cams) is None
+    assert before == [0, 0, 0] and alive == [0] and "Depth Anything V2" in capsys.readouterr().out  # 17, 9, 5

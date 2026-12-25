@@ -524,12 +524,17 @@ def carved_hull(work: Path, dense: Path, views: M.Views, masks: list, cloud: M.C
     np.savez(inputs, R=views.R, t=views.t, K=views.K, names=np.array(views.names), refs=refs, ref_weights=weights,
              probes=probes, margin=D.CARVE_MARGIN * size, agree=M.HULL_AGREE,
              **{f"masks_{i}": m for i, m in enumerate(masks)})  # fmt: skip
-    try:
-        sh("estimating depth", [sys.executable, D.__file__, dense / "images", inputs, out, work / CROPS])
-        with np.load(out) as z:
-            limit, fits, used = z["limit"], int(z["fits"]), bool(z["used"])
-    except (Failed, OSError, ValueError, KeyError) as e:
-        note(work.parent, f"AI depth: failed ({e}); going on with the outline shape")
+    limit = None
+    for light in ([], ["light"]):  # втори опит в нов процес и с по-малко памет: без дълбочина остават само очертанията
+        try:
+            sh("estimating depth", [sys.executable, D.__file__, dense / "images", inputs, out, work / CROPS, *light])
+            with np.load(out) as z:
+                limit, fits, used = z["limit"], int(z["fits"]), bool(z["used"])
+            break
+        except (Failed, OSError, ValueError, KeyError) as e:
+            note(work.parent, f"AI depth: failed ({e}); "
+                 + ("going on with the outline shape" if light else "again with less memory"))  # fmt: skip
+    if limit is None:
         return hull
     ai = M.limited(frac, inside, limit)
     carved = M.hull_mesh(ai, axes, step) if used else None
