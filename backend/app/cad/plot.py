@@ -35,10 +35,10 @@ def figure(page: S.Page):
     from matplotlib.collections import LineCollection, PolyCollection
     from matplotlib.figure import Figure
 
-    fig = Figure(figsize=(S.PAPER[0] / 25.4, S.PAPER[1] / 25.4), facecolor="white")
+    fig = Figure(figsize=(page.paper.size[0] / 25.4, page.paper.size[1] / 25.4), facecolor="white")
     ax = fig.add_axes((0, 0, 1, 1))
-    ax.set_xlim(0, S.PAPER[0])
-    ax.set_ylim(0, S.PAPER[1])
+    ax.set_xlim(0, page.paper.size[0])
+    ax.set_ylim(0, page.paper.size[1])
     ax.axis("off")
     ops = flat(page.ops)
     for z, (name, (mm, dash, color, _, _)) in enumerate(STYLE.items()):

@@ -1,7 +1,8 @@
 """Техническият чертеж на построения детайл по правилата на техническото чертане (БДС EN ISO 128 за линиите, 129-1 за
 размерите, 5455 за мащабите, 5456-2 за изгледите по европейския метод, 7200 за основния надпис): лист A3 с изгледите в
 проекционна връзка и в стандартен мащаб, скритите линии с прекъсната линия, осите, изометрия и всеки размер от
-описанието точно веднъж. Размер, който не е измерен, а оценен от снимките, е със звездичка.
+описанието точно веднъж (A2 или A1, ако са твърде много). Размер, който не е измерен, а оценен от снимките, е със
+звездичка.
 
 Линиите са от самото тяло (lines.py), размерите - от описанието (design.py). Редът: views -> items (кой размер в кой
 изглед) -> page (най-едрият мащаб, при който всичко се събира) -> ops (линии, дъги и надписи в мм на листа), а plot.py
@@ -20,8 +21,6 @@ import numpy as np
 from . import design as D
 from . import lines as LN
 
-PAPER = (420.0, 297.0)  # A3 легнал
-FRAME = (20.0, 10.0, 410.0, 287.0)  # рамката: 20 мм отляво за подвързване
 SCALES = (10.0, 5.0, 2.0, 1.0, 0.5, 0.2, 0.1, 0.05, 0.02)  # БДС EN ISO 5455
 GRID = {"right": (0, 1), "front": (1, 1), "top": (1, 2), "bottom": (1, 0), "left": (2, 1), "back": (3, 1)}  # колона, ред
 CAPTION = {"front": "отпред", "top": "отгоре", "left": "отляво", "right": "отдясно", "bottom": "отдолу", "back": "отзад"}
@@ -33,9 +32,34 @@ ARROW = 2.8
 HEIGHTS = (3.5, 2.5)  # височината на цифрите (БДС EN ISO 3098)
 GAP, EDGE = 8.0, 4.0  # между изгледите и до рамката
 CAPTION_H = 6.0
-BLOCK = (230.0, 10.0, 410.0, 46.0)  # основният надпис, 180 мм
+BLOCK = (180.0, 36.0)  # основният надпис, долу вдясно
 EM = 1 / 0.729  # DejaVu Sans: шрифтът е толкова пъти по-висок от главните си букви
 DEPTH = "↧"  # дълбочина (БДС EN ISO 129-1)
+
+
+@dataclass(frozen=True)
+class Paper:
+    """Легнал лист (БДС EN ISO 5457): рамката е с 20 мм отляво за подвързване."""
+
+    name: str
+    size: tuple[float, float]
+
+    @property
+    def frame(self) -> tuple[float, float, float, float]:
+        return 20.0, 10.0, self.size[0] - 10, self.size[1] - 10
+
+    @property
+    def block(self) -> tuple[float, float, float, float]:
+        x1, y0 = self.frame[2], self.frame[1]
+        return x1 - BLOCK[0], y0, x1, y0 + BLOCK[1]
+
+    @property
+    def room(self) -> tuple[float, float, float, float]:
+        x0, y0, x1, y1 = self.frame
+        return x0 + EDGE, y0 + EDGE, x1 - EDGE, y1 - EDGE
+
+
+PAPERS = (Paper("A3", (420.0, 297.0)), Paper("A2", (594.0, 420.0)), Paper("A1", (841.0, 594.0)))  # първият, на който се събира
 
 
 @lru_cache(maxsize=1)
@@ -338,10 +362,15 @@ class Items:
         """Оста на отвора в изгледите, в които се вижда отстрани."""
         d = self.d
         T = D.total(d, f["axis"])
-        deep = D.value(d, f["depth"]) if f.get("depth") else T
+        if f.get("keep"):  # издатина: от основата ѝ до върха
+            low = [D.depth_of(d, g) for g in self.feats if f["id"] in (g.get("islands") or [])]
+            top, deep = D.depth_of(d, f), max([x for x in low if x is not None], default=T)
+        else:
+            base = D.base_of(d, f)
+            top, deep = (D.depth_of(d, base) or 0.0) if base else 0.0, D.depth_of(d, f) if f.get("depth") else T
         p = D.feature_place(d, f)
         at = dict(zip(D.plane_axes(f["axis"]), (p["u"], p["v"])))
-        ends = (T - deep, T) if f.get("side", "+") == "+" else (0.0, deep)
+        ends = (T - deep, T - top) if f.get("side", "+") == "+" else (top, deep)
         for v in self.views.values():
             c = v.comp(f["axis"])
             if c is None:
@@ -352,14 +381,17 @@ class Items:
             v.axes.append(((lo, x), (hi, x)) if c[0] == "u" else ((x, lo), (x, hi)))
 
     def step(self, f: dict, i: str, near: dict | None):
-        """Височина на стъпало или издатина: линеен размер в изглед отстрани, от стената до нивото."""
+        """Височина на стъпало или издатина: линеен размер в изглед отстрани, от повърхността, от която се мери."""
         d, axis = self.d, f["axis"]
         T, h = D.total(d, axis), D.value(d, i)
         plus = f.get("side", "+") == "+"
         if f.get("boss") and f.get("outside"):
             ends = (T, T + h) if plus else (-h, 0.0)
         else:
-            ends = (T - h, T) if plus else (0.0, h)
+            base, deep = D.base_of(d, f), D.depth_of(d, f)
+            start = T if f.get("thick") else (D.depth_of(d, base) or 0.0) if base else 0.0
+            a, b = sorted((start, deep))
+            ends = (T - b, T - a) if plus else (a, b)
         order = {"z": ("front", "left", "right"), "x": ("front", "top", "bottom"), "y": ("left", "right", "top", "front")}
         v = next((self.views[n] for n in (*order[axis], *self.views) if n in self.views and self.views[n].comp(axis)), None)
         if v is None:
@@ -611,7 +643,7 @@ def free(x0: float, x1: float, way: str, other: tuple) -> bool:
     return x0 >= b + gap or a >= x1 + gap
 
 
-def fit(views: dict[str, View], s: float, h: float, iso: tuple[float, float], block: tuple) -> dict | None:
+def fit(views: dict[str, View], s: float, h: float, iso: tuple[float, float], paper: Paper, block: tuple) -> dict | None:
     """Местата на изгледите и на изометрията при мащаб s и буквите h; None: не се събират на листа."""
     reach = {n: arrange(v, s, h) for n, v in views.items()}
     cols, rows = {}, {}
@@ -621,7 +653,7 @@ def fit(views: dict[str, View], s: float, h: float, iso: tuple[float, float], bl
         cols[c] = (min(a[0], x0), max(a[1], x1))
         a = rows.get(r, (math.inf, -math.inf))
         rows[r] = (min(a[0], y0), max(a[1], y1 + CAPTION_H))
-    X0, Y0, X1, Y1 = FRAME[0] + EDGE, FRAME[1] + EDGE, FRAME[2] - EDGE, FRAME[3] - EDGE
+    X0, Y0, X1, Y1 = paper.room
     left_x = X1 - X0 - sum(b - a for a, b in cols.values()) - GAP * (len(cols) - 1)
     left_y = Y1 - Y0 - sum(b - a for a, b in rows.values()) - GAP * (len(rows) - 1)
     if left_x < 0 or left_y < 0:
@@ -639,15 +671,15 @@ def fit(views: dict[str, View], s: float, h: float, iso: tuple[float, float], bl
         cells = {n: (at[n][0] + r[0], at[n][1] + r[1], at[n][0] + r[2], at[n][1] + r[3] + CAPTION_H) for n, r in reach.items()}
         if any(clash(c, block) for c in cells.values()):
             continue
-        spot = iso_spot(cells, iso, s, block)
+        spot = iso_spot(cells, iso, s, paper, block)
         if spot:
             return {"s": s, "h": h, "at": at, "cells": cells, "iso": spot}
     return None
 
 
-def iso_spot(cells: dict, size: tuple[float, float], s: float, block: tuple) -> tuple | None:
+def iso_spot(cells: dict, size: tuple[float, float], s: float, paper: Paper, block: tuple) -> tuple | None:
     """Изометрията в най-голямото свободно място: (мащабът ѝ, средата). Не е по-едра от изгледите."""
-    X0, Y0, X1, Y1 = FRAME[0] + EDGE, FRAME[1] + EDGE, FRAME[2] - EDGE, FRAME[3] - EDGE
+    X0, Y0, X1, Y1 = paper.room
     taken = [*cells.values(), block]
     xs = sorted({X0, X1, *(x for c in taken for x in (c[0] - GAP / 2, c[2] + GAP / 2) if X0 < x < X1)})
     ys = sorted({Y0, Y1, *(y for c in taken for y in (c[1] - GAP / 2, c[3] + GAP / 2) if Y0 < y < Y1)})
@@ -675,6 +707,7 @@ class Page:
     ops: list
     title: str
     texts: list  # правоъгълниците на надписите (за проверка, че не се застъпват)
+    paper: Paper = PAPERS[0]
 
 
 def scale_text(s: float) -> str:
@@ -738,10 +771,10 @@ REACH = (5, 7, 10, 14, 19, 25, 32, 42, 55)
 class Busy:
     """Кое на листа е заето: линиите тежат малко, надписите и забранените места - много."""
 
-    def __init__(self):
-        self.n = (int(PAPER[1] / RES), int(PAPER[0] / RES))
+    def __init__(self, paper: Paper):
+        self.n = (int(paper.size[1] / RES), int(paper.size[0] / RES))
         self.map = np.full(self.n, 500.0)
-        x0, y0, x1, y1 = (int(round(x / RES)) for x in FRAME)
+        x0, y0, x1, y1 = (int(round(x / RES)) for x in paper.frame)
         self.map[y0 + 2:y1 - 2, x0 + 2:x1 - 2] = 0
         self.sum = None
 
@@ -808,9 +841,9 @@ def lead(v: View, q: Leader, h: float, busy: Busy) -> tuple[list, tuple, float]:
     return ops, box, cost
 
 
-def title_block(d: dict, title: str, sub: str, s: float, date: str) -> list:
+def title_block(d: dict, title: str, sub: str, s: float, date: str, paper: Paper) -> list:
     """Основният надпис (БДС EN ISO 7200) със знака за първи ъгъл."""
-    x0, y0, x1, y1 = BLOCK
+    x0, y0, x1, y1 = paper.block
     summary = D.summary(d)
     ops = [("poly", "frame", [(x0, y0), (x0, y1), (x1, y1)])]
 
@@ -831,7 +864,7 @@ def title_block(d: dict, title: str, sub: str, s: float, date: str) -> list:
         h -= 0.5
     cell(x0, y1, "Наименование", title, h)
     cell(x1 - 55, y1, "Мащаб", scale_text(s), 5.0)
-    cell(x1 - 28, y1, "Формат", "A3", 5.0)
+    cell(x1 - 28, y1, "Формат", paper.name, 5.0)
     cell(x0, y1 - 14, "Създаден с", "Orbitize", 3.5)
     cell(x0 + 62, y1 - 14, "Чертеж №", sub or "–", 3.5)
     cell(x1 - 55, y1 - 14, "Дата", date, 3.0)
@@ -846,19 +879,26 @@ def title_block(d: dict, title: str, sub: str, s: float, date: str) -> list:
 
 
 def axis_ops(v: View) -> list:
-    """Осите на листа, с по 2,5 мм навън; повторените (отвори в редица) - веднъж."""
-    seen, out = set(), []
+    """Осите на листа, с по 2,5 мм навън. Застъпените по една права (концентрични отвори, отвори един под друг) са една
+    ос: две щрихпунктирни линии една върху друга изглеждат като плътна."""
+    rows: dict[tuple, list] = {}
     for p, q in v.axes:
         a, b = v.px(*p), v.px(*q)
-        n = math.dist(a, b)
-        if n < 1e-6:
-            continue
-        e = (2.5 * (b[0] - a[0]) / n, 2.5 * (b[1] - a[1]) / n)
-        a, b = (a[0] - e[0], a[1] - e[1]), (b[0] + e[0], b[1] + e[1])
-        key = tuple(round(x, 1) for x in (*a, *b))
-        if key not in seen:
-            seen.add(key)
-            out.append(("line", "axis" if n > 9 else "thin", a, b))
+        k = 0 if abs(b[0] - a[0]) >= abs(b[1] - a[1]) else 1  # осите са по листа: хоризонтални и вертикални
+        lo, hi = sorted((a[k], b[k]))
+        if hi - lo > 1e-6:
+            rows.setdefault((k, round(a[1 - k], 1)), []).append((lo - 2.5, hi + 2.5, a[1 - k]))
+    out = []
+    for (k, _), parts in rows.items():
+        merged: list[list] = []
+        for lo, hi, c in sorted(parts):
+            if merged and lo <= merged[-1][1]:
+                merged[-1][1] = max(merged[-1][1], hi)
+            else:
+                merged.append([lo, hi, c])
+        for lo, hi, c in merged:
+            a, b = ((lo, c), (hi, c)) if k == 0 else ((c, lo), (c, hi))
+            out.append(("line", "axis" if hi - lo > 14 else "thin", a, b))
     return out
 
 
@@ -884,17 +924,22 @@ def compose(d: dict, shape, title: str = "Детайл", sub: str = "", date: st
     iso = LN.project(shape, *(LN.UPRIGHT_ISO if d.get("upright") else LN.ISO))
     ib = LN.bounds(iso["seen"])
     size = (ib[2] - ib[0], ib[3] - ib[1])
-    notes = wrap(items.notes, 2.5, BLOCK[2] - BLOCK[0] - 6)
-    block = (BLOCK[0] - 2, BLOCK[1], BLOCK[2], BLOCK[3] + (len(notes) * 4.6 + 4 if notes else 0))
-    got = next((g for s in SCALES for h in HEIGHTS if (g := fit(views, s, h, size, block))), None)
-    if got is None:
-        raise ValueError("the drawing does not fit on the sheet")
+    notes = wrap(items.notes, 2.5, BLOCK[0] - 6)
+    above = len(notes) * 4.6 + 4 if notes else 0  # бележките са над основния надпис
+    for paper in PAPERS:
+        x0, y0, x1, y1 = paper.block
+        block = (x0 - 2, y0, x1, y1 + above)
+        got = next((g for s in SCALES for h in HEIGHTS if (g := fit(views, s, h, size, paper, block))), None)
+        if got:
+            break
+    else:
+        raise ValueError("the drawing does not fit on any sheet")
     s, h = got["s"], got["h"]
-    ops, texts, busy = [], [], Busy()
+    ops, texts, busy = [], [], Busy(paper)
     busy.box(block, 500.0)
-    x0, y0, x1, y1 = FRAME
+    x0, y0, x1, y1 = paper.frame
     ops.append(("poly", "frame", [(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)]))
-    ops.append(("poly", "thin", [(0, 0), (PAPER[0], 0), PAPER, (0, PAPER[1]), (0, 0)]))
+    ops.append(("poly", "thin", [(0, 0), (paper.size[0], 0), paper.size, (0, paper.size[1]), (0, 0)]))
     for n, v in views.items():
         v.at, v.s = got["at"][n], s
         arrange(v, s, h)  # подреждането при избрания мащаб (последното пробвано може да е друго)
@@ -934,9 +979,9 @@ def compose(d: dict, shape, title: str = "Детайл", sub: str = "", date: st
         busy.box(box)
         texts.append((q.text, box))
     for k, line in enumerate(reversed(notes)):
-        ops.append(("text", "text", (BLOCK[0] + 1.5, BLOCK[3] + 3 + k * 4.6), line, 2.5, "left", 0, None))
-    ops += title_block(d, title, sub, s, date or time.strftime("%d.%m.%Y"))
-    return Page(s, h, ops, title, texts)
+        ops.append(("text", "text", (paper.block[0] + 1.5, paper.block[3] + 3 + k * 4.6), line, 2.5, "left", 0, None))
+    ops += title_block(d, title, sub, s, date or time.strftime("%d.%m.%Y"), paper)
+    return Page(s, h, ops, title, texts, paper)
 
 
 # --- Отделен процес ----------------------------------------------------------------------------------------------------

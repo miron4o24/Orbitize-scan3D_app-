@@ -736,6 +736,14 @@ def add_scan(job_id: str, user_id: str, title: str = ""):
         c.execute(sa.insert(db.scans).values(job_id=job_id, user_id=user_id, title=title[:100], created=int(time.time())))
 
 
+def scan_title(job_id: str) -> str:
+    """Името на сканирането в профила; празно, ако няма база или сканирането е без профил."""
+    if db.engine() is None:
+        return ""
+    with db.engine().connect() as c:
+        return c.scalar(sa.select(db.scans.c.title).where(db.scans.c.job_id == job_id)) or ""
+
+
 def forget_scan(job_id: str):
     if db.engine() is not None:
         with db.engine().begin() as c:

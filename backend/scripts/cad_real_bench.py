@@ -1,8 +1,10 @@
 """Проба на инженерния режим върху истински снимки на истински детайли с точен CAD модел: T-LESS (30 електрически
 детайла, CC BY 4.0, Hodan и др., WACV 2017, http://cmp.felk.cvut.cz/t-less). За всеки детайл се взимат само шестте
 снимки, гледани най-точно откъм страните му, и се завъртат така, сякаш телефонът е успоредно на масата, но малко
-встрани (както се получава и с истински телефон). После: истинското четене и строене на приложението
-(app/cad/service.py) с измерени само трите общи размера и сравнение с точния модел.
+встрани (както се получава и с истински телефон). Снимани са на черно, където тъмна главичка на винт изглежда като
+отвор до масата: детайлът се изрязва по точния модел и се слага на маса (дърво, подложка или бяло бюро) с мека сянка.
+После: истинското четене и строене на приложението (app/cad/service.py) с измерени само трите общи размера и сравнение
+с точния модел.
 
 python cad_real_bench.py <папка> fetch [номер...]   (от целия архив се теглят само нужните снимки)
 python cad_real_bench.py <папка> run [номер...]
@@ -142,6 +144,7 @@ def fetch(home: Path, number: int) -> str:
         d = f"{number:02d}"
         cams = poses(z.read(f"{d}/info.yml").decode(), z.read(f"{d}/gt.yml").decode())
         off = {}
+        (job / "raw").mkdir(exist_ok=True)
         for name in SHOTS:
             want = np.diag([1.0, -1, -1]) @ MOVE[name] @ A  # модел -> камерата на телефон, успореден на масата
             i = max(cams, key=lambda k: float(cams[k][1][2] @ want[2]))
@@ -159,6 +162,8 @@ def fetch(home: Path, number: int) -> str:
             M /= M[2, 2]
             im = Image.open(io.BytesIO(z.read(f"{d}/rgb/{i:04d}.jpg"))).convert("RGB")
             im = im.transform(SIZE, Image.Transform.PERSPECTIVE, M.ravel()[:8].tolist(), Image.Resampling.BICUBIC)
+            im.save(job / "raw" / f"{name}.jpg", quality=95)
+            im = on_table(im, V @ want.T + fix @ t, np.asarray(mesh.faces), f, number)
             im.save(job / "photos" / f"{name}.jpg", quality=95, exif=exif(f35))
     truth = trimesh.Trimesh(V @ A.T, mesh.faces, process=True)
     truth.apply_translation(-truth.bounds[0])
@@ -167,21 +172,66 @@ def fetch(home: Path, number: int) -> str:
     return f"{job.name}: {np.round(truth.extents, 1).tolist()} mm, camera off by {off} deg"
 
 
+def ground(kind: int, X: np.ndarray, Y: np.ndarray, rng) -> np.ndarray:
+    """Цветът на масата в точките X, Y (мм): 0 дърво, 1 сива подложка, 2 бяло бюро, 3 тъмно дърво."""
+    grain = np.sin(Y / 1.3 + np.sin(X / 19.0) * 3) * 9 + np.sin(Y / 0.37 + X / 60) * 4 + np.sin(Y / 23.0 + X / 90.0) * 8
+    if kind in (0, 3):
+        base = np.array([172, 130, 92.0]) if kind == 0 else np.array([96, 64, 44.0])
+        out = base + grain[..., None] * np.array([1.0, 0.85, 0.7]) * (1.0 if kind == 0 else 0.6)
+    elif kind == 1:
+        weave = np.sin(X * 4.2) * np.sin(Y * 4.2) * 7
+        out = np.array([112, 116, 122.0]) + weave[..., None]
+    else:
+        out = np.array([214, 212, 206.0]) + 0 * X[..., None]
+    return out + rng.normal(0, 2.5, X.shape)[..., None]
+
+
+def on_table(raw: Image.Image, C: np.ndarray, F: np.ndarray, f: float, number: int) -> Image.Image:
+    """Снимката на черен фон (C: върховете пред камерата, мм) с маса под детайла: изрязан е по проекцията на точния
+    модел, а по ръба (до 6 пиксела грешка на позата) - по яркостта. През отворите се вижда масата."""
+    import video_test as VT
+    from scipy import ndimage
+
+    W, H = SIZE
+    face = VT.raster(np.stack([W / 2 + f * C[:, 0] / C[:, 2], H / 2 + f * C[:, 1] / C[:, 2], C[:, 2]], -1), F, W, H,
+                     cull=False)[0]  # fmt: skip
+    M = ndimage.binary_closing(np.pad(face >= 0, 8), iterations=2)[8:-8, 8:-8]
+    im = np.asarray(raw, np.float32)
+    light = im.max(2)
+    core = ndimage.binary_erosion(M, iterations=7)
+    rim = core & ~ndimage.binary_erosion(core, iterations=8)
+    level = 0.45 * float(np.median(light[rim if rim.any() else M]))
+    alpha = core | (ndimage.binary_dilation(M, iterations=6) & (light > max(level, 14)))
+    alpha = ndimage.binary_opening(ndimage.binary_closing(alpha, iterations=2), iterations=2) | core
+    a = ndimage.gaussian_filter(alpha.astype(np.float32), 1.0)[..., None]
+    rng = np.random.default_rng(number)
+    yy, xx = np.mgrid[0:H, 0:W]
+    far = float(np.percentile(C[:, 2], 99.5))  # масата е под детайла
+    bg = ground(number % 4, (xx - W / 2) * far / f, (yy - H / 2) * far / f, rng)
+    high = max(6.0, float(np.ptp(C[:, 2])) * f / far)  # височината на детайла в пиксели: колко се простира сянката
+    soft = ndimage.gaussian_filter(np.roll(alpha, (int(0.10 * high), int(-0.14 * high)), (0, 1)).astype(np.float32), 0.16 * high)
+    near = ndimage.gaussian_filter(alpha.astype(np.float32), 9)
+    bg *= (1 - 0.42 * soft - 0.30 * near)[..., None]
+    return Image.fromarray(np.clip(a * im + (1 - a) * bg, 0, 255).astype(np.uint8))
+
+
 # --- Четене, строене, сравнение --------------------------------------------------------------------------------------
 
 
 def solid(mesh, step: float, shape: tuple) -> np.ndarray:
-    """Клетките, заети от детайла: всичко, до което отвън не се стига (моделите на T-LESS не са затворени тела)."""
+    """Клетките на детайла: всичко без видимото празно откъм шестте стени. Моделите на T-LESS не са затворени тела, а
+    скритото отвътре така или иначе не се вижда на снимките."""
     import trimesh
-    from scipy import ndimage
 
-    n = int(min(6e6, 6 * mesh.area / step**2))
+    n = int(min(8e6, 14 * mesh.area / step**2))
     P = trimesh.sample.sample_surface(mesh, max(n, 1000), seed=0)[0]
-    grid = np.zeros(tuple(s + 2 for s in shape), bool)
-    at = np.clip(np.floor(P / step).astype(int) + 1, 0, np.array(grid.shape) - 1)
-    grid[at[:, 0], at[:, 1], at[:, 2]] = True
-    lab, _ = ndimage.label(~grid)
-    return lab != lab[0, 0, 0]
+    skin = np.zeros(tuple(shape), bool)
+    at = np.clip(np.floor(P / step).astype(int), 0, np.array(shape) - 1)
+    skin[at[:, 0], at[:, 1], at[:, 2]] = True
+    full = np.ones(tuple(shape), bool)
+    for ax in range(3):  # до първата повърхност от двете страни е празно
+        full &= np.maximum.accumulate(skin, ax) & np.flip(np.maximum.accumulate(np.flip(skin, ax), ax), ax)
+    return full
 
 
 def compare(got, truth) -> dict:

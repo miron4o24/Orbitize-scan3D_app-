@@ -1414,6 +1414,101 @@ class Reader:
         same.append((depth, dim))
         return dim
 
+    def beside(self) -> None:
+        """Дълбочините - от повърхността до самия елемент, както ги показва дълбокомерът: джобът в плочата от плочата, а
+        не от върха на втулката до него; издатината - колко стърчи; стъпалото - колко е дебела плочата под него."""
+        d = self.d
+        here = {f["id"] for f in d["features"]}
+        made: dict[tuple, str] = {}
+
+        def put(f: dict, own: float, on: str | None, how: str, name: str, ask: str, hint: str) -> None:
+            key = (f["depth"], on, how)
+            if key not in made:
+                was = d["dims"][f["depth"]]
+                made[key] = D.add_dim(d, "t", max(own, 0.2), name, ask, hint, show={"feature": f["id"]})
+                d["dims"][made[key]]["optional"] = was["optional"]
+            f["depth"] = made[key]
+            if on:
+                f["on"] = on
+            if how:
+                f[how] = True
+
+        for face, (axis, side) in D.FACES.items():
+            fs = [f for f in d["features"] if f.get("face") == face and f["id"] in here and f in self.new]
+            T, sign = D.total(d, axis), 1 if side == "+" else -1
+            near = max(SAME * T, 0.4)
+            deep = {f["id"]: D.value(d, f["depth"]) if f.get("depth") else 0.0 for f in fs}  # досега: от стената
+            hidden = {f["id"] for f in fs if f.get("depth") and d["dims"][f["depth"]].get("hidden")}
+            polys = {f["id"]: feature_polygon(d, f) for f in fs if f["t"] != "layer"}
+            layer = next((f for f in fs if f["t"] == "layer"), None)
+            posts = sorted((f for f in fs if f.get("keep") and polys[f["id"]] is not None), key=lambda f: polys[f["id"]].area)
+
+            def land(f: dict):
+                """Най-малката издатина, върху която е елементът, или стъпалото."""
+                p = polys[f["id"]]
+                for g in posts:
+                    q = polys[g["id"]]
+                    if p is not None and g is not f and g["id"] not in (f.get("islands") or []) and q.area > 1.05 * p.area \
+                            and overlap(p, q) > 0.8:  # fmt: skip
+                        return g
+                return layer
+
+            word = {"hole": "отвора", "slot": "канала", "rect": "джоба"}
+            where = "" if face == "top" else f" (откъм {D.face_name(d, face)})"
+            pits = [f for f in fs if not f.get("keep") and f["t"] != "layer"]
+            for f in posts:
+                holder = min((g for g in fs if f["id"] in (g.get("islands") or [])), default=None,
+                             key=lambda g: 1e18 if g["t"] == "layer" else polys[g["id"]].area)  # fmt: skip
+                if holder is None or f["id"] in hidden or not f.get("depth"):
+                    continue
+                on = holder if holder is layer or holder.get("keep") else land(holder)
+                up = (deep[on["id"]] if on else 0.0) - deep[f["id"]]
+                if on and abs(up) <= near and holder is not on:  # издатина в джоб, наравно с повърхността около него
+                    f.pop("depth")
+                    f["on"] = on["id"]
+                elif up > 0:
+                    put(f, up, on["id"], "up", "Колко стърчи издатината",
+                        f"Измерете колко стърчи издатината над повърхността до нея{where}",
+                        "С дълбокомера: рамото е върху издатината, пръчката - до повърхността до нея.")  # fmt: skip
+                else:
+                    put(f, -up, on["id"] if on else None, "", "Върхът на издатината е по-ниско с",
+                        f"Измерете колко по-ниско е върхът на издатината от повърхността около джоба{where}",
+                        "С дълбокомера: рамото е върху ръба на джоба, пръчката - до издатината.")  # fmt: skip
+            for f in pits:
+                on = land(f)
+                own = deep[f["id"]] - (deep[on["id"]] if on else 0.0)
+                if on and f["id"] not in hidden and (not f.get("depth") or own > 0):
+                    f["on"] = on["id"]
+                if f["id"] in hidden or not f.get("depth"):
+                    if f["id"] in hidden:
+                        f.pop("on", None)
+                    continue
+                if own <= 0:
+                    on, own = None, deep[f["id"]]
+                p = polys[f["id"]]
+                wider = p is not None and any(g is not f and g.get("depth") and polys[g["id"]] is not None
+                                              and polys[g["id"]].area > 1.2 * p.area and overlap(p, polys[g["id"]]) > 0.8
+                                              and deep[g["id"]] < deep[f["id"]] - near for g in pits)  # fmt: skip
+                put(f, own, on["id"] if on else None, "", "Дълбочина",
+                    (f"Измерете колко по-ниско е дъното на {word[f['t']]} от повърхността извън по-широкия изрез, в който "
+                     f"е{where}" if wider else f"Измерете дълбочината на {word[f['t']]} от повърхността до него{where}"),
+                    "С дълбокомера: рамото е върху повърхността, пръчката - до дъното.")  # fmt: skip
+            if layer is not None and layer["id"] not in hidden:
+                on = self.model.near(axis, sign)
+                low = (on > 0) & (np.abs(on - (T - deep[layer["id"]])) < near)  # горе е стъпалото
+                flat = self.model.near(axis, -sign) >= T - max(FLUSH * T, 0.4)  # а отдолу е самата стена
+                if low.any() and (low & flat).sum() > 0.6 * low.sum():
+                    thick = T - deep[layer["id"]]
+                    put(layer, thick, None, "thick", "Дебелина на по-ниската част",
+                        f"Измерете колко е дебела по-ниската част{where}",
+                        "С външните челюсти на шублера, в края на детайла.")  # fmt: skip
+                    used = {i for v in d["views"].values() if v and not v.get("off") for p in v["pts"] for i in p[:2]}
+                    same = [s["dim"] for i, s in d["levels"].items() if i in used and s["axis"] == axis
+                            and s["from"] == ("start" if sign > 0 else "end")
+                            and abs(D.value(d, s["dim"]) - thick) <= near]  # fmt: skip
+                    if same:  # същото стъпало вече е ниво в очертанието отстрани: един размер
+                        layer["depth"] = min(same, key=lambda i: abs(D.value(d, i) - thick))
+
     # Всичко.
 
     def run(self) -> dict:
@@ -1464,6 +1559,7 @@ class Reader:
             elif axis in kept:
                 model.replay(None)
         self.complete()
+        self.beside()
         share(d, self.new)
         grouped(d)
         D.unused_cleanup(d)

@@ -485,7 +485,7 @@ export default function Viewer() {
         <Animated.View key={tab} entering={swap} style={s.tab}>
           {tab === 'overview' && (
             <>
-              {report?.cad && !!jobId && done && <CadPanel scanId={id} jobId={jobId} cad={report.cad} stamp={String(report.cad.volume_mm3)} />}
+              {report?.cad && !!jobId && done && <CadPanel scanId={id} jobId={jobId} title={scan?.title ?? ''} cad={report.cad} stamp={String(report.cad.volume_mm3)} />}
 
               <Section label="Реален размер">
                 <Card style={s.list}>

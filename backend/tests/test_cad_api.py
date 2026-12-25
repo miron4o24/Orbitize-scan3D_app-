@@ -117,9 +117,18 @@ def test_read_measure_build_and_download(client):
     assert done["state"] == "done"
     cad = done["report"]["cad"]
     assert cad["size_mm"] == [60.0, 30.0, 8.0]
-    for name in ("part.step", "part.py", "part.stl", "part.glb", "drawing.png"):
+    for name in ("part.step", "part.py", "part.stl", "part.glb", "drawing.png", "drawing.pdf", "drawing.dxf"):
         r = client.get(f"/jobs/{job}/cad/file/{name}")
         assert r.status_code == 200 and len(r.content) > 100
+    # Техническият чертеж е направен веднъж, при първото отваряне, а с ново име на сканирането - наново.
+    from app import jobs
+    from app.cad import service as CAD
+
+    made = jobs.job_dir(job) / "cad" / "out" / "drawing.pdf"
+    first = made.stat().st_mtime_ns
+    assert client.get(f"/jobs/{job}/cad/file/drawing.pdf").content[:5] == b"%PDF-" and made.stat().st_mtime_ns == first
+    CAD.drawing(jobs.job_dir(job), "drawing.pdf", "Капак за проба")
+    assert made.stat().st_mtime_ns > first
     assert b"ISO-10303" in client.get(f"/jobs/{job}/cad/file/part.step").content[:200]
     assert client.get(f"/jobs/{job}/cad/file/../status.json").status_code == 404
     glb = client.get(f"/jobs/{job}/result.glb")  # прегледът в приложението

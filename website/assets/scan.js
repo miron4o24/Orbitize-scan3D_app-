@@ -73,12 +73,13 @@
   // A part from the engineering mode (photos + measurements): its real size is known, and it has CAD files.
   const isCad = () => !!(scan.report && scan.report.ai === "cad");
 
-  // The CAD files of the part (backend /jobs/{id}/cad/file/{name}): STEP for CAD programs, the model's code, the
-  // drawing, and the plain STL in millimetres.
+  // The CAD files of the part (backend /jobs/{id}/cad/file/{name}): STEP for CAD programs, the technical drawing (PDF
+  // to print, DXF for CAD programs), the plain STL in millimetres and the model's code.
   function cadCard() {
     const cad = scan.report.cad || {};
     const FILES = [["part.step", "STEP", "SolidWorks, Fusion, FreeCAD, Onshape"], ["part.stl", "STL", "в мм, за всеки слайсър"],
-      ["drawing.png", "Чертеж", "с размерите"], ["part.py", "Кодът на модела", "CadQuery (Python)"]];
+      ["drawing.pdf", "Чертеж PDF", "за печат, с всички размери"], ["drawing.dxf", "Чертеж DXF", "AutoCAD, LibreCAD: 1:1, на слоеве"],
+      ["part.py", "Кодът на модела", "CadQuery (Python)"]];
     const box = el("div", { class: "formats" });
     for (const [name, label, sub] of FILES) {
       const b = el("button", { class: `btn btn-secondary format-btn ${name === "part.step" ? "rec" : ""}`, type: "button" },
@@ -96,8 +97,22 @@
     const size = (cad.size_mm || []).map((v) => String(Math.round(v * 100) / 100).replace(".", ",")).join(" × ");
     return section("CAD модел 1:1",
       el("p", { class: "small muted" }, `${size ? size + " мм · " : ""}${cad.measured ?? "?"} измерени размера${cad.estimated ? `, ${cad.estimated} по оценка от снимките` : ""}.`),
+      drawing(),
       box,
       (cad.elements || []).length ? el("ul", { class: "small muted", style: "margin:12px 0 0;padding-left:18px" }, cad.elements.map((t) => el("li", {}, t))) : null);
+  }
+
+  // The technical drawing of the part; a click opens it in full size. The server makes it on first view and after a
+  // rename (a few seconds); without it the panel keeps the files.
+  function drawing() {
+    const note = el("p", { class: "small muted" }, "Чертежът се прави…");
+    const box = el("div", { class: "cad-drawing" }, note);
+    api(`/jobs/${id}/cad/file/drawing.png`, { as: "blob" }).then((b) => {
+      const url = URL.createObjectURL(b);
+      note.textContent = "Технически чертеж: отваря се в пълен размер. * е размер, оценен от снимките.";
+      box.prepend(el("a", { href: url, target: "_blank", rel: "noopener" }, el("img", { src: url, alt: "Технически чертеж на детайла" })));
+    }).catch(() => box.remove());
+    return box;
   }
 
   // --- Panel layout: a summary of the numbers that matter, then the rest in four tabs -----------------------------

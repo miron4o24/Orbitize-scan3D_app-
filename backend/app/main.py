@@ -685,15 +685,19 @@ def shelf_build(job_id: str, body: ShelfParams, p: Principal = Depends(A.heavy))
 @app.get("/jobs/{job_id}/cad/file/{name}")
 def cad_file(job_id: str, name: str, p: Principal = Depends(principal)):
     """Файловете на построения детайл: part.step (за CAD програмите), part.py (кодът), part.stl (в мм), part.glb
-    (прегледът) и drawing.png (чертежът)."""
+    (прегледът) и техническият чертеж: drawing.pdf (за печат), drawing.dxf (за CAD програмите), drawing.png (за екрана)."""
     job = cad_job(job_id, p)
     if name not in CAD.FILES:
         raise HTTPException(404, "Няма такъв файл.")
     path = job / "cad" / "out" / name
-    if not path.exists():
+    if not (path.parent / "part.step").exists():
         raise HTTPException(404, "Детайлът още не е построен.")
+    if path.stem == "drawing":  # прави се при първото отваряне, с името на сканирането
+        path = cad_call(CAD.drawing, job, name, A.scan_title(job_id))
+    if not path.exists():
+        raise HTTPException(404, "Няма такъв файл.")
     return Response(path.read_bytes(), media_type=CAD.FILES[name],
-                    headers={"Content-Disposition": f'attachment; filename="part-{job_id[:8]}.{name.split(".")[1]}"'})
+                    headers={"Content-Disposition": f'attachment; filename="{path.stem}-{job_id[:8]}{path.suffix}"'})
 
 
 @app.delete("/jobs/{job_id}")

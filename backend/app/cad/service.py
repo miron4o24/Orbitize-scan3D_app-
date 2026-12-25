@@ -4,7 +4,7 @@ job/photos/top.jpg, front.jpg, back.jpg, right.jpg, left.jpg, bottom.jpg  - сн
                       само отгоре, другите са по желание (колкото повече, толкова по-сигурно)
 job/cad/shots.json  - очертанията на детайла на всяка снимка в пиксели (изрязването се прави веднъж на снимка)
 job/cad/draft.json  - текущото описание (от него са картинките към въпросите и наложените очертания)
-job/cad/out/        - последният построен детайл: part.step, part.py, part.stl, part.glb, drawing.png
+job/cad/out/        - последният построен детайл: part.step, part.py, part.stl, part.glb и чертежът (drawing.*)
 
 Редът: read (без мерки) -> общите размери, всеки с линия върху снимка -> assemble (с тях) -> "Какво виждам" ->
 мерките, по една, с линия върху снимката -> build. Всичко става веднага (секунди), не в опашката на сканиранията.
@@ -36,7 +36,8 @@ from . import render as R
 
 VIEWS = P.NAMES + tuple(P.LEGACY)  # имената на снимките (и от първия вариант: side, end)
 FILES = {"part.step": "model/step", "part.py": "text/x-python; charset=utf-8", "part.stl": "model/stl",
-         "part.glb": "model/gltf-binary", "drawing.png": "image/png"}  # fmt: skip
+         "part.glb": "model/gltf-binary", "drawing.pdf": "application/pdf", "drawing.dxf": "image/vnd.dxf",
+         "drawing.png": "image/png"}  # fmt: skip
 _session = None
 _session_lock = threading.Lock()
 _busy = threading.BoundedSemaphore(2)  # най-много две четения на снимки наведнъж (процесорът е общ със сканиранията)
@@ -1173,7 +1174,6 @@ def build(job: Path, raw: dict) -> dict:
         report = isolated(d, work, adjusted)
         report["relief"] = relief(job, d, work)
         d["dims"] = json.loads((work / "design.json").read_text(encoding="utf-8"))["dims"]  # с намаленото заобляне
-        R.drawing(d).save(work / "drawing.png", optimize=True)
         out = job / "cad" / "out"
         shutil.rmtree(out, ignore_errors=True)
         os.replace(work, out)
@@ -1184,6 +1184,47 @@ def build(job: Path, raw: dict) -> dict:
         solid.apply_scale(100.0 / real)
     return M.report(solid) | {"ai": "cad", "real_mm": round(real, 3), "object": "", "suitable": True,
                               "cad": report}  # fmt: skip
+
+
+SHEET_STYLE = 1  # видът на чертежа (sheet.py): при промяна запазените се правят наново
+SHEET_TIMEOUT_S = 120
+
+
+def drawing(job: Path, name: str, title: str = "") -> Path:
+    """Техническият чертеж на построения детайл (sheet.py: PDF, DXF и PNG наведнъж): прави се при първото отваряне и
+    наново, когато сканирането е преименувано (името е в основния надпис). В отделен процес, както строенето; ако не
+    стане, картинката и PDF файлът са с по-простите изгледи на render.drawing."""
+    out = job / "cad" / "out"
+    title = " ".join(title.split())[:60] or "Детайл"
+    stamp = json.dumps({"title": title, "style": SHEET_STYLE}, ensure_ascii=False)
+    mark = out / "drawing.json"
+    with lock(job):
+        if not (out / "part.step").exists():
+            raise D.DesignError("Детайлът още не е построен.")
+        if (out / name).exists() and mark.exists() and mark.read_text(encoding="utf-8") == stamp:
+            return out / name
+        if not _builds.acquire(timeout=BUILD_WAIT_S):
+            raise D.DesignError("Сървърът строи други детайли в момента. Опитайте след малко.")
+        try:
+            from .. import jobs as J
+
+            r = subprocess.run([sys.executable, "-m", "app.cad.sheet", str(out), title, job.name[:8]],
+                               cwd=Path(__file__).parents[2], capture_output=True, text=True, errors="replace",
+                               timeout=SHEET_TIMEOUT_S, **J.low_priority(True))  # fmt: skip
+            why = r.stderr[-2000:] if r.returncode else ""
+        except subprocess.TimeoutExpired:
+            why = "timeout"
+        finally:
+            _builds.release()
+        if not why:
+            mark.write_text(stamp, encoding="utf-8")
+            return out / name
+        log.warning("cad drawing of %s failed: %s", job.name, why)
+        if name.endswith(".dxf"):
+            raise D.DesignError("Чертежът за този детайл не стана. Изтеглете STEP файла: отваря се в същите програми.")
+        plain = R.drawing(json.loads((out / "design.json").read_text(encoding="utf-8")))
+        plain.save(out / name, **({"optimize": True} if name.endswith(".png") else {"resolution": 200}))
+        return out / name
 
 
 RELIEF = True  # релефът по горното и долното лице (app/cad/relief.py); тестовете с празни снимки го изключват

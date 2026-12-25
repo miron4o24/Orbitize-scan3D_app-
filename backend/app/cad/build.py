@@ -123,6 +123,12 @@ def clean(raw: dict) -> dict:
                 g["at2"] = f["at2"]
             d["features"].append(g)
             continue
+        if f.get("on") is not None:  # повърхността, от която се мери дълбочината (levels.py)
+            if not (isinstance(f["on"], str) and D.DIM_ID.match(f["on"])):
+                raise D.DesignError("Непозната повърхност под елемент.")
+            g["on"] = f["on"]
+            if f.get("up"):
+                g["up"] = True
         if f.get("islands") is not None:  # издатините, около които се маха (levels.py)
             ids = f["islands"]
             if not (isinstance(ids, list) and len(ids) <= 60 and all(isinstance(i, str) and D.DIM_ID.match(i) for i in ids)):
@@ -133,6 +139,8 @@ def clean(raw: dict) -> dict:
                 raise D.DesignError("Непознато стъпало.")
             g["axis"], g["side"] = D.FACES[f["face"]]
             g["face"] = f["face"]
+            if f.get("thick"):
+                g["thick"] = True
             if f.get("view") in D.VIEW_AXES:
                 g["view"] = f["view"]
             d["features"].append(g)
@@ -211,7 +219,22 @@ def clean(raw: dict) -> dict:
                     raise D.DesignError("Непознато положение на отвор.")
                 g["polar"] = {"pcd": pol["pcd"], "a": round(float(pol["a"]) % 360, 3)}
         d["features"].append(g)
+    surfaces(d)
     return d
+
+
+def surfaces(d: dict) -> None:
+    """Проверява повърхностите, от които се мерят дълбочините: стъпало или издатина на същата стена, без кръг."""
+    byid = {f["id"]: f for f in d["features"]}
+    for f in d["features"]:
+        g, seen = f, {f["id"]}
+        while g.get("on"):
+            on = byid.get(g["on"])
+            if on is None or on["id"] in seen or not (on["t"] == "layer" or on.get("keep")) \
+                    or (on["axis"], on["side"]) != (f["axis"], f["side"]):  # fmt: skip
+                raise D.DesignError("Непозната повърхност под елемент.")
+            seen.add(on["id"])
+            g = on
 
 
 def clean_shape(shape, corners) -> tuple[list, list]:
@@ -624,11 +647,11 @@ def code(d: dict) -> str:
         for f in levels:
             if f.get("keep"):
                 continue  # строи се със стъпалото или джоба, в който е
-            keep = "[" + ", ".join(area_expr(byid[i], lv)[:-1] + f", {byid[i].get('depth') or '0.0'})"
+            keep = "[" + ", ".join(area_expr(byid[i], lv)[:-1] + f", {D.depth_expr(d, byid[i]) or '0.0'})"
                                    for i in f.get("islands") or [] if i in byid) + "]"  # fmt: skip
             area = "None" if f["t"] == "layer" else area_expr(f, lv)
             lines.append(f"body = lower(body, '{f['axis']}', '{f['side']}', {axis_total_expr(d, f['axis'])}, "
-                         f"{f.get('depth') or 'None'}, {area}, {keep})  # {_txt(D.label(d, f), 80)}")  # fmt: skip
+                         f"{D.depth_expr(d, f) or 'None'}, {area}, {keep})  # {_txt(D.label(d, f), 80)}")  # fmt: skip
     for title, group in (("Изрези, джобове и канали", cut_feats), ("Отвори", holes)):
         if not group:
             continue
@@ -638,7 +661,7 @@ def code(d: dict) -> str:
             u = pos_expr(f, "u", lv)
             v = pos_expr(f, "v", lv)
             size = axis_total_expr(d, f["axis"])
-            depth = f.get("depth") or "None"
+            depth = D.depth_expr(d, f) or "None"
             if f["t"] == "rect" and f.get("port"):  # стандартен порт: отворът и езичето вътре
                 spec = PT.PORTS[f["port"]]
                 spec = {k: spec[k] for k in ("r", "bottom", "tongue") if k in spec}

@@ -309,8 +309,21 @@ def compare(got: trimesh.Trimesh, truth: trimesh.Trimesh) -> dict:
     return {"iou": round(float(i), 3), "p95": round(float(np.percentile(d, 95)), 2)}
 
 
+def answer(d: dict, f: dict, truth: trimesh.Trimesh) -> float | None:
+    """Отговорът на въпроса за дълбочината на елемента: от повърхността, от която се мери (design.depth_of)."""
+    from app.cad import design as D
+
+    deep, base = depth_of(d, f, truth), D.base_of(d, f)
+    under = depth_of(d, base, truth) if base else 0.0
+    if deep is None or under is None:
+        return None
+    if f.get("thick"):
+        return D.total(d, f["axis"]) - deep
+    return max(under - deep if f.get("up") else deep - under, 0.0)
+
+
 def depth_of(d: dict, f: dict, truth: trimesh.Trimesh) -> float | None:
-    """Дълбочината на елемента, както я показва дълбокомерът: от стената до детайла под него (без издатините)."""
+    """Колко под стената е детайлът в мястото на елемента (без издатините и джобовете в него)."""
     from shapely.geometry import Polygon
 
     from app.cad import design as D
@@ -323,7 +336,8 @@ def depth_of(d: dict, f: dict, truth: trimesh.Trimesh) -> float | None:
         area = Polygon([(0, 0), (size[a], 0), (size[a], size[b]), (0, size[b])])
     else:
         area = LV.feature_polygon(d, f)
-    for i in f.get("islands") or []:
+    on_it = [g["id"] for g in d["features"] if g.get("on") == f["id"] and not (g["t"] == "hole" and not g.get("depth"))]
+    for i in {*(f.get("islands") or []), *on_it}:
         g = next((q for q in d["features"] if q["id"] == i), None)
         q = LV.feature_polygon(d, g) if g else None
         if area is not None and q is not None:
@@ -374,7 +388,7 @@ def measured(d: dict, sizes: list[float], truth: trimesh.Trimesh) -> dict:
         vals[q["id"]] = t if abs(t - v) <= max(1.0, 0.12 * t) else None
     for f in sorted(d["features"], key=lambda f: area(d, f)):  # общ размер: мери се на най-голямото
         if isinstance(f.get("depth"), str) and f["depth"] in vals and not f.get("kind"):
-            got = depth_of(d, f, truth)
+            got = answer(d, f, truth)
             if got is not None:
                 vals[f["depth"]] = got
     return D.set_values(d, vals)

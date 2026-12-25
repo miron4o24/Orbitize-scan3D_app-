@@ -89,6 +89,20 @@ def clean(seen: list, hidden: list, tol: float) -> tuple[list, list]:
     return seen, hidden
 
 
+CROWD = 30  # скрити линии в изглед: при повече остават само дългите, иначе зъбите на колело са плътна пунктирана мрежа
+SHORT = 0.25  # толкова (дял от изгледа) е дълга
+
+
+def calm(hidden: list, seen: list) -> list:
+    """Скритите линии на изгледа; ако са прекалено много - само дългите (дребното се вижда в другите изгледи)."""
+    if len(hidden) <= CROWD:
+        return hidden
+    x0, y0, x1, y1 = bounds(seen + hidden)
+    least = SHORT * min(x1 - x0, y1 - y0)
+    long = [p for p in hidden if np.ptp(points(p), 0).max() >= least]
+    return long if len(long) <= CROWD else []
+
+
 def project(shape, normal: tuple, right: tuple) -> dict[str, list]:
     """Линиите на изгледа: {"seen" (видимите), "hidden" (скритите), "soft" (границите на заобленията)}."""
     import cadquery as cq
@@ -117,7 +131,7 @@ def project(shape, normal: tuple, right: tuple) -> dict[str, list]:
 
     seen, hidden = clean(lines(got.VCompound(), got.OutLineVCompound()), lines(got.HCompound(), got.OutLineHCompound()),
                          tol)  # fmt: skip
-    return {"seen": seen, "hidden": hidden, "soft": lines(got.Rg1LineVCompound())}
+    return {"seen": seen, "hidden": calm(hidden, seen), "soft": lines(got.Rg1LineVCompound())}
 
 
 def bounds(lines: list) -> tuple[float, float, float, float]:

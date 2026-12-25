@@ -3,6 +3,7 @@
 - question: това, което трябва да се измери (размерна линия, отвор, заоблен ъгъл) в оранжево, нарисувано върху
   снимката на човека, ако изгледът има снимка, иначе върху чертеж на изгледа; overall: общите размери върху снимките,
   преди да има описание;
+  дълбочина - с разрез под снимката: между кои две повърхности се мери;
 - overlay: очертанието от описанието върху снимката (екранът "Какво виждам");
 - drawing: чертеж с изгледите и всички размери (оценените със звездичка)."""
 
@@ -10,7 +11,8 @@ import math
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageEnhance, ImageFont
-from shapely.geometry import Polygon
+from shapely import affinity
+from shapely.geometry import LineString, MultiLineString, Polygon
 from shapely.geometry import box as rectangle
 from shapely.ops import unary_union
 
@@ -106,11 +108,12 @@ def stepped_outline(d: dict, view: str, pts: np.ndarray) -> np.ndarray:
     return np.asarray(shape.exterior.coords)[:-1]
 
 
-def seen_across(d: dict, axis: str, view: str):
-    """Какво се вижда в `view` от детайла, ако се гледат само очертанието и елементите по `axis` (ос на изгледа)."""
+def removed(d: dict, axis: str) -> tuple:
+    """(очертанието по axis, какво се маха от детайла по нея: [(от коя страна, колко под стената, площ, [(издатина,
+    колко е върхът ѝ под стената)])])."""
     normal = next(k for k, n in VIEW_NORMAL.items() if n == axis and k != "profile")
     T = D.total(d, axis)
-    outline = Polygon(arc_outline(D.outline(d, normal))).buffer(0)
+    outline = Polygon(plain_outline(d, normal)).buffer(0)
     shapes = {f["id"]: (f, Polygon(p).buffer(0)) for f, p in features_in(d, normal, channels=True)}
     whole = outline.buffer(10 * T)
     U, V = view_size(d, normal)
@@ -126,16 +129,31 @@ def seen_across(d: dict, axis: str, view: str):
         more += [rectangle(x0, y0, x1, V + T)] if "v+" in over else []
         return unary_union([poly, *more])
 
-    cuts = []  # (от коя страна, дълбочина, площ, [(площ, колко е върхът под стената)])
+    cuts = []
     for f in d["features"]:
         if f.get("axis") != axis or f.get("keep") or f.get("boss") or not D.present(d, f):
             continue
         if f["t"] != "layer" and f["id"] not in shapes:
             continue
-        deep = D.value(d, f["depth"]) if f.get("depth") else T + 1
-        tops = [(shapes[i][1], D.value(d, shapes[i][0]["depth"]) if shapes[i][0].get("depth") else 0.0)
-                for i in f.get("islands") or [] if i in shapes]  # fmt: skip
+        deep = D.depth_of(d, f) if f.get("depth") else T + 1
+        tops = [(shapes[i][1], D.depth_of(d, shapes[i][0])) for i in f.get("islands") or [] if i in shapes]
         cuts.append((f.get("side", "+"), deep, area(f, shapes.get(f["id"], (None, None))[1]), tops))
+    return outline, cuts
+
+
+def plain_outline(d: dict, view: str) -> np.ndarray:
+    """Очертанието на изгледа, както е в описанието (без стъпалата и каналите, които го променят)."""
+    if (d["views"].get(view) or {}).get("round"):
+        U, V = view_size(d, view)
+        t = np.linspace(0, 2 * math.pi, 144, endpoint=False)
+        return np.c_[U / 2 + U / 2 * np.cos(t), V / 2 + V / 2 * np.sin(t)]
+    return arc_outline(D.outline(d, view))
+
+
+def seen_across(d: dict, axis: str, view: str):
+    """Какво се вижда в `view` от детайла, ако се гледат само очертанието и елементите по `axis` (ос на изгледа)."""
+    T = D.total(d, axis)
+    outline, cuts = removed(d, axis)
     at = {0.0, T}
     for side, deep, _, tops in cuts:
         at |= {T - x if side == "+" else x for x in [deep, *(t for _, t in tops)] if 0 < x < T}
@@ -531,6 +549,244 @@ def annotate(sh: Sheet, d: dict, view: str, dim_id: str, text: str, color=ACCENT
     return ""
 
 
+# --- Дълбочина: разрезът ------------------------------------------------------------------------------------------------
+
+
+def section(d: dict, normal: str, at: float):
+    """Сечението на детайла с равнината normal = at (мм) в осите D.plane_axes(normal), без заоблените ръбове."""
+    a, b = D.plane_axes(normal)
+
+    def slab(axis: str, side: str, poly, lo: float, hi: float):
+        """Тялото poly, изтеглено по axis от lo до hi мм под стената, в равнината на разреза."""
+        T = D.total(d, axis)
+        z0, z1 = (T - hi, T - lo) if side == "+" else (lo, hi)
+        if poly.is_empty or axis == normal:
+            return poly if z0 - 1e-6 <= at <= z1 + 1e-6 else Polygon()
+        k = 1 if D.plane_axes(axis)[0] == normal else 0  # по коя ос на poly е правата на разреза
+        far = 1e5
+        line = LineString([(at, -far), (at, far)]) if k else LineString([(-far, at), (far, at)])
+        got = poly.intersection(line)
+        spans = [(g.bounds[k], g.bounds[k + 2]) for g in getattr(got, "geoms", [got]) if g.length > 1e-6]
+        return unary_union([rectangle(z0, lo_, z1, hi_) if axis == a else rectangle(lo_, z0, hi_, z1) for lo_, hi_ in spans])
+
+    body = rectangle(0, 0, D.total(d, a), D.total(d, b))
+    for axis in "xyz":
+        outline, cuts = removed(d, axis)
+        body = body.intersection(slab(axis, "+", outline, 0.0, D.total(d, axis)))
+        for side, deep, where, tops in cuts:
+            gone = slab(axis, side, where, 0.0, deep)
+            if tops:
+                gone = gone.difference(unary_union([slab(axis, side, q, top, deep + 1) for q, top in tops]))
+            body = body.difference(gone)
+    return body.buffer(0)
+
+
+def surface(body, along: int, side: str, s: float) -> float | None:
+    """Най-горната (при side "-" най-долната) точка на сечението на място s; along: по коя ос на сечението е s."""
+    x0, y0, x1, y1 = body.bounds
+    line = LineString([(s, y0 - 1), (s, y1 + 1)]) if along == 0 else LineString([(x0 - 1, s), (x1 + 1, s)])
+    got = body.intersection(line)
+    if got.is_empty:
+        return None
+    k = 1 - along
+    return got.bounds[k + 2] if side == "+" else got.bounds[k]
+
+
+def depth_places(d: dict, f: dict) -> dict | None:
+    """Къде в разрез се вижда дълбочината на елемента: равнината, повърхността на самия елемент и тази, от която се
+    мери. None: не се виждат заедно в нито един от двата разреза през средата му."""
+    axis, side = f["axis"], f.get("side", "+")
+    T, own, base = D.total(d, axis), D.depth_of(d, f), D.base_of(d, f)
+    ref = T if f.get("thick") else (D.depth_of(d, base) or 0.0) if base else 0.0
+    level = lambda under: T - under if side == "+" else under  # noqa: E731
+    plane = D.plane_axes(axis)
+    if f["t"] == "layer":  # през средата на най-голямата издатина: там се вижда и стъпалото около нея
+        view = next(k for k, n in VIEW_NORMAL.items() if n == axis and k != "profile")
+        posts = [Polygon(p) for g, p in features_in(d, view) if g["id"] in (f.get("islands") or [])]
+        mid = max(posts, key=lambda q: q.area).centroid.coords[0] if posts else [D.total(d, k) / 2 for k in plane]
+        half = [D.total(d, k) for k in plane]
+    else:
+        p = D.feature_place(d, f)
+        mid = (p["u"], p["v"])
+        pts = next((q for g, q in features_in(d, {"z": "top", "y": "side", "x": "end"}[axis], channels=True) if g is f), None)
+        if pts is None:
+            return None
+        half = [max(float(np.ptp(pts[:, k])) / 2, 0.1) for k in (0, 1)]
+    best = None
+    for k in (0, 1):  # разрезът върви по plane[k]
+        normal = plane[1 - k]
+        body = section(d, normal, mid[1 - k])
+        if body.is_empty:
+            continue
+        along = D.plane_axes(normal).index(plane[k])
+        S = D.total(d, plane[k])
+        at = (np.arange(400) + 0.5) / 400 * S
+        seen = [surface(body, along, side, s) for s in at]
+        near = max(0.02 * T, 0.05)
+        inside = np.abs(at - mid[k]) < half[k]
+        mine = [s for s, z, i in zip(at, seen, inside) if z is not None and i and abs(z - level(own)) < near]
+        if f.get("thick"):
+            other = mine
+        else:
+            other = [s for s, z, i in zip(at, seen, inside) if z is not None and (f["t"] == "layer" or not i)
+                     and abs(z - level(ref)) < near]  # fmt: skip
+        if not mine or not other:
+            continue
+        if f.get("thick"):  # в края на детайла, където влизат челюстите
+            s0 = s1 = min(mine, key=lambda s: min(s, S - s))
+        else:
+            s0, s1 = min(((p, q) for p in mine for q in other), key=lambda t: (round(abs(t[0] - t[1]), 3), abs(t[0] - mid[k])))
+        cost = abs(s0 - s1) / S - 0.1 * (S / max(D.total(d, plane[1 - k]), 1e-9) > 1)  # при равни - по дългата страна
+        if best is None or cost < best["cost"]:
+            best = {"cost": cost, "normal": normal, "at": mid[1 - k], "body": body, "along": along, "S": S, "side": side,
+                    "mine": level(own), "ref": level(ref), "s_mine": s0, "s_ref": s1, "sizes": (at, seen), "near": near}  # fmt: skip
+    return best
+
+
+def run_of(at: np.ndarray, seen: list, s: float, z: float, near: float) -> tuple[float, float]:
+    """Равното място около s на височина z: от, до."""
+    ok = np.array([q is not None and abs(q - z) < near for q in seen])
+    i = j = int(np.argmin(np.abs(at - s)))
+    while i > 0 and ok[i - 1]:
+        i -= 1
+    while j < len(at) - 1 and ok[j + 1]:
+        j += 1
+    step = (at[1] - at[0]) / 2
+    return at[i] - step, at[j] + step
+
+
+def depth_section(d: dict, f: dict, dim_id: str, size=(1000, 400)) -> tuple[Image.Image, dict] | None:
+    """Разрез през елемента с двете повърхности в оранжево и разстоянието между тях, което се мери."""
+    q = depth_places(d, f)
+    if q is None:
+        return None
+    at, seen = q["sizes"]
+    lo, hi = sorted((q["mine"], q["ref"]))
+    mine = run_of(at, seen, q["s_mine"], q["mine"], q["near"])
+    ref = run_of(at, seen, q["s_ref"], q["ref"], q["near"]) if not f.get("thick") else mine
+    T = D.total(d, f["axis"])
+    if f.get("thick"):
+        s0, s1 = 0.0, q["S"]
+        z0, z1 = 0.0, T
+    else:  # отблизо: дълбок 4 мм отвор в плоча от 100 мм иначе е няколко пиксела
+        wide = max(3.0 * (hi - lo), 1.6 * min(mine[1] - mine[0], 0.6 * q["S"]), 0.3 * q["S"])
+        c = (q["s_mine"] + q["s_ref"]) / 2
+        s0, s1 = max(0.0, c - wide / 2), min(q["S"], c + wide / 2)
+        tall = max(2.2 * (hi - lo), 0.45 * (s1 - s0) * size[1] / size[0], 0.12 * T)
+        z0, z1 = max(0.0, (lo + hi) / 2 - tall), min(T, (lo + hi) / 2 + tall)
+    flat = q["along"] == 0  # правата на разреза е хоризонтална
+    window = rectangle(s0, z0, s1, z1) if flat else rectangle(z0, s0, z1, s1)
+    im = Image.new("RGB", size, PAPER)
+    x0, y0, x1, y1 = window.bounds
+    sh = Sheet(im, (110, 44, size[0] - 110, size[1] - 66), x1 - x0, y1 - y0)
+    U, V = x1 - x0, y1 - y0
+    body, frame = affinity.translate(q["body"], -x0, -y0), rectangle(0, 0, U, V)
+    part = body.intersection(frame)
+    for g in getattr(part, "geoms", [part]):
+        if g.geom_type == "Polygon" and not g.is_empty:
+            sh.draw.polygon([sh.px(*p) for p in g.exterior.coords], fill=FILL)
+            for h in g.interiors:
+                sh.draw.polygon([sh.px(*p) for p in h.coords], fill=PAPER)
+
+    def strokes(geom, color, width):
+        for g in getattr(geom, "geoms", [geom]):
+            if g.geom_type == "LineString" and not g.is_empty:
+                sh.stroke([sh.px(*p) for p in g.coords], color, width)
+
+    step = 15 / sh.s
+    strokes(MultiLineString([((c, 0), (c + V, V)) for c in np.arange(-V, U, step)]).intersection(part), SOFT, 2)
+    strokes(body.boundary.intersection(frame), INK, 4)  # отрязаното от картинката място няма линия
+
+    def point(s: float, z: float) -> tuple[float, float]:
+        return (s - x0, z - y0) if flat else (z - x0, s - y0)
+
+    for (a, b), z in ((mine, q["mine"]), ((0.0, q["S"]) if f.get("thick") else ref, q["ref"])):
+        sh.stroke([sh.px(*point(max(a, s0), z)), sh.px(*point(min(b, s1), z))], ACCENT, 8)
+    # Размерната линия е откъм по-ниската повърхност, до границата между двете; изводните стигат до нея от всяка.
+    if f.get("thick"):
+        s = 0.0 if mine[0] < 0.02 * q["S"] else (q["S"] if mine[1] > 0.98 * q["S"] else q["s_mine"])
+        move = {0.0: -52, q["S"]: 52}.get(s, 0)
+        runs = {q["mine"]: (s, s), q["ref"]: (s, s)}
+        right = move >= 0
+    else:
+        deeper, higher = (mine, ref) if (q["mine"] < q["ref"]) == (q["side"] == "+") else (ref, mine)
+        right = higher[0] < deeper[0]  # по-ниското е вдясно от по-високото
+        edge = deeper[0] if right else deeper[1]
+        room = min(deeper[1], s1) - max(deeper[0], s0)
+        s, move = edge + (1 if right else -1) * min(room / 2, 34 / sh.s), 0
+        runs = {q["mine"]: mine, q["ref"]: ref}
+    a, b = (np.array(sh.px(*point(s, z))) + (np.array([move, 0.0]) if flat else np.array([0.0, move])) for z in (lo, hi))
+    for z, p in ((lo, a), (hi, b)):
+        start = np.array(sh.px(*point(min(max(s, runs[z][0]), runs[z][1]), z)))
+        if np.linalg.norm(start - p) > 3:
+            sh.stroke([tuple(start), tuple(p + (p - start) / np.linalg.norm(p - start) * 8)], ACCENT, 2)
+    arrows(sh, a, b)
+    text = value_text(d["dims"][dim_id])
+    f_ = font(34, bold=True)
+    tw = sh.draw.textlength(text, font=f_)
+    mid = (a + b) / 2
+    if flat:  # встрани от линията; при тясно място - над нея
+        at_ = (mid[0] + (tw / 2 + 30) * (1 if right else -1), mid[1] if np.linalg.norm(b - a) > 60 else min(a[1], b[1]) - 46)
+    else:
+        at_ = (mid[0], mid[1] + (44 if move >= 0 else -44))
+    label(sh.draw, at_, text, ACCENT, 34)
+    return im, q
+
+
+def arrows(sh: Sheet, a: np.ndarray, b: np.ndarray) -> None:
+    """Размерна линия между a и b (пиксели); при малко място стрелките са отвън и сочат навътре."""
+    n = float(np.linalg.norm(b - a))
+    if n < 1:
+        return
+    d = (b - a) / n
+    side = np.array([-d[1], d[0]]) * 9
+    small = n < 52
+    if small:
+        sh.stroke([tuple(a - 44 * d), tuple(a)], ACCENT, 4)
+        sh.stroke([tuple(b), tuple(b + 44 * d)], ACCENT, 4)
+    else:
+        sh.stroke([tuple(a), tuple(b)], ACCENT, 4)
+    for tip, way in ((a, 1), (b, -1)):
+        back = tip + (-way if small else way) * 20 * d
+        sh.draw.polygon([tuple(tip), tuple(back + side), tuple(back - side)], fill=ACCENT)
+
+
+def depth_question(d: dict, dim_id: str, view: str, src: dict | None) -> Image.Image | None:
+    """Въпрос за дълбочина: горе - кой елемент е (снимката или изгледът), долу - разрезът с двете повърхности."""
+    show = d["dims"][dim_id].get("show") or {}
+    fs = [f for f in d["features"] if f.get("depth") == dim_id and not f.get("boss")]
+    f = next((f for f in fs if f["id"] == show.get("feature")), fs[0] if fs else None)
+    if f is None or d["kind"] == "turned" or f.get("axis") is None:
+        return None
+    got = depth_section(d, f, dim_id)
+    if got is None:
+        return None
+    cut, q = got
+    size = (1000, 350)
+    U, V = view_size(d, view)
+    if src is not None:
+        sh = PhotoSheet(src["image"], src["A"], U, V, size=size, margin=0.1)
+    else:
+        sh = base_view(d, view, size=size, margin=34)
+    shapes = {g["id"]: p for g, p in features_in(d, view, channels=True)}
+    for g in fs:
+        if g["t"] != "layer" and g["id"] in shapes:
+            sh.poly(shapes[g["id"]], fill=(255, 237, 224), outline=ACCENT, width=6 if g is f else 3)
+    k = D.VIEW_AXES[view].index(q["normal"])  # правата, по която е разрезът
+    over = 0.06 * (V if k == 0 else U)
+    ends = ((q["at"], -over), (q["at"], V + over)) if k == 0 else ((-over, q["at"]), (U + over, q["at"]))
+    sh.line(*ends, BLUE, 4, dash=20)
+    if src is not None:
+        photo_caption(sh, src["name"])
+    im = Image.new("RGB", (1000, 750), PAPER)
+    im.paste(sh.im, (0, 0))
+    im.paste(cut, (0, 350))
+    draw = ImageDraw.Draw(im)
+    draw.line([(0, 350), (1000, 350)], fill=SOFT, width=2)
+    draw.text((24, 750 - 46), "Разрез по синята линия. Мери се между двете оранжеви повърхности.", font=font(26), fill=INK)
+    return im
+
+
 def question(d: dict, dim_id: str, photos: dict | None = None) -> Image.Image:
     """Картинката към въпроса за размера `dim_id`: върху снимката на изгледа, ако я има (photos: {изглед: {"image",
     "A", "name"}} от service), иначе върху чертеж на изгледа."""
@@ -547,6 +803,9 @@ def question(d: dict, dim_id: str, photos: dict | None = None) -> Image.Image:
             return sh.im
         return turned_end(d, dim_id, face=face if d.get("upright") else None)
     src = photos.get("top" if view == "profile" else view)
+    deep = depth_question(d, dim_id, view, src)
+    if deep is not None:
+        return deep
     if src is not None:
         U, V = view_size(d, view)
         sh = PhotoSheet(src["image"], src["A"], U, V)

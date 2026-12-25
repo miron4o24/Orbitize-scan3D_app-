@@ -518,6 +518,9 @@ input[type=range] { width: 100%; accent-color: var(--text); height: 28px; }
 .plate svg { width: 100%; height: auto; display: block; }
 .custom-bed { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 10px; }
 .custom-bed .input { min-height: 42px; padding: 8px 10px; }
+.cad-drawing { margin: 12px 0; }
+.cad-drawing img { display: block; width: 100%; aspect-ratio: 420 / 297; object-fit: contain; background: #fff; border: 1px solid var(--line); border-radius: var(--radius-sm); }
+.cad-drawing p { margin: 8px 0 0; }
 .formats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .format-btn { flex-direction: column; align-items: flex-start; gap: 2px; padding: 12px 14px; text-align: left; white-space: normal; background: var(--surface-2); border-color: var(--line); }
 .format-btn:hover { border-color: var(--line-strong); }

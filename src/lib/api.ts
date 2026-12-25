@@ -599,7 +599,7 @@ export type CadReport = {
   adjusted?: string[]; // радиусите, свити, за да се съберат дъгите (по-старите отчети нямат)
   relief?: { name: string; relief: boolean; height_mm?: number }[]; // горното и долното лице (празно: няма снимки или е изключен)
 };
-export type CadFile = 'part.step' | 'part.py' | 'part.stl' | 'part.glb' | 'drawing.png';
+export type CadFile = 'part.step' | 'part.py' | 'part.stl' | 'part.glb' | 'drawing.pdf' | 'drawing.dxf' | 'drawing.png';
 
 // Четенето на снимките след престой на сървъра е дълга заявка (моделите се зареждат наново): прекъсната връзка или
 // временно недостъпен сървър (502-504, докато се рестартира) не бива да проваля детайла, а заявката се повтаря. Всички

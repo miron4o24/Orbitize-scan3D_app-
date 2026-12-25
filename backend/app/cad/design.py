@@ -14,6 +14,9 @@
 - Елементи: отвори, правоъгълни изрези и джобове, канали, заобляния и фаски на ръбове, резба (бележка към отвор).
 - Нива (levels.py): "layer" - цялата стена е по-ниска с depth, а "islands" са издатините, около които се маха; и джоб
   може да има издатини. Издатината е обикновен елемент с "keep": без depth е на нивото на стената, иначе е по-ниска.
+- Дълбочината се мери от повърхността до елемента, както с дълбокомер: "on" е стъпалото или издатината, върху която е
+  (без него - от стената). При "up" мярката е колко стърчи издатината над нея, а при стъпало с "thick" - колко е
+  дебело останалото под него. Колко под стената е дъното, казват depth_of (мм) и depth_expr (код).
 
 Координати: X наляво-надясно на снимката отгоре (0 е левият край), Y отпред назад (0 е предният ръб, долу на
 снимката), Z отдолу нагоре (0 е масата)."""
@@ -249,6 +252,37 @@ def present(d: dict, f: dict) -> bool:
                 if not 1e-6 < x < total(d, "x") - 1e-6:
                     return False
     return True
+
+
+def base_of(d: dict, f: dict) -> dict | None:
+    """Стъпалото или издатината, от чиято повърхност се мери елементът; None: от стената."""
+    on = f.get("on")
+    return next((g for g in d["features"] if g["id"] == on and g is not f), None) if on else None
+
+
+def depth_of(d: dict, f: dict) -> float | None:
+    """Колко под стената (най-високото на нея) е дъното на елемента, а при издатина - върхът ѝ. None: проходен."""
+    base = base_of(d, f)
+    under = (depth_of(d, base) or 0.0) if base else 0.0
+    if not f.get("depth"):
+        return under if f.get("keep") else None
+    own = value(d, f["depth"])
+    if f.get("thick"):
+        return max(total(d, f["axis"]) - own, 0.0)
+    return max(under - own, 0.0) if f.get("up") else under + own
+
+
+def depth_expr(d: dict, f: dict) -> str | None:
+    """depth_of като код с имената на размерите; None: проходен (издатина: на нивото на стената)."""
+    base = base_of(d, f)
+    under = depth_expr(d, base) if base else None
+    if not f.get("depth"):
+        return under if f.get("keep") else None
+    if f.get("thick"):
+        return f"{AXIS_TOTAL[f['axis']]} - {f['depth']}"
+    if f.get("up"):
+        return f"max({under or '0.0'} - {f['depth']}, 0.0)"
+    return f"{under} + {f['depth']}" if under else f["depth"]
 
 
 def feature_place(d: dict, f: dict) -> dict:
@@ -795,6 +829,8 @@ def set_values(d: dict, values: dict) -> dict:
 def remove(d: dict, item: str) -> dict:
     """Маха елемент или опростява изглед до правоъгълник ("view:side")."""
     d = copy.deepcopy(d)
+    steps = {f["face"]: f["id"] for f in d["features"] if f["t"] == "layer"}
+    ids = {f["id"]: f.get("on") or (steps.get(f.get("face")) if f.get("keep") else None) for f in d["features"]}
     if item.startswith("view:"):
         view = item[5:]
         if view in d["views"] and view != "profile":
@@ -803,8 +839,23 @@ def remove(d: dict, item: str) -> dict:
     else:
         d["features"] = [f for f in d["features"] if f["id"] != item]
         drop_islands(d)
+        rebase(d, ids)
     unused_cleanup(d)
     return d
+
+
+def rebase(d: dict, was: dict) -> None:
+    """Повърхността, от която се мери елемент, е премахната: мери се от тази, върху която тя беше. was: {id: "on"}."""
+    ids = {f["id"] for f in d["features"]}
+    for f in d["features"]:
+        for _ in range(len(was)):
+            if f.get("on") is None or f["on"] in ids:
+                break
+            f["on"] = was.get(f["on"])
+        if f.get("on") is None:
+            f.pop("on", None)
+            if f.pop("up", None):  # издатина без нищо под нея, от което да стърчи: на нивото на стената
+                f.pop("depth", None)
 
 
 def drop_islands(d: dict) -> None:

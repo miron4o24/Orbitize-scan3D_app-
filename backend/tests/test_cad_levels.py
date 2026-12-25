@@ -107,7 +107,8 @@ def test_round_boss_stays_round():
     boss = next(f for f in d["features"] if f.get("keep"))
     assert layer["islands"] == [boss["id"]] and boss["t"] == "hole"
     assert D.value(d, boss["d"]) == pytest.approx(24, abs=0.8)
-    assert D.value(d, layer["depth"]) == pytest.approx(14, abs=0.6)
+    assert D.depth_of(d, layer) == pytest.approx(14, abs=0.6)
+    assert layer["thick"] and D.value(d, layer["depth"]) == pytest.approx(6, abs=0.6)  # мери се плочата с челюстите
     assert len(d["views"]["side"]["pts"]) == len(d["views"]["end"]["pts"]) == 4  # очертанията отстрани са излишни
 
 
@@ -126,6 +127,73 @@ def test_pocket_with_post(tmp_path):
     assert post["t"] == "hole" and D.value(d, post["depth"]) == pytest.approx(10, abs=1.0)
     want = L * W * H - 80 * 50 * 20 + math.pi * 36 * 10
     assert volume(d, tmp_path) == pytest.approx(want, rel=0.06)
+
+
+def flange():
+    """Плоча 8 мм с втулка до 25 мм, ниска издатина до 14 мм, джоб в плочата (дъно на 4) и глух отвор във втулката
+    (дъно на 15)."""
+    return copy.deepcopy(flange_once())
+
+
+@functools.cache
+def flange_once():
+    L, W, H = 100.0, 70.0, 25.0
+    field = steps((box(0, 0, L, W), 8.0), (Point(35, 35).buffer(18, 32), H), (box(65, 40, 90, 60), 14.0),
+                  (box(66, 10, 88, 26), 4.0), (Point(35, 35).buffer(9, 32), 15.0))  # fmt: skip
+    return design_of(field, L, W, H, None, None)
+
+
+def test_depths_are_measured_from_the_surface_next_to_them(tmp_path):
+    """С дълбокомер се мери от повърхността до самия елемент: джобът в плочата е дълбок 4, а не 21 от върха на
+    втулката; издатината стърчи на 6 над плочата; отворът във втулката е 10 от горния ѝ край."""
+    from app.cad import build as B
+
+    d = flange()
+    layer = next(f for f in d["features"] if f["t"] == "layer")
+    hub = next(f for f in d["features"] if f.get("keep") and f["t"] == "hole")
+    low = next(f for f in d["features"] if f.get("keep") and f["t"] == "rect")
+    pocket = next(f for f in d["features"] if not f.get("keep") and f["t"] == "rect")
+    bore = next(f for f in d["features"] if not f.get("keep") and f["t"] == "hole")
+    own = lambda f: D.value(d, f["depth"])  # noqa: E731
+    assert layer["thick"] and own(layer) == pytest.approx(8, abs=0.8)
+    assert pocket["on"] == layer["id"] and own(pocket) == pytest.approx(4, abs=0.9)
+    assert low["on"] == layer["id"] and low["up"] and own(low) == pytest.approx(6, abs=0.9)
+    assert bore["on"] == hub["id"] and own(bore) == pytest.approx(10, abs=0.9) and not hub.get("depth")
+    for f, z in ((layer, 8), (pocket, 4), (low, 14), (bore, 15)):
+        assert 25 - D.depth_of(d, f) == pytest.approx(z, abs=0.9)
+    ask = {q["id"]: q["ask"] for q in D.questions(d)}
+    assert "дебела" in ask[layer["depth"]] and "стърчи" in ask[low["depth"]] and "до него" in ask[pocket["depth"]]
+    d = D.set_values(d, {layer["depth"]: 8, pocket["depth"]: 4, low["depth"]: 6, bore["depth"]: 10})
+    want = 100 * 70 * 8 + math.pi * 18**2 * 17 + 25 * 20 * 6 - 22 * 16 * 4 - math.pi * 81 * 10
+    assert volume(B.clean(d), tmp_path) == pytest.approx(want, rel=0.02)
+
+
+def test_without_the_surface_the_depth_is_from_the_one_under_it():
+    """Стъпалото е махнато: джобът в него вече се мери от стената. Втулката е махната: отворът в нея - от плочата."""
+    d = flange()
+    layer = next(f for f in d["features"] if f["t"] == "layer")
+    hub = next(f for f in d["features"] if f.get("keep") and f["t"] == "hole")
+    flat = D.remove(d, layer["id"])
+    assert all("on" not in f for f in flat["features"]) and not any(f.get("keep") for f in flat["features"])
+    pocket = next(f for f in flat["features"] if f["t"] == "rect")
+    assert D.depth_of(flat, pocket) == pytest.approx(4, abs=0.9)
+    lower = D.remove(d, hub["id"])
+    bore = next(f for f in lower["features"] if not f.get("keep") and f["t"] == "hole")
+    assert bore["on"] == layer["id"]
+
+
+def test_a_surface_that_does_not_exist_is_refused():
+    from app.cad import build as B
+
+    d = flange()
+    pocket = next(f for f in d["features"] if not f.get("keep") and f["t"] == "rect")
+    low = next(f for f in d["features"] if f.get("up"))
+    B.clean(d)
+    for f, on in ((pocket, "nothing"), (low, low["id"]), (low, pocket["id"])):
+        was, f["on"] = f["on"], on
+        with pytest.raises(D.DesignError):
+            B.clean(d)
+        f["on"] = was
 
 
 def test_pocket_sizes_say_the_direction():
