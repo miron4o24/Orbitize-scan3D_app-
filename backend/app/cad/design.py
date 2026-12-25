@@ -12,6 +12,8 @@
   Тялото е сечението на трите изтеглени очертания. При детайл от струг: половината профил (X, радиус), завъртян
   около оста X.
 - Елементи: отвори, правоъгълни изрези и джобове, канали, заобляния и фаски на ръбове, резба (бележка към отвор).
+- Нива (levels.py): "layer" - цялата стена е по-ниска с depth, а "islands" са издатините, около които се маха; и джоб
+  може да има издатини. Издатината е обикновен елемент с "keep": без depth е на нивото на стената, иначе е по-ниска.
 
 Координати: X наляво-надясно на снимката отгоре (0 е левият край), Y отпред назад (0 е предният ръб, долу на
 снимката), Z отдолу нагоре (0 е масата)."""
@@ -236,7 +238,9 @@ def zero(d: dict, dim) -> bool:
 
 def present(d: dict, f: dict) -> bool:
     """Елементът се строи: никой от размерите му (без положенията) не е 0, а границата на части е вътре."""
-    if any(zero(d, f.get(k)) for k in ("d", "w", "h", "len", "depth", "r", "c")):
+    if any(zero(d, f.get(k)) for k in ("d", "w", "h", "len", "r", "c") if not (k == "r" and f["t"] == "rect")):
+        return False
+    if zero(d, f.get("depth")) and not f.get("keep"):  # издатина с 0: на нивото на стената, а не махната
         return False
     if f["t"] == "split":
         for key in ("at", "at2"):
@@ -254,7 +258,9 @@ def feature_place(d: dict, f: dict) -> dict:
     for key in ("u", "v"):
         p = f[key]
         c = coord(d, p["lvl"])
-        size = f.get("w" if key == "u" else "h") or f.get("len" if key == "u" else "w")
+        size = f.get("w" if key == "u" else "h")
+        if f["t"] == "slot":  # дължината е по u при ъгъл 0, иначе по v
+            size = f["len"] if (key == "u") == (f.get("angle", 0) == 0) else f["w"]
         if f["t"] in ("rect", "slot") and p.get("anchor") in ("min", "max"):
             half = value(d, size) / 2 if size else 0.0
             c = c + half if p["anchor"] == "min" else c - half
@@ -618,6 +624,11 @@ def label(d: dict, f: dict) -> str:
         return f"Порт {PORTS[f['port']]['name']} (по стандарта, с езичето)"
     if f.get("kind") in DETAIL_TITLE:
         return DETAIL_TITLE[f["kind"]]
+    if t == "layer":
+        return "Стъпало: " + face_name(d, f["face"]) + " е по-ниска" + (" около издатините" if f.get("islands") else "")
+    if f.get("keep"):
+        return "Издатина" + {"hole": " (кръгла)", "slot": " (продълговата)"}.get(t, "") + (
+            " по формата от снимката" if f.get("shape") else "")
     if f.get("boss"):
         return "Издатина" + {"hole": " (кръгла)", "slot": " (продълговата)"}.get(t, "") + (
             ", извън дебелината" if f.get("outside") else "")
@@ -678,10 +689,11 @@ def describe(d: dict) -> list[dict]:
         out.append({"id": f"view:{view}", "view": view, "kind": "view", "text": f"Отгоре: {text}" if view == "top"
                     else f"{VIEW_NAME[view].capitalize()}: {text}"})  # fmt: skip
     for f in d["features"]:
-        where = f" в {face_name(d, f['face'])}" if f.get("face") else ""
+        where = f" в {face_name(d, f['face'])}" if f.get("face") and f["t"] != "layer" else ""
         if f.get("polar"):
             where += " (встрани от оста)"
-        through = f["t"] in ("hole", "rect", "slot") and f.get("depth") is None and not f.get("open")
+        through = (f["t"] in ("hole", "rect", "slot") and f.get("depth") is None and not f.get("open")
+                   and not f.get("keep"))  # fmt: skip
         out.append({"id": f["id"], "view": f.get("view"), "kind": f["t"],
                     "text": label(d, f) + where + (" (проходен)" if through else "")})  # fmt: skip
     return out
@@ -784,8 +796,24 @@ def remove(d: dict, item: str) -> dict:
             d["views"][view] = {"pts": box(a, b)}  # и кръгъл изглед става правоъгълник
     else:
         d["features"] = [f for f in d["features"] if f["id"] != item]
+        drop_islands(d)
     unused_cleanup(d)
     return d
+
+
+def drop_islands(d: dict) -> None:
+    """Издатините, около които вече нищо не се маха (стъпалото или джобът им е премахнат), и препратките към
+    премахнатите."""
+    while True:
+        ids = {f["id"] for f in d["features"]}
+        for f in d["features"]:
+            if f.get("islands"):
+                f["islands"] = [i for i in f["islands"] if i in ids]
+        used = {i for f in d["features"] for i in f.get("islands") or []}
+        left = [f for f in d["features"] if not f.get("keep") or f["id"] in used]
+        if len(left) == len(d["features"]):
+            return
+        d["features"] = left
 
 
 def add_feature(d: dict, spec: dict) -> dict:

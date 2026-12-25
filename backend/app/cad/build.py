@@ -16,10 +16,10 @@ from . import ports as PT
 
 RESERVED = {"cq", "math", "plane", "outline", "cut_tool", "rounded_rect", "std_port", "round_view", "body", "result",
             "top", "side", "end", "profile", "top_solid", "side_solid", "end_solid", "lambda", "None", "True", "False",
-            "narrow_end", "inside", "curve", "shaped", "tidy", "round_body", "round_profile", "boss"}
+            "narrow_end", "inside", "curve", "shaped", "tidy", "round_body", "round_profile", "boss", "lower"}
 OPEN = 1.0  # мм: с толкова изрязването на канал до стената излиза извън нея от двете страни (без допиращи се стени)
 FEATURE_KEYS = {"hole": ("d", "depth"), "rect": ("w", "h", "depth", "r"), "slot": ("len", "w", "depth"),
-                "fillet": ("r",), "chamfer": ("c",), "split": (), "round": ("fin",)}  # fmt: skip
+                "fillet": ("r",), "chamfer": ("c",), "split": (), "round": ("fin",), "layer": ("depth",)}  # fmt: skip
 
 
 # --- Проверка на описанието от приложението ------------------------------------------------------------------------
@@ -123,6 +123,20 @@ def clean(raw: dict) -> dict:
                 g["at2"] = f["at2"]
             d["features"].append(g)
             continue
+        if f.get("islands") is not None:  # издатините, около които се маха (levels.py)
+            ids = f["islands"]
+            if not (isinstance(ids, list) and len(ids) <= 60 and all(isinstance(i, str) and D.DIM_ID.match(i) for i in ids)):
+                raise D.DesignError("Непознати издатини.")
+            g["islands"] = list(ids)
+        if t == "layer":
+            if f.get("face") not in D.FACES or "depth" not in g:
+                raise D.DesignError("Непознато стъпало.")
+            g["axis"], g["side"] = D.FACES[f["face"]]
+            g["face"] = f["face"]
+            if f.get("view") in D.VIEW_AXES:
+                g["view"] = f["view"]
+            d["features"].append(g)
+            continue
         if t == "round":  # кръгло тяло по снимката отгоре (D.add_round)
             prof = f.get("profile")
             if not (isinstance(prof, list) and 3 <= len(prof) <= 400 and level_ok(d, f.get("y"), "y")):
@@ -175,6 +189,12 @@ def clean(raw: dict) -> dict:
                 if not g.get("depth"):
                     raise D.DesignError("Издатина без височина.")
                 g["boss"], g["outside"] = True, bool(f.get("outside"))
+            if f.get("keep"):
+                g["keep"] = True
+            if t == "rect" and f.get("over"):  # страните му са на ръба на детайла: изрязването излиза извън него
+                if not (isinstance(f["over"], list) and set(f["over"]) <= {"u-", "u+", "v-", "v+"}):
+                    raise D.DesignError("Непознат изрез.")
+                g["over"] = sorted(set(f["over"]))
             if t == "rect" and f.get("open"):  # канал до стената (assemble.add_notch)
                 o = f["open"]
                 if not (isinstance(o, dict) and len(o) == 1 and next(iter(o)) in ("u", "v")
@@ -313,6 +333,19 @@ def cut_tool(axis, side, u, v, size, depth, sketch):
         lo, hi = -1.0, depth
     at = hi if axis == "y" else lo
     return sketch(cq.Workplane(plane(axis, at)).center(u, v)).extrude(hi - lo)
+
+
+def lower(body, axis, side, size, depth, area, keep):
+    """Стената е по-ниска с `depth`: маха се всичко над това ниво в `area` (u, v, сечение; None: цялата стена), без
+    издатините `keep` (също (u, v, сечение))."""
+    if area is None:
+        bb = body.val().BoundingBox()
+        span = 2 * max(bb.xmax, bb.ymax, bb.zmax) + 10
+        area = (0, 0, lambda wp: wp.rect(span, span))
+    tool = cut_tool(axis, side, area[0], area[1], size, depth, area[2])
+    for u, v, sketch in keep:
+        tool = tool.cut(cut_tool(axis, side, u, v, size, depth, sketch))
+    return body.cut(tool)
 
 
 def round_view(pl, u, v, u0=0.0, v0=0.0):
@@ -519,8 +552,11 @@ def code(d: dict) -> str:
                           f"({num(fx[0])}, {num(fx[1])}))"]
     feats = [f for f in d["features"] if D.present(d, f)]  # с размер 0 ги няма
     edge_feats = [f for f in feats if f["t"] in ("fillet", "chamfer")]
-    cut_feats = [f for f in feats if f["t"] in ("rect", "slot")]
-    holes = [f for f in feats if f["t"] == "hole"]
+    byid = {f["id"]: f for f in feats}
+    around = {i for f in feats for i in f.get("islands") or []}
+    levels = [f for f in feats if f["t"] == "layer" or f.get("islands") or f.get("keep")]
+    cut_feats = [f for f in feats if f["t"] in ("rect", "slot") and f not in levels]
+    holes = [f for f in feats if f["t"] == "hole" and f not in levels]
     if edge_feats:
         lines += ["", "# --- Заобляния и фаски ---"]
         for f in edge_feats:
@@ -528,6 +564,15 @@ def code(d: dict) -> str:
             if f["edges"] == "flat":  # до половината от дебелината (точно половината OpenCascade не може)
                 op = f"fillet(min({f['r']}, H * 0.49))" if f["t"] == "fillet" else f"chamfer(min({f['c']}, H * 0.49))"
             lines.append(f"body = {edge_select('body', f['edges'], d['kind'])}.{op}  # {D.label(d, f)}")
+    if levels:
+        lines += ["", "# --- Нива: стъпала, джобове и издатините в тях ---"]
+        for f in levels:
+            if f.get("keep") and (f["id"] not in around or not f.get("depth") or D.zero(d, f["depth"])):
+                continue  # на нивото на стената: само се пази
+            keep = "[" + ", ".join(area_expr(byid[i], lv) for i in f.get("islands") or [] if i in byid) + "]"
+            area = "None" if f["t"] == "layer" else area_expr(f, lv)
+            lines.append(f"body = lower(body, '{f['axis']}', '{f['side']}', {axis_total_expr(d, f['axis'])}, "
+                         f"{f.get('depth') or 'None'}, {area}, {keep})  # {_txt(D.label(d, f), 80)}")  # fmt: skip
     for title, group in (("Изрези, джобове и канали", cut_feats), ("Отвори", holes)):
         if not group:
             continue
@@ -538,9 +583,7 @@ def code(d: dict) -> str:
             v = pos_expr(f, "v", lv)
             size = axis_total_expr(d, f["axis"])
             depth = f.get("depth") or "None"
-            if f["t"] == "hole":
-                sk = f"lambda wp: wp.circle({f['d']} / 2)"
-            elif f["t"] == "rect" and f.get("port"):  # стандартен порт: отворът и езичето вътре
+            if f["t"] == "rect" and f.get("port"):  # стандартен порт: отворът и езичето вътре
                 spec = PT.PORTS[f["port"]]
                 spec = {k: spec[k] for k in ("r", "bottom", "tongue") if k in spec}
                 note = D.label(d, f) + (f", {D.face_name(d, f['face'])}" if f.get("face") else "")
@@ -548,17 +591,7 @@ def code(d: dict) -> str:
                              f"{f['h']}, {depth}, {spec!r}, {f.get('turned', False)}, {f.get('flip', False)})"
                              f"  # {_txt(note, 80)}")  # fmt: skip
                 continue
-            elif f["t"] == "rect" and f.get("shape"):
-                sk = f"shaped({f['w']}, {f['h']}, {f['shape']}, {f.get('corners') or []})"
-            elif f["t"] == "rect" and f.get("open"):  # канал до стената: изрязването излиза OPEN мм извън нея
-                key = next(iter(f["open"]))
-                w = f"{f['w']} + {2 * OPEN:g}" if key == "u" else f["w"]
-                h = f"{f['h']} + {2 * OPEN:g}" if key == "v" else f["h"]
-                sk = f"rounded_rect({w}, {h}, 0.0)"
-            elif f["t"] == "rect":
-                sk = f"rounded_rect({f['w']}, {f['h']}, {f.get('r') or '0.0'})"
-            else:
-                sk = f"lambda wp: wp.slot2D({f['len']}, {f['w']}, {f.get('angle', 0)})"
+            sk = sketch_expr(f)
             note = D.label(d, f) + (f", {D.face_name(d, f['face'])}" if f.get("face") else "")
             if f.get("boss") and f.get("depth"):  # издатина (камерата на телефон): навън от стената си
                 lines.append(f"body = boss(body, '{f['axis']}', '{f['side']}', {u}, {v}, {size}, {depth}, {sk}, "
@@ -584,6 +617,30 @@ def code(d: dict) -> str:
     return "\n".join(lines)
 
 
+def sketch_expr(f: dict) -> str:
+    """Сечението на елемент като код (функция, която го рисува около (0, 0))."""
+    if f["t"] == "hole":
+        return f"lambda wp: wp.circle({f['d']} / 2)"
+    if f["t"] == "slot":
+        return f"lambda wp: wp.slot2D({f['len']}, {f['w']}, {f.get('angle', 0)})"
+    if f.get("shape"):
+        return f"shaped({f['w']}, {f['h']}, {f['shape']}, {f.get('corners') or []})"
+    if f.get("open"):  # канал до стената: изрязването излиза OPEN мм извън нея
+        key = next(iter(f["open"]))
+        w = f"{f['w']} + {2 * OPEN:g}" if key == "u" else f["w"]
+        h = f"{f['h']} + {2 * OPEN:g}" if key == "v" else f["h"]
+        return f"rounded_rect({w}, {h}, 0.0)"
+    if f.get("over"):
+        w = f["w"] + f" + {OPEN * sum(s[0] == 'u' for s in f['over']):g}"
+        h = f["h"] + f" + {OPEN * sum(s[0] == 'v' for s in f['over']):g}"
+        return f"rounded_rect({w}, {h}, 0.0)"
+    return f"rounded_rect({f['w']}, {f['h']}, {f.get('r') or '0.0'})"
+
+
+def area_expr(f: dict, lv) -> str:
+    return f"({pos_expr(f, 'u', lv)}, {pos_expr(f, 'v', lv)}, {sketch_expr(f)})"
+
+
 def axis_total_expr(d: dict, axis: str) -> str:
     if axis == "r":
         return "(D / 2)"
@@ -599,6 +656,10 @@ def present_item(d: dict, item_id: str) -> bool:
 
 
 def pos_expr(f: dict, key: str, lv) -> str:
+    if f.get("over"):  # по-голямото изрязване е отместено към страните, които са на ръба
+        off = OPEN / 2 * ((f"{key}+" in f["over"]) - (f"{key}-" in f["over"]))
+        inner = pos_expr({k: v for k, v in f.items() if k != "over"}, key, lv)
+        return f"({inner} + {off:g})" if off else inner
     p = f[key]
     c = lv(p["lvl"])
     if f.get("polar"):  # на окръжност около оста (D.feature_place)
@@ -803,11 +864,16 @@ def glb(stl: Path, dest: Path, shape=None):
     return whole
 
 
+BUILD_GB = 4.0  # най-много памет за строенето на един детайл (обикновено под 1)
+
 # --- Отделен процес -------------------------------------------------------------------------------------------------
 # Сървърът строи детайла в отделен процес (service.isolated): грешка или срив в OpenCascade при странно описание, или
 # твърде дълго строене, спира само този процес, а не сървъра. python -m app.cad.build <заявка.json> <папка>.
 
 if __name__ == "__main__":
+    from .. import guard
+
+    guard.limit(BUILD_GB)
     import sys
 
     req, dest = Path(sys.argv[1]), Path(sys.argv[2])

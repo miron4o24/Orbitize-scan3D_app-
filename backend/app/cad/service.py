@@ -30,6 +30,7 @@ from . import assemble as AS
 from . import cylinder as C
 from . import design as D
 from . import fit
+from . import levels as LV
 from . import photos as P
 from . import render as R
 
@@ -390,8 +391,13 @@ def assemble(job: Path, values: dict, flips: dict | None = None, flat: bool = Fa
         sides = [P.TITLE[n] for n in ("front", "back", "right", "left")]  # предупрежденията за тях не важат
         warnings = [w for w in warnings if not any(t in w for t in sides)]
         lay = lay | {"warnings": [w for w in lay["warnings"] if not any(t in w for t in sides)]}
+    maps = {} if flat else level_maps(job, sh, lay, L, W, H)
+    if maps:
+        views = LV.better_views(views, maps)
     d = AS.assemble(views, L, W, H, flat=flat)
-    xs = [D.coord(d, lid) for lid, spec in d["levels"].items() if spec["axis"] == "x"]
+    if maps and d["kind"] == "block":
+        d = with_levels(job, d, maps, views)
+    xs = [D.coord(d, lid) for lid, spec in d["levels"].items() if spec["axis"] == "x"] + LV.edges(maps)
     for x, x_bottom in seams(job, sh, lay, L, W, H):
         if all(abs(x - lx) > 0.04 * L for lx in xs):  # не е ръбът на стъпало
             d = D.add_split(d, x, x_bottom)
@@ -403,7 +409,7 @@ def assemble(job: Path, values: dict, flips: dict | None = None, flat: bool = Fa
             found = None
         if found:
             AS.add_boss(d, found, max(L, W))
-    add_details(d, sh, lay, L, W, H, flat)
+    add_details(d, sh, lay, L, W, H, flat, maps)
     if (scale := AS.port_check(d)) is not None:
         warnings = [*warnings, scale]
     rb = fit.round_body(views["top"]["outer"], L, W, H) if flat and d["kind"] == "block" and "top" in views else None
@@ -431,10 +437,37 @@ def assemble(job: Path, values: dict, flips: dict | None = None, flat: bool = Fa
     return response(job, d, lay["warnings"] + warnings)
 
 
+def level_maps(job: Path, sh: dict, lay: dict, L: float, W: float, H: float) -> dict:
+    """Картите на височините от снимките (levels.py); празно без модела за дълбочина или при грешка."""
+    if not LEVELS or not LV.available():
+        return {}
+    try:
+        return LV.read(job, sh, lay, {n: photo_path(job, n) for n in sh}, L, W, H)
+    except Exception:  # noqa: BLE001 - без нивата детайлът е по очертанията, както преди
+        log.exception("нивата не се прочетоха")
+        return {}
+
+
+def with_levels(job: Path, d: dict, maps: dict, views: dict) -> dict:
+    """Описанието с джобовете, стъпалата и издатините от картите, ако с тях още може да се построи."""
+    import copy
+
+    plain = copy.deepcopy(d)
+    try:
+        got = LV.apply(d, maps, views)
+        D.check(got)
+        return got
+    except Exception:  # noqa: BLE001
+        log.exception("нивата не влязоха в описанието")
+        return plain
+
+
+LEVELS = False  # още се довършва (levels.py): включва се след пробите
+
 DETAIL_VIEW = {"top": "top", "bottom": "top", "front": "side", "back": "side", "right": "end", "left": "end"}
 
 
-def add_details(d: dict, sh: dict, lay: dict, L: float, W: float, H: float, flat: bool) -> None:
+def add_details(d: dict, sh: dict, lay: dict, L: float, W: float, H: float, flat: bool, maps: dict | None = None) -> None:
     """Детайлите по стените от снимките (екранът, портовете, бутонът - vision.find_details) като глухи елементи от
     стената си: в мм на изгледа (по снимката), без тези на мястото на вече намерен елемент. Плосък детайл - само
     отгоре и отдолу (снимките отстрани са в ръка)."""
@@ -454,6 +487,8 @@ def add_details(d: dict, sh: dict, lay: dict, L: float, W: float, H: float, flat
             mm = (np.asarray(found["pts"], float) - A[:, 2]) @ inv.T
             poly = Polygon(mm).buffer(0)
             if poly.is_empty or poly.geom_type != "Polygon" or taken(d, axis, poly):
+                continue
+            if LV.covered(maps or {}, name, poly):
                 continue
             dirs = {k: (inv @ np.asarray(found[k], float)).tolist() for k in ("light", "wide") if found.get(k)}
             AS.add_detail(d, np.asarray(poly.exterior.coords)[:-1], axis, view, max(U, V), P.FACE[name],
