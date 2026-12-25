@@ -128,6 +128,14 @@ def test_pocket_with_post(tmp_path):
     assert volume(d, tmp_path) == pytest.approx(want, rel=0.06)
 
 
+def test_pocket_sizes_say_the_direction():
+    """Отгоре "височина на джоба" подвежда: размерите казват по коя посока се мери."""
+    d = design_of(steps((box(0, 0, 80, 50), 20), (box(15, 10, 65, 35), 8)), 80, 50, 20, None, None)
+    f = next(f for f in d["features"] if f["t"] == "rect")
+    names = [d["dims"][f[k]]["name"] for k in ("w", "h")]
+    assert names == ["Размер на джоба по дължината", "Размер на джоба по ширината"]
+
+
 def test_plain_block_gets_nothing():
     L, W, H = 80.0, 50.0, 20.0
     d = design_of(steps((box(0, 0, L, W), H)), L, W, H, None, None)

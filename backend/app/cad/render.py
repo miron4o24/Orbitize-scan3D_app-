@@ -498,7 +498,7 @@ def annotate(sh: Sheet, d: dict, view: str, dim_id: str, text: str, color=ACCENT
             else:
                 sh.dimension((cu, cv - size_mm / 2), (cu, cv + size_mm / 2), (50, 0), text, color, width, size)
         else:
-            what = "дълбочина" if key == "depth" else "R"
+            what = "R" if key != "depth" else "по-ниско с" if feature.get("keep") else "дълбочина"
             x, y = sh.px(cu, cv)
             label(sh.draw, (x, y + 40), f"{what} {text}", color, size)
         return ""

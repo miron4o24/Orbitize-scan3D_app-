@@ -385,7 +385,7 @@ def one(args) -> dict:
     from app.cad import build as B
     from app.cad import service as S
 
-    S.LEVELS = True
+    S.LEVELS = os.environ.get("BENCH_LEVELS") != "0"  # 0: без нивата, за сравнение
     job, row = home / name, {"name": name}
     _, sizes, _ = parts()[name]
     truth = trimesh.load(job / "truth.stl", force="mesh")

@@ -1556,6 +1556,10 @@ WORDS = {
 
 
 def rename(d: dict, f: dict, word: str) -> None:
+    if f["t"] == "rect":  # "ширина" и "височина" на джоб, гледан отгоре, подвеждат: по коя посока се мери
+        for k, ax in zip(("w", "h"), D.plane_axes(f["axis"])):
+            if f.get(k) and f[k] not in D.OVERALL:
+                d["dims"][f[k]]["name"] = f"Размер на отвора по {D.axis_word(ax)}"
     keys = [f[k] for k in ("d", "w", "h", "len", "r") if f.get(k)]
     keys += [d["levels"][p["lvl"]]["dim"] for p in (f.get("u"), f.get("v")) if p and p["lvl"] in d["levels"]]
     for i in keys:

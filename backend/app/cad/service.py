@@ -484,7 +484,7 @@ def with_levels(job: Path, d: dict, maps: dict, views: dict) -> dict:
         return plain
 
 
-LEVELS = False  # още се довършва (levels.py): включва се след пробите
+LEVELS = True  # стъпалата, джобовете и издатините от картата на височините (levels.py)
 
 DETAIL_VIEW = {"top": "top", "bottom": "top", "front": "side", "back": "side", "right": "end", "left": "end"}
 
