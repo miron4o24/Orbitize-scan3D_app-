@@ -908,6 +908,8 @@ def primitive(poly: Polygon, U: float, V: float, cover=None, cell: float = 0.0, 
 
 MAP_NOISE = 2.0  # очертанията от картата на дълбочините са толкова пъти по-шумни от тези на снимката
 WHOLE = 0.9  # от край до край: поне толкова от размера
+THIN_WALL = 0.4  # мм: по-тънка стена до края няма; джоб, който стига до края, вече е отбелязан ("touch")
+WALL_MOST = 0.045  # стена, по-дебела от толкова (дял от размера), личи и на картата
 OPEN_END = 0.03  # канал, който спира на по-малко от толкова (дял от размера) от ръба: има ли там стена, казва картата
 
 
@@ -1311,7 +1313,6 @@ class Reader:
         self.where = "z"
         self.spots: dict[tuple, tuple] = {}
         self.eyes: dict[str, tuple] = {}
-        self.photos: dict = {}
         self.sure: set[str] = set()  # снимките, за които вече се знае как са обърнати
         self.known: set[str] = set()  # дълбочините, измерени по снимка, а не само познати от мрежата
         self.guessed: dict[str, float] = {}  # дълбочините, както ги позна мрежата
@@ -1524,7 +1525,7 @@ class Reader:
             polys = [p for p in (outline_of(k["mask"], m) for k in beyond) if p is not None]
             cover = unary_union([p.buffer(2.5 * cell) for p in polys])
         one = primitive(poly, m["U"], m["V"], cover, cell, clip, exact=photo is not None)
-        one = self.square(m, node, poly, one) or one
+        one = self.walled(m, node, poly, self.square(m, node, poly, one) or one)
         if not node["kids"] and not node.get("up") and small_round(one, max(m["U"], m["V"])):
             one = {"t": "hole", "u": one["u"], "v": one["v"], "d": 2 * math.sqrt(poly.area / math.pi), "touch": [], "score": one["score"]}
         parts = []
@@ -1566,12 +1567,13 @@ class Reader:
         small, high = min(x1 - x0, y1 - y0), depth_at(m, poly)[1]
         if e is None or high <= 0 or small < SQUARE_LEAST * max(m["U"], m["V"]):
             return None
-        if any(r["full"] >= SQUARE_RING and overlap(r["hole"], poly) > 0.5 and 0.5 < poly.area / r["hole"].area < 2 for r in self.rings(m)):
-            return None  # целият кръг личи на снимката
         place = lambda q: to_photo(m, q, high)  # noqa: E731
         (u0, v0, u1, v1), sides = WA.straight(e, place, poly.bounds, max(1.5, 0.15 * small))
         if min(u1 - u0, v1 - v0) < 0.6 * small or sides.min() < SQUARE[0] or iou(shp_box(u0, v0, u1, v1), poly) < 0.6:
             return None
+        if any(r["full"] >= SQUARE_RING and overlap(r["hole"], poly) > 0.5
+               and 0.92 * min(u1 - u0, v1 - v0) < 2 * math.sqrt(r["hole"].area / math.pi) < 1.4 * small for r in self.rings(m)):
+            return None  # целият кръг личи на снимката; по-малък в квадрата е винтът в него
         half = 0.4999 * min(u1 - u0, v1 - v0)
         ways = [rounded(u0, v0, u1, v1, k * half) for k in (*SQUARE_ROUND, 1.0)]
         lines = [place(np.asarray(q.exterior.coords)[:-1]) for q in ways]
@@ -1585,20 +1587,68 @@ class Reader:
         return {"t": "rect", "u": (u0 + u1) / 2, "v": (v0 + v1) / 2, "w": u1 - u0, "h": v1 - v0, "r": SQUARE_ROUND[k] * half,
                 "touch": [], "score": 0.95, "sure": True}  # fmt: skip
 
+    def walled(self, m: dict, node: dict, poly: Polygon, s: dict) -> dict:
+        """Джобът без тънките стени, през които размазаната карта го е разляла до края на детайла: вътрешният им ръб
+        личи на снимката."""
+        e = self.photo(m) if s["touch"] and s["t"] == "rect" and not s.get("shape") and not node.get("up") else None
+        if e is None:
+            return s
+        high = depth_at(m, poly)[1]
+        high = high if high > node["level"] else m["T"]
+        size = (m["U"], m["V"])
+        ends = [[max(s[k] - s[w] / 2, 0.0), min(s[k] + s[w] / 2, size[i])] for i, (k, w) in enumerate((("u", "w"), ("v", "h")))]
+        touch = []
+        for side in s["touch"]:
+            i, last = "uv".index(side[0]), side[1] == "+"
+            wall = WA.thin(e, lambda q: to_photo(m, q, high), i, size[i] * last, -1 if last else 1, ends[1 - i], WALL_MOST * max(size))
+            if wall is None or wall < THIN_WALL:
+                touch.append(side)
+            else:
+                ends[i][last] = size[i] - wall if last else wall
+        if len(touch) == len(s["touch"]):
+            return s
+        (u0, u1), (v0, v1) = ends
+        return s | {"u": (u0 + u1) / 2, "v": (v0 + v1) / 2, "w": u1 - u0, "h": v1 - v0, "touch": touch}
+
     def alike(self, m: dict, root: dict) -> None:
         """Джобовете на една стена, почти еднакви по големина с този, който на снимката със сигурност е квадратен, също
         са такива, ако и техните страни личат: на някой от четирите сянката скрива ъглите."""
         found = [(k, self.shapes(m, k)) for k in walk(root) if not k.get("up") and k is not root]
         sure = [s[0] for _, s in found if len(s) == 1 and s[0].get("sure")]
         for k, s in found:
-            if len(s) != 1 or s[0]["t"] == "rect" and not s[0].get("shape") or s[0].get("score") == 1.0:
+            if len(s) != 1 or s[0].get("score") == 1.0 or s[0]["t"] == "rect" and not s[0].get("shape") and not s[0]["touch"]:
                 continue  # вече е правоъгълник или кръгът му е на снимката
             size = math.sqrt(polygon_of(s[0]).area)
             poly = outline_of(k["mask"], m)
-            if poly is not None and any(0.75 < size / math.sqrt(q["w"] * q["h"]) < 1.2 for q in sure):
-                got = self.square(m, k, poly, s[0], loose=True)
+            like = [q for q in sure if 0.75 < size / math.sqrt(q["w"] * q["h"]) < (1.35 if s[0]["touch"] else 1.2)]
+            if poly is not None and like:
+                got = self.square_at(m, poly, like[0]) if s[0]["touch"] else self.square(m, k, poly, s[0], loose=True)
                 if got is not None:
                     s[0] = k["shape"] = got
+
+    def square_at(self, m: dict, poly: Polygon, q: dict) -> dict | None:
+        """Същият правоъгълен джоб q на друго място: там, където страните му личат най-добре около областта poly, която
+        картата е разляла през тънката стена до края на детайла."""
+        from . import rounds as RO
+
+        e, high = self.photo(m), depth_at(m, poly)[1]
+        if e is None or high <= 0:
+            return None
+        flat = np.asarray(rounded(-q["w"] / 2, -q["h"] / 2, q["w"] / 2, q["h"] / 2, q["r"]).exterior.coords)[:-1]
+
+        def shown(at: tuple) -> float:
+            on = RO.shows(e, to_photo(m, flat + at, high), 1.2)
+            return float(on.mean()) if len(on) >= 8 else 0.0
+
+        x0, y0, x1, y1 = poly.bounds
+        slack = 0.15 * min(q["w"], q["h"])
+        ways = [np.arange(min(a + d / 2, (a + b) / 2) - slack, max(b - d / 2, (a + b) / 2) + slack, 0.3)
+                for a, b, d in ((x0, x1, q["w"]), (y0, y1, q["h"]))]  # fmt: skip
+        best = max(itertools.product(*ways), key=shown)
+        best = max(itertools.product(*(np.linspace(c - 0.3, c + 0.3, 7) for c in best)), key=shown)
+        if shown(best) < SQUARE[0]:
+            return None
+        return dict(q, u=float(best[0]), v=float(best[1]))
 
     def as_long(self, m: dict, root: dict) -> None:
         """Успоредните и еднакво широки канали на една стена, от които поне два са от край до край: и този, чиито краища
@@ -1706,12 +1756,9 @@ class Reader:
         """Ръбовете на снимката (rounds.Edges); None: само картата е дадена."""
         if m is None or not m.get("photo"):
             return None
-        if m["name"] not in self.photos:
-            from . import rounds as RO
-            from . import vision as VI
+        from . import upright as UP
 
-            self.photos[m["name"]] = RO.Edges(VI.load(m["photo"]), np.asarray(m["shot"]["outer"], float))
-        return self.photos[m["name"]]
+        return UP.edges(m)
 
     def shown(self, m: dict | None, poly: Polygon) -> float | None:
         """Каква част от очертанието poly (мм) личи като ръб на снимката; None: не може да се каже."""
@@ -1972,7 +2019,7 @@ class Reader:
             d["features"].append(f)
         else:
             AS.add_hole(d, None, axis, view, max(m["U"], m["V"]), blind=face, shape={k: v for k, v in s.items()
-                                                                                     if k not in ("touch", "score", "sure")})
+                                                                                     if k not in ("touch", "score", "sure")}, tol=THIN_WALL)
             f = d["features"][-1]
             f.pop("depth", None)
             if s["t"] == "hole":  # на една ос: общо положение

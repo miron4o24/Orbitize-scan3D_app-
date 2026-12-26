@@ -319,6 +319,15 @@ def test_a_thin_end_wall_stays():
     assert set(got["touch"]) == {"u-", "u+"} and got["w"] == 70.0 and got["h"] == 20.0
 
 
+def test_a_thin_wall_beside_a_pocket_stays():
+    """Джоб на 2 мм от края на детайл от 100 мм: стената до него остава, макар че е по-тънка от 3% от размера."""
+    shape = {"t": "rect", "u": 9.0, "v": 35.0, "w": 14.0, "h": 30.0, "r": 0.0}
+    for tol, edge in ((LV.THIN_WALL, 2.0), (None, 0.0)):  # без tol ръбът е самият край на детайла
+        d = D.new("block", 100, 70, 30)
+        AS.add_hole(d, None, "z", "top", 100, blind="top", shape=dict(shape), tol=tol)
+        assert D.coord(d, d["features"][0]["u"]["lvl"]) == edge
+
+
 @pytest.mark.parametrize("dip, count", [(0.4, 4), (0, 3)])
 def test_the_fourth_mounting_hole(dip, count):
     """Три еднакви отвора в ъглите и слабо вдлъбване в четвъртия: отворите са четири. Без вдлъбване остават три."""

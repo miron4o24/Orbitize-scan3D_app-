@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 from PIL import Image, ImageDraw, ImageFilter
 from shapely.geometry import MultiPoint, Point, Polygon, box
+from shapely.ops import unary_union
 
 from app.cad import levels as LV
 from app.cad import planes as PL
@@ -191,3 +192,43 @@ def test_the_thickness_of_a_sloped_rib(right):
 
 def test_a_floor_far_from_the_map_is_something_else():
     assert WA.likely([{"low": 10, "seen": 0.8, "points": 100, "fine": 0.5}], 17, 2) is None
+
+
+@pytest.mark.parametrize("wall", [1.2, 1.6, 2.4])
+def test_a_wall_too_thin_for_the_map_is_measured_on_the_photo(wall):
+    """Кутия с тънка стена: мрежата не я вижда, а на снимката вътрешният ѝ ръб е права до самия край."""
+    e, m = drawn((box(wall, 12, 60, 50), 6.0))
+    place = lambda q: LV.to_photo(m, q, H)  # noqa: E731
+    assert WA.thin(e, place, 0, 0.0, 1, (12, 50), 4.5) == pytest.approx(wall, abs=0.15)
+    assert WA.thin(e, place, 0, L, -1, (12, 50), 4.5) is None  # отдясно джоб няма
+
+
+def open_box(wall: float):
+    """Кутия с тънка стена отляво, отворена отпред: там се вижда краят на дъното, а зад него - масата."""
+    pocket, floor = box(wall, -1, 60, 50), 6.0
+    top = box(0, 0, L, W).difference(pocket)
+    at = lambda q, z: Polygon(on_photo(np.asarray(q)[:, :2], z))  # noqa: E731
+    shapes = [(at(box(0, 0, L, W).exterior.coords, floor), FLOOR)]
+    for (x0, y0), (x1, y1) in (((wall, 0), (wall, 50)), ((wall, 50), (60, 50)), ((60, 50), (60, 0))):
+        shapes.append((Polygon(np.r_[on_photo([(x0, y0), (x1, y1)], floor), on_photo([(x1, y1), (x0, y0)], H)]), WALLS))
+    shapes.append((at(top.exterior.coords, H), TOP))
+    im = Image.new("RGB", (SIZE[0] * 3, SIZE[1] * 3), TABLE)
+    for q, colour in shapes:
+        ImageDraw.Draw(im).polygon([tuple(p) for p in np.asarray(q.exterior.coords) * 3], fill=colour)
+    im = im.resize(SIZE, Image.BOX).filter(ImageFilter.GaussianBlur(0.8))
+    _, m = drawn()
+    m["shot"]["outer"] = np.asarray(unary_union([q.buffer(0.01) for q, _ in shapes]).exterior.coords)[:-1]
+    m["shot"]["edges"] = RO.Edges(im, m["shot"]["outer"])
+    return m | {"photo": "top.jpg", "Z": np.full((190, 133), H), "M": np.ones((190, 133), bool), "step": (L / 190, W / 133)}
+
+
+def test_a_pocket_that_leaked_through_a_thin_wall_gets_it_back():
+    """Картата вижда джоба до самия край на кутията; стената отляво личи на снимката, а отпред джобът наистина е отворен."""
+    m, leaked = open_box(1.6), box(0, 0, 60, 50)
+    reader = LV.Reader.__new__(LV.Reader)
+    s = {"t": "rect", "u": 30.0, "v": 25.0, "w": 60.0, "h": 50.0, "r": 0.0, "touch": ["u-", "v-"], "score": 0.9}
+    got = reader.walled(m, {"level": 6.0}, leaked, s)
+    assert got["touch"] == ["v-"]
+    assert got["u"] - got["w"] / 2 == pytest.approx(1.6, abs=0.15) and got["u"] + got["w"] / 2 == pytest.approx(60.0)
+    assert (got["v"], got["h"]) == (25.0, 50.0)
+    assert reader.walled(m, {"level": 6.0, "up": True}, leaked, s) == s  # издатина до края няма стена

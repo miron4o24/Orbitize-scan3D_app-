@@ -121,6 +121,35 @@ def parts() -> dict:
     b = b.cut(at(50, 35, -1).rect(84, 54, forConstruction=True).vertices().circle(3).extrude(20))
     b = b.cut(at(52, 8, 5).rect(30, 6).extrude(10))
     out["cover_plate"] = (b, [100, 70, 23, 8, 10, 40, 22, 9, 32, 24, 11, 15, 12, 28, 5, 6, 3, 30, 16, 38, 72, 21], (70, 104, 168))
+
+    # Това, което хората най-често печатат: кутия за електроника с тънки стени, капак с по-тясна долна част, стойка за
+    # телефон с наклонен гръб и скоба за кабел.
+    b = at(50, 35).rect(100, 70).extrude(35).edges("|Z").fillet(3)
+    b = b.cut(at(50, 35, 2).rect(96.8, 66.8).extrude(40).edges("|Z").fillet(1.4))
+    for x in (7, 93):
+        for y in (7, 63):
+            b = b.union(at(x, y, 1).circle(3).extrude(27)).cut(at(x, y, 12).circle(1.25).extrude(30))
+    b = b.cut(cq.Workplane("XY").box(8, 12, 6).translate((0, 35, 12)))
+    b = b.cut(cq.Workplane("XZ", origin=(70, 75, 18)).circle(4).extrude(10))
+    for k in range(5):
+        b = b.cut(at(30 + 10 * k, 35, -1).slot2D(30, 3, 90).extrude(5))
+    out["thin_box"] = (b, [100, 70, 35, 1.6, 2, 33, 96.8, 66.8, 6, 2.5, 7, 28, 16, 12, 9, 29, 8, 18, 30, 3, 10, 20], (228, 228, 224))
+
+    b = at(40, 40, 18).rect(80, 80).extrude(6).edges("|Z").fillet(8).union(at(40, 40).rect(50, 50).extrude(19))
+    b = b.cut(at(40, 40, -1).rect(42, 42).extrude(17)).union(at(40, 40, 4).rect(44, 3).extrude(15))
+    b = b.cut(at(40, 40, -1).rect(62, 62, forConstruction=True).vertices().circle(2.75).extrude(40))
+    b = b.cut(at(40, 40, 21).rect(62, 62, forConstruction=True).vertices().circle(5).extrude(10))
+    out["cap"] = (b, [80, 24, 6, 18, 50, 42, 4, 16, 3, 20, 5.5, 10, 9, 62, 8, 15, 19, 12, 38.5], (206, 60, 48))
+
+    b = cq.Workplane("XZ", origin=(0, 60, 0)).polyline([(0, 0), (80, 0), (80, 6), (47.7, 6), (24.4, 56), (18.9, 56), (42.2, 6), (12, 6), (12, 14),
+                                                        (6, 14), (6, 6), (0, 6)]).close().extrude(60)  # fmt: skip
+    b = b.cut(at(27, 30, -1).slot2D(24, 10, 90).extrude(10)).cut(at(66, 30, -1).circle(7).extrude(10))
+    out["phone_stand"] = (b, [80, 60, 56, 6, 12, 14, 8, 5.5, 24, 10, 14, 27, 66, 18, 23, 42.2, 47.7, 18.9, 24.4], (66, 132, 88))
+
+    b = at(30, 8).rect(60, 16).extrude(4).union(cq.Workplane("XZ", origin=(30, 16, 4)).circle(11).extrude(16))
+    b = b.cut(at(30, 8, -20).rect(80, 40).extrude(20)).cut(cq.Workplane("XZ", origin=(30, 17, 4)).circle(8).extrude(20))
+    b = b.cut(at(30, 8, -1).rect(16, 40).extrude(5)).cut(at(30, 8, -1).rect(46, 0.001, forConstruction=True).vertices().circle(2.25).extrude(10))
+    out["cable_clip"] = (b, [60, 16, 15, 4, 22, 16, 3, 4.5, 7, 46, 8, 11, 19, 38], (238, 190, 60))
     return out
 
 

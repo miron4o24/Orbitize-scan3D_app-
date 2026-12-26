@@ -35,6 +35,7 @@ from . import levels as LV
 from . import photos as P
 from . import rank
 from . import render as R
+from . import upright as UP
 
 VIEWS = P.NAMES + tuple(P.LEGACY)  # имената на снимките (и от първия вариант: side, end)
 FILES = {"part.step": "model/step", "part.py": "text/x-python; charset=utf-8", "part.stl": "model/stl",
@@ -372,6 +373,33 @@ def check_sizes(sh: dict, lay: dict, L: float, W: float) -> None:
                             f"ширината е около {D.mm(round(L * r))} мм. Проверете двете мерки (Назад).")  # fmt: skip
 
 
+TURNS = "turns.json"  # снимките, обърнати не както казва приложението: {изглед: [по u, по v]}
+
+
+def read_photos(job: Path, sh: dict, size: tuple, flips: dict, flat: bool) -> tuple[dict, dict, list[str], dict | None]:
+    """(подреждането на снимките, изгледите, предупрежденията, картите на височините). Снимка отстрани, обърната не както
+    казва приложението, се познава по останалите (upright.py) и се помни за детайла; обръщането на ръка е след това."""
+
+    def look(by: dict) -> tuple:
+        lay = layout(job, sh, size, by)
+        check_sizes(sh, lay, *size[:2])
+        return lay, *P.views_mm(sh, lay, *size), {} if flat else level_maps(job, sh, lay, *size)
+
+    (job / "cad" / TURNS).unlink(missing_ok=True)
+    got = look({})
+    lay, views, _, maps = got
+    turned = {}
+    if maps:
+        try:
+            turned = UP.turns(maps, views, lay)
+        except Exception:  # noqa: BLE001 - без проверката снимките са обърнати, както казва приложението
+            log.exception("не личи как са обърнати снимките")
+    if turned:
+        log.info("обърнати снимки: %s", turned)
+        (job / "cad" / TURNS).write_text(json.dumps(turned), encoding="utf-8")
+    return look(flips) if turned or any(map(any, flips.values())) else got
+
+
 def assemble(job: Path, values: dict, flips: dict | None = None, flat: bool = False, cylinder: bool = False) -> dict:
     """Описанието от снимките и измерените общи размери (L, W, H или D за кръглото сечение). flat: плосък детайл
     (избран в приложението или тънък спрямо размерите отгоре): само очертанието отгоре с една дебелина, а ръбовете
@@ -391,17 +419,14 @@ def assemble(job: Path, values: dict, flips: dict | None = None, flat: bool = Fa
     except ValueError as e:
         raise D.DesignError("Въведете общите размери в милиметри.") from e
     flips = sanitize_flips(flips)
-    lay = layout(job, sh, (L, W, H), flips)
-    check_sizes(sh, lay, L, W)
-    views, warnings = P.views_mm(sh, lay, L, W, H)
     chosen = bool(flat)
     flat = chosen or H <= FLAT_RATIO * min(L, W)
+    lay, views, warnings, maps = read_photos(job, sh, (L, W, H), flips, flat)
     if flat:
         sides = [P.TITLE[n] for n in ("front", "back", "right", "left")]  # предупрежденията за тях не важат
         warnings = [w for w in warnings if not any(t in w for t in sides)]
         lay = lay | {"warnings": [w for w in lay["warnings"] if not any(t in w for t in sides)]}
     (job / "cad" / "cameras.json").unlink(missing_ok=True)
-    maps = {} if flat else level_maps(job, sh, lay, L, W, H)
     if maps:
         views = LV.better_views(views, maps)
         maps = LV.reframed(maps, views)
@@ -741,24 +766,33 @@ def layout(job: Path, sh: dict, sizes: tuple, flips: dict) -> dict:
     (флашка), се вижда отстрани еднакво и обърнат: само границата капачка/тяло, по-близо до края отгоре, отколкото
     отдолу, казва коя страна на снимката отстрани е горната. Иначе всичко отпред (скосеният край, стъпалата) е
     наобратно спрямо снимката отгоре."""
-    lay = P.layout(sh, sizes, flips)
+    path = job / "cad" / TURNS
+    turned = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}  # познатите по другите снимки
+    lay = P.layout(sh, sizes, turned)
+    if seam_turned(job, sh, sizes, lay):
+        fu, fv = turned.get("side", [False, False])
+        turned["side"] = [fu, not fv]
+        lay = P.layout(sh, sizes, turned)
+    if not any(map(any, flips.values())):
+        return lay
+    none = [False, False]
+    return P.layout(sh, sizes, {v: [a != b for a, b in zip(flips.get(v, none), turned.get(v, none))] for v in ("side", "end")})
+
+
+def seam_turned(job: Path, sh: dict, sizes: tuple, lay: dict) -> bool:
+    """Обърната ли е снимката отстрани според косата граница между частите."""
     L, W, H = sizes
     side = next((n for n, o in lay["orient"].items() if o["view"] == "side" and o["primary"]), None)
     if side is None or H <= FLAT_RATIO * min(L, W):
-        return lay
+        return False
     try:
         cuts = [(x, xb) for x, xb in seams(job, sh, lay, L, W, H) if xb is not None and abs(x - xb) > D.SPLIT_SLANT]
     except Exception:  # noqa: BLE001 - снимка, която не се чете: без проверката
-        return lay
+        return False
     if not cuts:
-        return lay
+        return False
     same, flipped = seam_side(job, sh, lay, L, H, cuts)
-    if flipped < SEAM_SIDE * same or flipped - same < 3.0:
-        return lay
-    fl = dict(flips)
-    fu, fv = fl.get("side", [False, False])
-    fl["side"] = [fu, not fv]
-    return P.layout(sh, sizes, fl)
+    return flipped >= SEAM_SIDE * same and flipped - same >= 3.0
 
 
 def seam_side(job: Path, sh: dict, lay: dict, L: float, H: float, cuts: list) -> tuple[float, float]:

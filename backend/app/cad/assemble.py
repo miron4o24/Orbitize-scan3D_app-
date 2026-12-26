@@ -607,9 +607,10 @@ def add_detail(d: dict, pts: np.ndarray, axis: str, view: str, size: float, face
 
 
 def add_hole(d: dict, pts: np.ndarray, axis: str, view: str, size: float, blind: str | None = None,
-             shape: dict | None = None) -> None:
+             shape: dict | None = None, tol: float | None = None) -> None:
     """Отвор (кръгъл, канал или правоъгълен) по оста `axis`: проходен, или глух от стената `blind` (с дълбочина за
-    мерене; оценката е само приблизителна - отвътре отворът не се вижда)."""
+    мерене; оценката е само приблизителна - отвътре отворът не се вижда). tol: ръб до толкова мм от края на детайла е
+    самият край (без него: 3% от размера, а стената на кутия често е по-тънка)."""
     shape = shape or fit.hole_shape(pts, size, D.total(d, axis))
     a, b = D.plane_axes(axis)
     fid = D.new_feature_id(d, shape["t"])
@@ -660,7 +661,7 @@ def add_hole(d: dict, pts: np.ndarray, axis: str, view: str, size: float, blind:
             near_start = c < tot / 2
             edge = c - s / 2 if near_start else c + s / 2
             lvl = D.level_for(d, ax, clamp(edge, tot), "Положение на " + ("канала" if f["t"] == "slot" else "отвора"),
-                              what, view=view, merge=False)  # fmt: skip
+                              what, view=view, merge=False, tol=tol)  # fmt: skip
             f[key] = {"lvl": lvl, "anchor": "min" if near_start else "max"}
     d["features"].append(f)
 

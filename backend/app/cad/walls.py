@@ -25,6 +25,7 @@ CLEARLY = 1.25  # и толкова пъти повече от всяко дру
 APART_MM = 1.2  # на повече от толкова мм от него
 TOO_FAR = 2.5  # пъти обичайната грешка на мрежата: ръб толкова далеч от нейното дъно е на нещо друго
 COARSE = 2.5  # мм за пиксел: по-грубо перспективата не мери по-добре от мрежата
+THIN = (0.6, 1.5, 0.6)  # тънка стена: толкова от ръба ѝ личи; на толкова пиксела (и дял от дебелината) от края е
 RIM = (0.85, 0.6)  # толкова от силата на най-близкия ръб има и горният ръб на джоба (личи, колко е рязък)
 
 
@@ -146,6 +147,34 @@ def straight(e: RO.Edges, place, bounds: tuple, reach: float, free: tuple = ()) 
             b[i] += float((w * s[near]).sum() / w.sum()) if w.sum() > 0 else float(s[k])
             seen[i] = line[k]
     return tuple(b.tolist()), seen
+
+
+def thin(e: RO.Edges, place, i: int, at: float, inward: int, span: tuple[float, float], most: float) -> float | None:
+    """Колко мм е дебела стената между джоб и края на детайла (правата u или v = at по оста i, навътре е inward): вътрешният
+    ѝ ръб е права, успоредна на края и отделена от него, по цялата дължина на джоба (span). None: такава няма и джобът
+    стига до края. place: точки в мм -> пиксели; most: по-дебела стена вече личи на картата."""
+    pts = np.empty((64, 2))
+    pts[:, i], pts[:, 1 - i] = at, span[0] + (span[1] - span[0]) * np.linspace(0.14, 0.86, 64)
+    base = place(pts)
+    per = (place(pts + 0.2 * inward * np.eye(2)[i]) - base) / 0.2
+    way = np.repeat(unit(base[-1:] - base[:1]), len(pts), 0)
+    fine = float(np.median(np.abs(per[:, 0] * way[:, 1] - per[:, 1] * way[:, 0]))) * e.k
+    s = np.arange(0.0, most, 0.5 / max(fine, 0.2))
+    spots = base[:, None] + per[:, None] * s[:, None]
+    q = (spots - e.at - 0.5) * e.k
+    room = ndimage.map_coordinates(e.room, [q[..., 1], q[..., 0]], order=1, cval=0.0)
+    inside = (room > np.maximum(RO.RIM + THIN[1], THIN[2] * s * fine)).mean(0) >= 0.7  # краят на детайла наистина е при at
+    rough = edge(e, spots, np.repeat(way[:, None], len(s), 1))
+    line = np.where(inside, np.minimum(rough / (2 * e.least), 1).mean(0), 0.0)
+    strong = np.where(inside, rough.mean(0), 0.0)
+    peak = (line >= max(THIN[0], RIM[0] * line.max())) & (strong >= RIM[1] * strong.max()) & (strong == ndimage.maximum_filter1d(strong, 5))
+    if not peak.any():
+        return None
+    k = int(np.flatnonzero(peak)[0])  # най-външният: по-навътре е основата на стената
+    near = slice(max(k - 3, 0), k + 4)
+    sharp = edge(e, spots[:, near], np.repeat(way[:, None], len(s[near]), 1), True).mean(0)
+    w = np.maximum(sharp - 0.5 * sharp.max(), 0)
+    return float((w * s[near]).sum() / w.sum()) if w.sum() > 0 else float(s[k])
 
 
 def places(e: RO.Edges, at: np.ndarray, way: np.ndarray, nx: np.ndarray, reach: float, long: bool) -> tuple[np.ndarray, np.ndarray]:

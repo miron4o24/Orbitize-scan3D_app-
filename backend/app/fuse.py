@@ -1245,7 +1245,9 @@ def fuse(dense: Path, inputs: Path, crops_file: Path, out: Path) -> None:
             vol[:, :, : sheet.shape[2]][sheet] = 1.0
             note(f"thin sheet on the table cut off: {sheet.sum() * step**3 / size**3:.2%} of the size cubed")
     vol[[0, -1]] = vol[:, [0, -1]] = vol[:, :, [0, -1]] = 1.0  # затворено при границата на мрежата
+    del tsdf, weight, wv, frames, active, todo  # опростяването на мрежата също иска памет
     verts, faces, _, _ = measure.marching_cubes(vol, 0.0)
+    del vol
     mesh = trimesh.Trimesh(verts * step + lo, faces)
     mesh = max(mesh.split(only_watertight=False), key=lambda m: len(m.faces))
     if mesh.volume < 0:
