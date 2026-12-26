@@ -139,7 +139,7 @@ def test_walls_move_together_and_the_frame_stays():
     lines = trace.walls(cs, 100, 80)
     assert [k for k, w in lines.items() if w[3]] == [0, 1, 5, 6, 7]
     got = trace.shifted(cs, {k: 1.0 for k in lines}, 100, 80)  # навън: каналът се стеснява, а дъното му отива надясно
-    assert [c[:2] for c in got] == pytest.approx([(0, 0), (100, 0), (100, 21), (61, 21), (61, 59), (100, 59), (100, 80), (0, 80)])
+    assert np.allclose([c[:2] for c in got], [(0, 0), (100, 0), (100, 21), (61, 21), (61, 59), (100, 59), (100, 80), (0, 80)])
     assert got[3][2] == 4.0
 
 
@@ -295,6 +295,32 @@ def test_a_cut_across_that_the_side_photos_do_not_show_is_dropped(real):
     r.floors()
     assert (f in r.new) == (f in r.d["features"]) == real
     assert r.model.occ.all() != real
+
+
+def test_a_narrow_canal_that_the_camera_cannot_see_through_stays():
+    """Канал 4 мм близо до края: погледнат от средата, през него не се вижда и очертанието отпред е цял правоъгълник.
+    Това не значи, че го няма (радиатор: един от седемте канала изчезваше)."""
+    r = reader({n: side_photo(n, steps((box(0, 0, L, H), W))) for n in ("front", "back")})
+    s = {"t": "rect", "u": 90.0, "v": W / 2, "w": 4.0, "h": W, "r": 0.0, "touch": ["v-", "v+"]}
+    f = r.add({"face": "top", "axis": "z", "view": "top", "U": L, "V": W}, s, 20.0)
+    r.model.cut("z", 1, r.model.raster("z", [box(88, 0, 92, W).exterior.coords]), 20.0, f)
+    r.floors()
+    assert f in r.new and not r.model.occ.all()
+
+
+def test_a_canal_like_the_others_is_as_long_as_they_are():
+    canal = lambda v, long=70.0, wide=4.3: {"t": "rect", "u": 35.0, "v": v, "w": long, "h": wide, "r": 0.0,  # noqa: E731
+                                            "touch": ["u-", "u+"] if long == 70 else []}  # fmt: skip
+
+    def after(*shapes) -> list[float]:
+        root = {"kids": [{"kids": [], "shapes": [q]} for q in shapes]}
+        LV.Reader.as_long(reader({}), {"U": 70.0, "V": 50.0}, root)
+        return [q["w"] for q in shapes]
+
+    assert after(canal(10), canal(20), canal(30, 63.2)) == [70, 70, 70]
+    assert after(canal(10), canal(20), canal(30, 40.0)) == [70, 70, 40.0]  # къс джоб
+    assert after(canal(10), canal(20), canal(30, 63.2, 8.0)) == [70, 70, 63.2]  # друг канал
+    assert after(canal(10), canal(30, 63.2)) == [70, 63.2]  # само един като него
 
 
 def test_the_scale_of_a_photo_is_of_the_wall_that_it_shows():

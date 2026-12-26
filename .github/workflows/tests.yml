@@ -71,8 +71,7 @@ jobs:
       - name: Библиотеки
         run: |
           sudo apt-get update && sudo apt-get install -y --no-install-recommends libgl1 libglu1-mesa libegl1 libopengl0 libxrender1
-          pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
-          pip install -r requirements.txt
+          pip install -r requirements.txt --extra-index-url https://download.pytorch.org/whl/cpu
       - name: Тестове
         env:
           QT_QPA_PLATFORM: offscreen

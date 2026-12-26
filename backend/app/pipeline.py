@@ -629,6 +629,9 @@ def sharpened_masks(work: Path, dense: Path, views: M.Views, masks: list, cloud:
     return sharp if use else None
 
 
+COARSER = 1.4  # толкова по-едра е мрежата на сливането при втория опит (под половината от паметта)
+
+
 def fused_surface(work: Path, dense: Path, views: M.Views, cloud: M.Cloud, hull: trimesh.Trimesh | None, sh,
                   voxel: float = F.VOXEL, flap: float | None = None, passes: int = F.PASSES):  # fmt: skip
     """Повърхността, слята от картите на дълбочината на кадрите (app/fuse.py), или None: няма обвивка или изрязвания с
@@ -638,15 +641,20 @@ def fused_surface(work: Path, dense: Path, views: M.Views, cloud: M.Cloud, hull:
     if hull is None or not crops.exists():
         return None
     inputs, out = work / "fuse_inputs.npz", work / "fused.ply"
-    np.savez(inputs, names=np.array(views.names), to_up=cloud.to_up, voxel=voxel, flap=F.FLAP if flap is None else flap,
-             passes=passes,
-             ground_z=np.nan if cloud.ground_z is None else cloud.ground_z, hull_v=hull.vertices, hull_f=hull.faces)  # fmt: skip
-    try:
-        sh("fusing depth", [sys.executable, F.__file__, dense, inputs, crops, out])
-        info = json.loads(out.with_suffix(".json").read_text())
-        mesh = trimesh.load(out, force="mesh")
-    except (Failed, OSError, ValueError, KeyError) as e:
-        note(work.parent, f"depth fusion: failed ({e}); using the dense points")
+    mesh = None
+    for grow in (1.0, COARSER):  # втори опит с по-малко памет: без сливането остава само гладката форма от очертанията
+        np.savez(inputs, names=np.array(views.names), to_up=cloud.to_up, voxel=voxel * grow, passes=passes,
+                 flap=F.FLAP if flap is None else flap, most=F.MAX_VOXELS / grow**3,
+                 ground_z=np.nan if cloud.ground_z is None else cloud.ground_z, hull_v=hull.vertices, hull_f=hull.faces)  # fmt: skip
+        try:
+            sh("fusing depth", [sys.executable, F.__file__, dense, inputs, crops, out])
+            info = json.loads(out.with_suffix(".json").read_text())
+            mesh = trimesh.load(out, force="mesh")
+            break
+        except (Failed, OSError, ValueError, KeyError) as e:
+            note(work.parent, f"depth fusion: failed ({e}); "
+                 + ("again with a coarser grid" if grow == 1 else "using the dense points"))  # fmt: skip
+    if mesh is None:
         return None
     size = float(np.ptp(cloud.points, axis=0).max())
     surface, _ = trimesh.sample.sample_surface(mesh, 400_000, seed=0)  # (проверка, а не моделът)

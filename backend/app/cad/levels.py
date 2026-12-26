@@ -1415,6 +1415,7 @@ class Reader:
         self.near = resized(self.model.near(m["axis"], m["sign"]), m["Z"].shape)
         self.twins(m, root)
         self.alike(m, root)
+        self.as_long(m, root)
         self.visit(m, root, None)
 
     def twins(self, m: dict, root: dict) -> None:
@@ -1598,6 +1599,20 @@ class Reader:
                 got = self.square(m, k, poly, s[0], loose=True)
                 if got is not None:
                     s[0] = k["shape"] = got
+
+    def as_long(self, m: dict, root: dict) -> None:
+        """Успоредните и еднакво широки канали на една стена, от които поне два са от край до край: и този, чиито краища
+        са почти до ръба, е такъв (там картата е размазана)."""
+        found = [s for k in walk(root) if k is not root and not k.get("up") for s in self.shapes(m, k)
+                 if s["t"] == "rect" and not s.get("shape")]  # fmt: skip
+        for key, long, wide, total in (("u", "w", "h", m["U"]), ("v", "h", "w", m["V"])):
+            ends = {f"{key}-", f"{key}+"}
+            whole = [s for s in found if ends <= set(s["touch"])]
+            for s in found:
+                like = [q for q in whole if abs(q[wide] - s[wide]) < 0.15 * q[wide]]
+                near = min(s[key] - s[long] / 2, total - s[key] - s[long] / 2) > -0.01 * total and s[long] > AS_LONG * total
+                if near and s not in whole and len(like) > 1:
+                    s.update({long: total, key: total / 2, "r": like[0]["r"], "touch": sorted({*s["touch"], *ends})})
 
     def rings(self, m: dict) -> list[dict]:
         """Кръговете по стената (rounds.py) в мм, всеки на височината на ръба си: "hole" - около отвор, "boss" - по
@@ -2397,16 +2412,15 @@ class Reader:
                 break
             model.rebuilt(model.without)
 
-    def strips(self, axis: str, side: str, floor: float, within: tuple[float, float, str] | None = None) -> list[float]:
+    def strips(self, axis: str, side: str, floor: float) -> list[float]:
         """Докъде по axis (мм) стига материалът на снимките отстрани там, където силуетът на формата свършва на floor: по
-        едно число от всяка снимка за всяка такава ивица. within: само между две места по дадена ос."""
+        едно число от всяка снимка за всяка такава ивица."""
         model, out = self.model, []
         full, even = model.size[axis], LEDGE_EVEN * max(model.size.values())
         for along in "xyz":
             if along == axis:
                 continue
             k = D.plane_axes(along).index(axis)
-            third = D.plane_axes(along)[1 - k]
 
             def tops(on: np.ndarray, k: int = k) -> np.ndarray:  # докъде стига материалът на всяко място, мм
                 on = on.T if k == 0 else on
@@ -2414,11 +2428,6 @@ class Reader:
                 return np.where(on.any(1), 1 - np.argmax(on[:, ::-1], 1) / on.shape[1], np.nan) * full
 
             here = np.abs(tops(model.shadow(along)) - floor) < 1.5 * model.h
-            if within is not None:
-                if third != within[2]:
-                    continue
-                at = (np.arange(len(here)) + 0.5) / len(here) * model.size[third]
-                here &= (at > within[0]) & (at < within[1])
             ends = np.flatnonzero(np.diff(np.r_[False, here, False].astype(int))) * FINE
             runs = [(a, b) for a, b in zip(ends[::2], ends[1::2]) if b - a >= LEDGE_CELLS * FINE]
             for s in self.sights(along) if runs else []:
@@ -2436,13 +2445,7 @@ class Reader:
         d, model = self.d, self.model
         big = max(model.size.values())
         for f in [f for f in self.new if f["t"] == "rect" and f.get("over") and f.get("depth") and not f.get("keep")]:
-            (axis, side), poly, deep = D.FACES[f["face"]], feature_polygon(d, f), D.value(d, f["depth"])
-            if f.get("islands") or poly is None:
-                continue
-            a = poly.bounds
-            seen = [q for k, third in enumerate(D.plane_axes(axis))
-                    for q in self.strips(axis, side, model.size[axis] - deep, (a[k], a[k + 2], third))]  # fmt: skip
-            if len(seen) > 1 and model.size[axis] - np.median(seen) < NO_CUT * deep:
+            if not f.get("islands") and self.denied(f):
                 self.dropped(f)
         steps = {f["depth"] for f in self.new if f["t"] == "layer" and f.get("depth")}  # върхът на издатина не е дъно
         for i, (axis, side) in ((i, way) for i, way in dims.items() if i in steps):
@@ -2454,6 +2457,25 @@ class Reader:
             if now is not None and 0.02 * big < now < full - 0.3 and abs(now - (full - floor)) > FLOOR_NEAR * big:
                 self.deeper(i, axis, side, full - floor, now)
                 model.rebuilt(model.without)
+
+    def denied(self, f: dict) -> bool:
+        """През този изрез на снимките отстрани би се виждало, а там има материал. Тесен канал встрани от средата на
+        снимката не се вижда през него и нищо не казва."""
+        model = self.model
+        kept, own = set(model.without), {i for i, who in enumerate(model.whose) if who == f["id"]}
+        sights = [s for along in "xyz" if along != f["axis"] for s in self.sights(along)]
+        open_ = model.occ.copy()
+        model.rebuilt(kept | own)
+        shut = model.occ.copy()
+        model.rebuilt(kept)
+        full = []
+        for s in sights:
+            gap = ndimage.binary_opening(s.made(shut)[0] & ~s.made(open_)[0], iterations=2)
+            i = "xyz".index(s.axis)
+            whole = (shut.any(i) & ~open_.any(i)).sum() * model.h**2  # целият отвор, мм2
+            if gap.any() and gap.sum() * (s.big / proof.CELLS) ** 2 >= SEEN_GAP * whole:
+                full.append(float((gap & s.seen()).sum() / gap.sum()))
+        return bool(full) and float(np.median(full)) > 1 - NO_CUT
 
     def dropped(self, f: dict) -> None:
         """Без този елемент: в описанието и във формата."""
@@ -3051,7 +3073,9 @@ FEWER = (1.0, 2.2)
 
 FLOOR_NEAR = 0.02  # стена на силуета до толкова (дял от най-големия размер) от дъното на стъпало е самото то
 LEDGE_CELLS = 3  # най-тясната ивица (кубчета), чиято височина се чете от очертанието отстрани
-NO_CUT = 0.35  # изрез, от чиято дълбочина на снимките отстрани личи под толкова, го няма
+AS_LONG = 0.85  # канал, дълъг поне толкова от стената, може да е от край до край като другите до него (as_long)
+NO_CUT = 0.35  # изрез, от чийто отвор на снимките отстрани е празно под толкова, го няма (denied)
+SEEN_GAP = 0.4  # и каква част от отвора му трябва да се вижда през него от камерата, за да казва снимката нещо
 LEDGE_EVEN = 0.012  # и докъде (дял от най-големия размер) се разминават измерванията ѝ
 FLOOR_SEEN = 0.06  # ръбът на стъпалото трябва да личи на снимките поне толкова дълъг (дял от най-големия размер)
 

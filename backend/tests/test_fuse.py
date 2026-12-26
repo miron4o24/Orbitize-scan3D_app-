@@ -1,6 +1,8 @@
 """Части от сливането на дълбочината (app/fuse.py)."""
 
+import json
 import struct
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -8,6 +10,8 @@ import trimesh
 from scipy import ndimage
 
 from app import fuse as F
+from app import mesh as M
+from app import pipeline as P
 
 
 def test_facing_is_the_cosine_to_the_surface():
@@ -345,3 +349,29 @@ def test_a_depth_map_is_read_without_keeping_the_file(tmp_path):
     path.write_bytes(body + b"x")
     with pytest.raises(ValueError):
         F.read_dmap(path)
+
+
+@pytest.mark.parametrize("broken, voxels", [(0, [1.0]), (1, [1.0, P.COARSER]), (2, [1.0, P.COARSER])])
+def test_when_the_fusion_runs_out_of_memory_it_is_done_again_on_a_coarser_grid(tmp_path, broken, voxels):
+    """Без сливането остава само гладката форма от очертанията (кутия с панти излизаше като бала), затова има втори опит
+    с под половината от паметта."""
+    work = tmp_path / "work"
+    work.mkdir()
+    np.savez(work / P.CROPS, x=1)
+    ball = trimesh.creation.icosphere(subdivisions=4)
+    cloud = M.Cloud(ball.vertices.copy(), ball.vertex_normals.copy(), np.ones((len(ball.vertices), 4)), np.eye(3), None)
+    views = M.Views(np.zeros((4, 3, 3)), np.zeros((4, 3)), np.zeros((4, 4)), list("abcd"))
+    tried = []
+
+    def sh(name, argv):
+        with np.load(argv[3]) as z:
+            tried.append((float(z["voxel"]) / 0.0025, float(z["most"]) / F.MAX_VOXELS))
+        if len(tried) <= broken:
+            raise P.Failed("exit code 1")
+        ball.export(argv[5])
+        Path(argv[5]).with_suffix(".json").write_text(json.dumps({"frames": 4, "total": 4, "shapes": []}))
+
+    mesh = P.fused_surface(work, tmp_path, views, cloud, ball, sh, voxel=0.0025)
+    assert (mesh is None) == (broken == 2)
+    assert [a for a, _ in tried] == pytest.approx(voxels)
+    assert [b for _, b in tried] == pytest.approx([v**-3 for v in voxels])

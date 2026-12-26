@@ -538,7 +538,8 @@ def agreeing(frames: list, near: float, measured: list | None = None, margin: fl
         rows, cols = np.nonzero(z > 0)
         z = z[rows, cols].astype(np.float64)
         u, v = x0 + 2 * cols, y0 + 2 * rows
-        X = np.stack([(u - K[0, 2]) / K[0, 0] * z, (v - K[1, 2]) / K[1, 1] * z, z], 1) @ R.astype(np.float64) + C
+        X = np.stack([(u - K[0, 2]) / K[0, 0] * z, (v - K[1, 2]) / K[1, 1] * z, z], 1)
+        X = PAR.turned(X, R.T.astype(np.float64)) + C
         seen, through = np.zeros(len(z), np.int32), np.zeros(len(z), np.int32)
         others = [j for j in np.argsort(turn[i]) if j != i and turn[i, j] >= AGREE_APART][:ask]
         for j in others:
@@ -1071,8 +1072,9 @@ def fuse(dense: Path, inputs: Path, crops_file: Path, out: Path) -> None:
     pad = max(OUTSIDE * size, TRUNC * step) + 3 * step
     lo = hull.bounds[0] - pad
     shape = np.ceil((hull.bounds[1] + pad - lo) / step).astype(int) + 1
-    if np.prod(shape) > MAX_VOXELS:
-        grow = (np.prod(shape) / MAX_VOXELS) ** (1 / 3)
+    most = float(z["most"]) if "most" in z.files else MAX_VOXELS
+    if np.prod(shape) > most:
+        grow = (np.prod(shape) / most) ** (1 / 3)
         step *= grow
         shape = np.ceil(shape / grow).astype(int) + 1
     trunc = TRUNC * step
@@ -1081,7 +1083,6 @@ def fuse(dense: Path, inputs: Path, crops_file: Path, out: Path) -> None:
     reach = int(np.ceil(max(OUTSIDE * size / step, TRUNC))) + 1  # по-нататък не се пита
     sdf = hull_distance(hull, lo, tuple(shape), step, reach).ravel()
     tsdf = np.clip(sdf / trunc, -1, 1)
-    weight = np.full(tsdf.shape, HULL_WEIGHT, np.float32)
     rim_cells = np.flatnonzero(np.abs(sdf) <= trunc) if HULL_RIM > 0 else None
     held = None
     active = np.flatnonzero(sdf <= OUTSIDE * size).astype(np.int32)
@@ -1096,7 +1097,7 @@ def fuse(dense: Path, inputs: Path, crops_file: Path, out: Path) -> None:
     def centres(idx: np.ndarray) -> np.ndarray:
         """Центровете на клетките idx в координатите на камерите; за блок наведнъж, за да не стоят всички в паметта."""
         at = np.stack([a.astype(np.float32) for a in np.unravel_index(idx, tuple(shape))], 1)
-        return (at * np.float32(step) + lo.astype(np.float32)) @ to_up.astype(np.float32)
+        return PAR.turned(at * np.float32(step) + lo.astype(np.float32), to_up.T.astype(np.float32))
 
     note(f"{len(active) / 1e6:.1f} million cells near the hull")
 
@@ -1197,9 +1198,10 @@ def fuse(dense: Path, inputs: Path, crops_file: Path, out: Path) -> None:
                                                  prev, trunc, told), starts))  # fmt: skip
 
     passes = (int(z["passes"]) if "passes" in z.files else PASSES) if OUTLIER > 0 else 1
-    empty_tsdf, empty_weight, prev = tsdf, weight, None
+    empty_tsdf, prev = tsdf, None
     for k in range(passes):
-        tsdf, weight = empty_tsdf.copy(), empty_weight.copy()
+        tsdf = weight = None  # от предишния проход остава само prev
+        tsdf, weight = empty_tsdf.copy(), np.full(empty_tsdf.shape, HULL_WEIGHT, np.float32)
         if told is not None:
             told[:] = 0
         dropped = vote(tsdf, weight, prev)
@@ -1228,7 +1230,7 @@ def fuse(dense: Path, inputs: Path, crops_file: Path, out: Path) -> None:
         note(f"outlines touch {np.mean(sup >= RIM_FULL):.0%} of the hull in {RIM_FULL}+ frames; the hull holds "
              f"{np.mean(extra > 0.5 * HULL_RIM):.0%} of the cells at its surface")  # fmt: skip
         del at, near, extra, doubt, told
-    del empty_tsdf, empty_weight, prev
+    del empty_tsdf, prev
     note(f"{used} of {len(names)} frames fused")
 
     vol = tsdf.reshape(tuple(shape))
