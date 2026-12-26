@@ -21,6 +21,7 @@ import itertools
 import json
 import logging
 import math
+import re
 import threading
 import warnings
 from functools import partial
@@ -36,6 +37,7 @@ from shapely.ops import unary_union
 from .. import guard
 from . import design as D
 from . import fit
+from . import mirror
 from . import photos as P
 from . import planes as PL
 from . import proof, trace
@@ -1287,6 +1289,7 @@ RIM_SEEN = 0.6  # личи ли толкова от очертанието му,
 RIM_NONE = 0.3  # а под толкова го няма
 RIM_MORE = 0.1  # между двете: трябва да личи с толкова повече, отколкото същото очертание, преместено встрани
 FLOOR_PART = 0.5  # толкова от вътрешността е с цвета и яркостта на стената: вижда се дъно
+NESTED = 0.75  # отвор в друг отвор: площта му е най-много толкова от площта на другия
 BLIND = (0.8, 0.1)  # глух отвор само от снимката: поне толкова от кръга е тъмно и най-много толкова - с цвета на стената
 BLIND_DEEP = (2.5, 0.6)  # предложената му дълбочина (мери се): толкова диаметъра, но най-много толкова от материала под него
 RING_TOP = 0.03  # кръг до толкова (дял от височината) от най-високото: мястото му не зависи от картата
@@ -1867,6 +1870,38 @@ class Reader:
                 g["depth"] = f["depth"]
             model.rebuilt(model.without)
 
+    def nested(self) -> None:
+        """Проходен отвор, на чието място срещуположната снимка показва друг, не е проходен: ако беше, и там щеше да се
+        вижда той. Това е гнездо за глава на винт или джоб в ъгъла на кутия, а до другата страна стига само другият."""
+        from . import rounds as RO
+
+        d, cut = self.d, []
+        holes = [(f, feature_polygon(d, f)) for f in self.new if f["t"] in ("hole", "rect", "slot") and f.get("face") in D.FACES
+                 and not f.get("depth") and not f.get("keep")]  # fmt: skip
+        for f, poly in holes:
+            m = next((m for m in self.maps.values() if m["face"] == f["face"]), None)
+            others = [q for g, q in holes if g is not f and g["axis"] == f["axis"] and poly is not None and q is not None
+                      and q.area < poly.area and overlap(q, poly) > 0.5]  # fmt: skip
+            if m is None or not others:
+                continue
+            beyond, e, line = facing(self.maps, m), self.photo(m), np.asarray(poly.exterior.coords)[:-1]
+            wide, small = self.rim_seen(beyond, poly), max(self.rim_seen(beyond, q) for q in others)
+            table = 1.0 if e is None else RO.within(e, to_photo(m, line, m["T"]))["table"]
+            inside = any(q.area < NESTED * poly.area and overlap(q, poly) > 0.9 for q in others)
+            if table > 0.5 or not (inside if beyond is None else small >= RIM_SEEN and small > wide + 0.2):
+                continue  # през него се вижда масата, или и от другата страна е същият
+            a, b = poly.bounds[2] - poly.bounds[0], poly.bounds[3] - poly.bounds[1]
+            deep = min(BLIND_DEEP[0] * min(a, b), BLIND_DEEP[1] * m["T"])
+            f["depth"] = self.depth_dim(m["face"], f, deep, False)
+            self.through[f["axis"]] = [t for t in self.through[f["axis"]] if iou(t, poly) < 0.9]
+            cut.append((f, m, D.value(d, f["depth"])))
+        for f, m, deep in cut:
+            for k, (what, a) in enumerate(self.model.steps):
+                if what == "cut" and self.model.whose[k] == f["id"]:
+                    self.model.steps[k] = (what, (a[0], m["sign"], a[2], deep))
+        if cut:
+            self.model.rebuilt(self.model.without)
+
     def blind(self) -> None:
         """Тъмен кръг на снимката, който картата не показва, а на срещуположната снимка го няма: глух отвор (за винт в
         стойка на платка, кернер). Колко е дълбок, не се вижда: мери се."""
@@ -2039,16 +2074,21 @@ class Reader:
             self.model.rebuilt(self.model.without)
         self.deep = []
 
+    def rim_seen(self, m: dict | None, poly: Polygon, beside: Polygon | None = None) -> float:
+        """Каква част от очертанието poly личи като ръб на снимката m. Височината му е тази около него (около beside)."""
+        from . import rounds as RO
+
+        e = None if m is None else self.photo(m)
+        high = 0.0 if e is None else depth_at(m, beside or poly)[1]
+        if high <= 0:
+            return 0.0
+        on = RO.shows(e, to_photo(m, np.asarray(poly.exterior.coords)[:-1], high), 1.5)
+        return float(on.mean()) if len(on) >= 8 else 0.0
+
     def as_wide(self, m: dict, poly: Polygon, less: Polygon) -> bool:
         """И на тази снимка отворът е широк колкото poly, а не колкото less: на малък отвор картата показва само тъмното
         дъно, а ръбът му се вижда на снимката."""
-        from . import rounds as RO
-
-        e, high = self.photo(m), depth_at(m, poly)[1]
-        if e is None or high <= 0:
-            return False
-        seen = [RO.shows(e, to_photo(m, np.asarray(q.exterior.coords)[:-1], high), 1.5) for q in (poly, less)]
-        wide, small = (float(on.mean()) if len(on) >= 8 else 0.0 for on in seen)
+        wide, small = self.rim_seen(m, poly), self.rim_seen(m, less, poly)
         return wide >= RIM_SEEN and wide >= small
 
     def pit(self, m: dict, poly: Polygon) -> bool:
@@ -2249,11 +2289,16 @@ class Reader:
             self.unseen(self.maps[name])
         self.missed(False)
         self.even()
+        self.nested()
         self.blind()
+        mirror.missing(self)
         self.floors()
         self.exact()
         self.bottoms()
         if self.plumb():
+            self.exact()
+            self.bottoms()
+        if mirror.equal(self):
             self.exact()
             self.bottoms()
         for view, axis in (("side", "y"), ("end", "x")):
@@ -2272,6 +2317,9 @@ class Reader:
                 model.replay(None)
         self.plain_top()
         if self.lined(kept):
+            self.exact()
+            self.bottoms()
+        if mirror.equal(self):  # стъпалата вече са на височината си: близнак на ниска стена досега изглеждаше изместен
             self.exact()
             self.bottoms()
         self.idle(set(kept.values()))
@@ -2606,7 +2654,7 @@ class Reader:
     def exact(self) -> None:
         """Размерите и местата на джобовете, отворите и издатините - по самия им ръб на снимката: по картата са с
         точност до кубче, а ръбът се вижда до част от пиксела."""
-        d, model, done, redrawn = self.d, self.model, set(), []
+        d, model, done, redrawn = self.d, self.model, {}, []
         fs = [f for f in self.new if f["t"] in ("hole", "rect", "slot") and f.get("face") in D.FACES and not f.get("polar")]
         seen = {face: self.on_photo(face) for face in {f["face"] for f in fs}}
         for f in sorted(fs, key=lambda f: bool(f.get("depth"))):  # на една ос: мястото е по ръба на външния, той е последен
@@ -2618,19 +2666,21 @@ class Reader:
             a, b = np.array(poly.bounds), np.array(now.bounds)
             if share < ON_RIM or np.abs(a - b).max() > max(RIM_MOVED * max(m["U"], m["V"]), 1.0):
                 continue
-            self.sized(f, b, done)
+            self.sized(f, b, done, share)
             redrawn.append((f, poly))
         self.redraw(redrawn)
 
-    def sized(self, f: dict, b: np.ndarray, done: set[str]) -> None:
-        """Размерите и мястото на елемента стават по рамката b (u0, v0, u1, v1). done: размерите, които вече са поставени
-        (еднаквите елементи имат общ)."""
+    def sized(self, f: dict, b: np.ndarray, done: dict[str, list], share: float = 1.0) -> None:
+        """Размерите и мястото на елемента стават по рамката b (u0, v0, u1, v1), от която личи толкова (share). done: досега
+        прочетеното за всеки размер: еднаквите елементи имат общ и той е по тези, чийто ръб личи най-добре."""
         d, size = self.d, b[2:] - b[:2]
         sizes = {"d": size.mean()} if f["t"] == "hole" else dict(zip(("w", "h") if f["t"] == "rect" else (("len", "w") if f.get("angle", 0) == 0 else ("w", "len")), size))
         for key, v in sizes.items():
-            if f.get(key) in d["dims"] and f[key] not in D.OVERALL and f[key] not in done:
-                done.add(f[key])
-                d["dims"][f[key]]["v"] = d["dims"][f[key]]["est"] = round(float(v), 2)
+            if f.get(key) in d["dims"] and f[key] not in D.OVERALL:
+                read = done.setdefault(f[key], [])
+                read.append((share, float(v)))
+                clear = [x for s, x in read if s > max(read)[0] - mirror.CLEARER]
+                d["dims"][f[key]]["v"] = d["dims"][f[key]]["est"] = round(float(np.median(clear)), 2)
         for i, key in enumerate(("u", "v")):
             spec = d["levels"].get(f[key]["lvl"])
             if spec is None or spec["from"] not in ("start", "end"):
@@ -2737,7 +2787,7 @@ class Reader:
         moves = {key: go for key, rows in found.items() for go in [PL.together(rows, own[key])] if go is not None and abs(go) > 0.03}
         sides = {key: moves.pop(key) for key in list(moves) if isinstance(key, tuple) and isinstance(key[1], int)}
         self.moved = {str(k): (round(v, 2), len(found[k])) for k, v in (moves | sides).items()}
-        done, redrawn = set(), []
+        done, redrawn = {}, []
         for f, poly in frames.values():
             b = np.array(poly.bounds) + [sides.get((f["id"], i), 0.0) for i in range(4)]
             if any((f["id"], i) in sides for i in range(4)) and min(b[2:] - b[:2]) > 0.5:
@@ -3103,7 +3153,8 @@ def same_dim(d: dict, fs: list[dict], field: str, g: list[tuple[str, float]], me
     """Размерите g на елементите fs стават един, със средната стойност."""
     first, ids = g[0][0], {k for k, _ in g}
     d["dims"][first]["v"] = d["dims"][first]["est"] = round(mean, 2)
-    d["dims"][first]["name"] += f" ({sum(f[field] in ids for f in fs)} бр.)"
+    name = re.sub(r" \(\d+ бр\.\)$", "", d["dims"][first]["name"])
+    d["dims"][first]["name"] = f"{name} ({sum(f[field] in ids for f in fs)} бр.)"
     for f in fs:
         if f[field] in ids:
             f[field] = first

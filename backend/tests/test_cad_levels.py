@@ -368,17 +368,17 @@ def test_a_hole_through_a_wall_asks_for_no_depth():
 
 def plate_maps(field, L, W, H, top_rounds, bottom_rounds=None):
     """Картите на плоча отгоре и (ако bottom_rounds не е None) отдолу. Кръговете са (u, v, d, "table") в мм, по стената;
-    след тях може "dark" и височината, на която е кръгът."""
+    след тях може "dark", височината, на която е кръгът, и "light"."""
 
     def rounds(spots, flip):
         t = np.arange(72) * math.pi / 36
         out = []
         for u, v, dia, table, *more in spots:
             v = W - v if flip else v
-            dark, z = more[0] if more else 0.0, more[1] if len(more) > 1 else H
+            dark, z, light = [*more, *(0.0, H, 1.0)[len(more):]]
             x = SIZE[0] / 2 + (u + dia / 2 * np.cos(t) - L / 2) * FPX / (300.0 - z)
             y = SIZE[1] / 2 - (v + dia / 2 * np.sin(t) - W / 2) * FPX / (300.0 - z)
-            out.append({"pts": np.c_[x, y].tolist(), "full": 1.0, "table": table, "dark": dark, "part": 0.0, "light": 1.0})
+            out.append({"pts": np.c_[x, y].tolist(), "full": 1.0, "table": table, "dark": dark, "part": 0.0, "light": light})
         return out
 
     maps = {}
@@ -455,3 +455,42 @@ def test_the_circle_in_the_photo_gives_the_size_of_the_hole():
     assert D.value(d, hole["d"]) == pytest.approx(16.5, abs=0.1)
     assert (place["u"], place["v"]) == pytest.approx((40.1, 25.1), abs=0.12)
     assert D.depth_of(d, hole) == pytest.approx(12, abs=0.8)
+
+
+# --- Огледални елементи ---------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("off, light, count", [(0.0, 1.0, 4), (0.4, 1.05, 4), (6.0, 1.0, 3), (0.0, 2.2, 3)])
+def test_a_hole_like_its_mirror_twins_is_a_hole_too(off, light, count):
+    """Картата показва три от четирите отвора в ъглите. На мястото на четвъртия снимката има същия кръг: и той е отвор.
+    Кръг на друго място или с друг вид (светла глава на винт) не е."""
+    L, W, H, d = 70.0, 50.0, 12.0, 8.0
+    spots = [(12, 12), (58, 12), (12, 38)]
+    field = steps((box(0, 0, L, W), H), *((Point(p).buffer(d / 2), 0.0) for p in spots))
+    rounds = [(u, v, d, 0.9) for u, v in spots] + [(58 + off, 38, d, 0.9, 0.0, H, light)]
+    found = plate_maps(field, L, W, H, rounds, [(u, v, d, 0.9) for u, v in spots])
+    holes = [f for f in found["features"] if f["t"] == "hole"]
+    assert len(holes) == count and all(not f.get("depth") for f in holes)
+    assert len({f["d"] for f in holes}) == 1  # един размер за всички
+    if count == 4:
+        place = [D.feature_place(found, f) for f in holes]
+        assert any((p["u"], p["v"]) == pytest.approx((58 + off, 38), abs=0.6) for p in place)
+
+
+def test_mirrored_pockets_have_one_size_and_one_depth():
+    """Четирите джоба в ъглите излизат от картата с малко различни размери и дълбочини, а се мерят веднъж."""
+    L, W, H = 90.0, 70.0, 20.0
+    pockets = [(box(6, 6, 20, 18), 11.0), (box(70, 6, 84.6, 18.4), 10.0), (box(6, 52, 19.4, 64), 11.6), (box(70, 51.7, 84, 64), 10.6)]
+    d = plate_maps(steps((box(0, 0, L, W), H), *pockets), L, W, H, [])
+    cuts = [f for f in d["features"] if f["t"] == "rect"]
+    assert len(cuts) == 4
+    for key in ("w", "h", "depth"):
+        assert len({f[key] for f in cuts}) == 1, key
+    assert D.value(d, cuts[0]["w"]) == pytest.approx(14, abs=0.9) and D.depth_of(d, cuts[0]) == pytest.approx(9.2, abs=0.9)
+
+
+def test_different_pockets_on_both_sides_stay_different():
+    L, W, H = 90.0, 70.0, 20.0
+    d = plate_maps(steps((box(0, 0, L, W), H), (box(8, 20, 26, 50), 12.0), (box(60, 25, 82, 45), 12.0)), L, W, H, [])
+    cuts = [f for f in d["features"] if f["t"] == "rect"]
+    assert len(cuts) == 2 and len({f["w"] for f in cuts}) == 2 and len({f["h"] for f in cuts}) == 2
