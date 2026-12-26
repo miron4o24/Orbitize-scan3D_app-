@@ -367,16 +367,18 @@ def test_a_hole_through_a_wall_asks_for_no_depth():
 
 
 def plate_maps(field, L, W, H, top_rounds, bottom_rounds=None):
-    """Картите на плоча отгоре и (ако bottom_rounds не е None) отдолу. Кръговете са (u, v, d, "table") в мм, по стената."""
+    """Картите на плоча отгоре и (ако bottom_rounds не е None) отдолу. Кръговете са (u, v, d, "table") в мм, по стената;
+    след тях може "dark" и височината, на която е кръгът."""
 
     def rounds(spots, flip):
         t = np.arange(72) * math.pi / 36
         out = []
-        for u, v, dia, table in spots:
+        for u, v, dia, table, *more in spots:
             v = W - v if flip else v
-            x = SIZE[0] / 2 + (u + dia / 2 * np.cos(t) - L / 2) * FPX / (300.0 - H)
-            y = SIZE[1] / 2 - (v + dia / 2 * np.sin(t) - W / 2) * FPX / (300.0 - H)
-            out.append({"pts": np.c_[x, y].tolist(), "full": 1.0, "table": table, "dark": 0.0, "part": 0.0, "light": 1.0})
+            dark, z = more[0] if more else 0.0, more[1] if len(more) > 1 else H
+            x = SIZE[0] / 2 + (u + dia / 2 * np.cos(t) - L / 2) * FPX / (300.0 - z)
+            y = SIZE[1] / 2 - (v + dia / 2 * np.sin(t) - W / 2) * FPX / (300.0 - z)
+            out.append({"pts": np.c_[x, y].tolist(), "full": 1.0, "table": table, "dark": dark, "part": 0.0, "light": 1.0})
         return out
 
     maps = {}
@@ -407,6 +409,40 @@ def test_small_hole_that_only_the_photos_show(bottom, table, count):
         place = D.feature_place(d, holes[0])
         assert (place["u"], place["v"]) == pytest.approx((20, 15), abs=0.3)
         assert D.value(d, holes[0]["d"]) == pytest.approx(5, abs=0.1) and not holes[0].get("depth")
+
+
+@pytest.mark.parametrize("dark, bottom, count, through", [(1.0, [], 1, False), (0.3, [], 0, False), (1.0, None, 1, False),
+                                                          (1.0, [(20, 15, 5, 0.0, 1.0)], 1, True)])  # fmt: skip
+def test_a_dark_circle_without_a_twin_is_a_blind_hole(dark, bottom, count, through):
+    """Малък тъмен кръг, който картата не показва: глух отвор, чиято дълбочина се мери; ако го има и на срещуположната
+    снимка, е проходен. Кръг, който не е тъмен (надпис, петно), не е отвор."""
+    L, W, H = 70.0, 50.0, 12.0
+    d = plate_maps(steps((box(0, 0, L, W), H)), L, W, H, [(20, 15, 5, 0.0, dark)], bottom)
+    holes = [f for f in d["features"] if f["t"] == "hole"]
+    assert len(holes) == count
+    if count:
+        f = holes[0]
+        assert D.value(d, f["d"]) == pytest.approx(5, abs=0.1) and bool(f.get("depth")) != through
+        if not through:
+            assert 0 < D.depth_of(d, f) < H and f["depth"] in {q["id"] for q in D.questions(d)}
+
+
+def test_equal_posts_with_screw_holes_ask_once():
+    """Кутия с четири стойки за платка: картата ги вижда различно високи (с под 1 мм), а отворите в тях - изобщо не. Една
+    височина, един диаметър и една дълбочина за четирите, а отворите са по средата на стойките."""
+    L, W, H = 90.0, 60.0, 25.0
+    at = [(14, 14), (76, 14), (14, 46), (76, 46)]
+    parts = [(box(0, 0, L, W), H), (box(3, 3, L - 3, W - 3), 3.0)]
+    parts += [(Point(p).buffer(5, 32), 14.0 + 0.8 * (k == 2)) for k, p in enumerate(at)]
+    d = plate_maps(steps(*parts), L, W, H, [(u + 0.2, v, 3.0, 0.0, 1.0, 14.0) for u, v in at])
+    posts = [f for f in d["features"] if f["t"] == "hole" and f.get("keep")]
+    holes = [f for f in d["features"] if f["t"] == "hole" and not f.get("keep")]
+    assert len(posts) == len(holes) == 4
+    for fs in (posts, holes):
+        assert len({f["depth"] for f in fs}) == 1 and len({f["d"] for f in fs}) == 1
+    spots = lambda fs: sorted((round(D.feature_place(d, f)["u"], 2), round(D.feature_place(d, f)["v"], 2)) for f in fs)  # noqa: E731
+    assert spots(posts) == spots(holes)
+    assert all(D.depth_of(d, f) > D.depth_of(d, posts[0]) for f in holes)
 
 
 def test_the_circle_in_the_photo_gives_the_size_of_the_hole():

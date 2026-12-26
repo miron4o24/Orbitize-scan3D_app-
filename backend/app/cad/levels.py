@@ -23,6 +23,7 @@ import logging
 import math
 import threading
 import warnings
+from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -1286,6 +1287,8 @@ RIM_SEEN = 0.6  # личи ли толкова от очертанието му,
 RIM_NONE = 0.3  # а под толкова го няма
 RIM_MORE = 0.1  # между двете: трябва да личи с толкова повече, отколкото същото очертание, преместено встрани
 FLOOR_PART = 0.5  # толкова от вътрешността е с цвета и яркостта на стената: вижда се дъно
+BLIND = (0.8, 0.1)  # глух отвор само от снимката: поне толкова от кръга е тъмно и най-много толкова - с цвета на стената
+BLIND_DEEP = (2.5, 0.6)  # предложената му дълбочина (мери се): толкова диаметъра, но най-много толкова от материала под него
 RING_TOP = 0.03  # кръг до толкова (дял от височината) от най-високото: мястото му не зависи от картата
 IDLE = 0.002  # елементът маха поне толкова (дял от най-голямата стена, с дебелина едно кубче)
 WEAK = 0.72  # формата обяснява толкова от областта: иначе е грешка на картата
@@ -1842,6 +1845,53 @@ class Reader:
             self.model.cut(axis, sign, self.model.raster(axis, [polygon_of(s).exterior.coords]), None, f)
             self.through[axis].append(polygon_of(s))
 
+    def even(self) -> None:
+        """Еднаквите издатини на една стена са и еднакво високи: четирите стойки за платка имат една височина."""
+        d, model = self.d, self.model
+        rest = [f for f in self.new if f.get("keep") and f.get("depth")]
+        while rest:
+            f, axis = rest[0], rest[0]["axis"]
+            sizes = [k for k in ("d", "w", "h", "len") if isinstance(f.get(k), str)]
+            like = lambda g: (g["t"], g["face"]) == (f["t"], f["face"]) and all(  # noqa: E731, B023
+                isinstance(g.get(k), str) and abs(D.value(d, g[k]) - D.value(d, f[k])) <= max(SAME_SIZE * D.value(d, f[k]), 0.5)
+                for k in sizes)  # fmt: skip
+            row = [g for g in rest if like(g)]
+            rest = [g for g in rest if not any(g is q for q in row)]
+            deep = [D.value(d, g["depth"]) for g in row]
+            if len(row) < 2 or len({g["depth"] for g in row}) < 2 or max(deep) - min(deep) > max(0.04 * model.size[axis], 1.0):
+                continue
+            mean = float(np.mean(deep))
+            for dim, was in {g["depth"]: v for g, v in zip(row, deep)}.items():
+                self.deeper(dim, axis, D.FACES[f["face"]][1], was, mean)
+            for g in row:
+                g["depth"] = f["depth"]
+            model.rebuilt(model.without)
+
+    def blind(self) -> None:
+        """Тъмен кръг на снимката, който картата не показва, а на срещуположната снимка го няма: глух отвор (за винт в
+        стойка на платка, кернер). Колко е дълбок, не се вижда: мери се."""
+        for name, m in self.maps.items():
+            axis, sign, T = m["axis"], m["sign"], self.model.size[m["axis"]]
+            for r in self.rings(m):
+                g = r["hole"]
+                if r["dark"] < BLIND[0] or r["part"] > BLIND[1] or any(overlap(g, t) > 0.1 for t in self.through[axis]):
+                    continue
+                cuts = [feature_polygon(self.d, f) for f in self.new if f["axis"] == axis and f["t"] != "layer"
+                        and not f.get("keep") and f.get("face") == m["face"]]  # fmt: skip
+                if any(q is not None and q.area < 2 * g.area and overlap(g, q) > 0.1 for q in cuts):
+                    continue
+                s = round_shape(g)
+                self.where = "z" if axis == "z" else name
+                self.centre({}, s)
+                mask = self.model.raster(axis, [polygon_of(s).exterior.coords])
+                top = float(np.median(self.model.near(axis, sign)[mask])) if mask.any() else 0.0
+                if top <= 0:
+                    continue
+                under = self.model.wall(axis, sign, mask)
+                own = min(BLIND_DEEP[0] * s["d"], BLIND_DEEP[1] * (top if under is None else under[0]))
+                f = self.add(m, s, T - top + own)
+                self.model.cut(axis, sign, mask, T - top + own, f)
+
     def by_colour(self, m: dict, node: dict, poly) -> Polygon | None:
         """Същият отвор от самата снимка (ръбът му там е по-точен от картата)."""
         if poly is None or node["kids"]:
@@ -2198,6 +2248,8 @@ class Reader:
             self.sure.add(name)
             self.unseen(self.maps[name])
         self.missed(False)
+        self.even()
+        self.blind()
         self.floors()
         self.exact()
         self.bottoms()
@@ -3043,7 +3095,18 @@ def feature_polygon(d: dict, f: dict) -> Polygon | None:
 
 SAME_SIZE = 0.07  # размери на еднакви елементи, различни до толкова (или 0,5 мм), са един
 ROW_SIZE = 0.6
+SAME_DEEP = 0.12  # и дълбочините (или височините) им, различни до толкова (или 1 мм)
 SAME_PLACE = 0.02  # и разстояния до ръба (дял от размера, или 0,6 мм): четирите отвора са на еднакво от краищата
+
+
+def same_dim(d: dict, fs: list[dict], field: str, g: list[tuple[str, float]], mean: float) -> None:
+    """Размерите g на елементите fs стават един, със средната стойност."""
+    first, ids = g[0][0], {k for k, _ in g}
+    d["dims"][first]["v"] = d["dims"][first]["est"] = round(mean, 2)
+    d["dims"][first]["name"] += f" ({sum(f[field] in ids for f in fs)} бр.)"
+    for f in fs:
+        if f[field] in ids:
+            f[field] = first
 
 
 def share(d: dict, new: list[dict]) -> None:
@@ -3065,17 +3128,7 @@ def share(d: dict, new: list[dict]) -> None:
         for keep in (True, False):
             fs = [f for f in new if f["t"] == t and f.get(field) and f[field] not in D.OVERALL and not f.get("shape")
                   and bool(f.get("keep")) == keep]  # fmt: skip
-
-            def put(g, mean, fs=fs, field=field):
-                first = g[0][0]
-                d["dims"][first]["v"] = d["dims"][first]["est"] = round(mean, 2)
-                ids = {k for k, _ in g}
-                n = sum(f[field] in ids for f in fs)
-                d["dims"][first]["name"] += f" ({n} бр.)"
-                for f in fs:
-                    if f[field] in ids:
-                        f[field] = first
-
+            put = partial(same_dim, d, fs, field)
             other = {"w": "h", "h": "w"}.get(field)
             rows: dict = {}
             for f in fs:  # ребра и канали в редица (еднакви по дължина) са еднакви и по дебелина
@@ -3083,6 +3136,13 @@ def share(d: dict, new: list[dict]) -> None:
             for key, row in rows.items():
                 near = ROW_SIZE if key in D.OVERALL and len(row) >= 3 else SAME_SIZE
                 merge([(f[field], D.value(d, f[field])) for f in row], lambda v, near=near: max(near * v, 0.5), put)
+    alike: dict = {}  # еднакви са и по дълбочина: четирите стойки, четирите отвора в тях
+    for f in new:
+        if f.get("depth") in d["dims"] and f["t"] != "layer" and not d["dims"][f["depth"]].get("hidden"):
+            kind = f["t"], f.get("face"), *(bool(f.get(k)) for k in ("keep", "up", "on")), *(f.get(k) for k in ("d", "w", "h", "len"))
+            alike.setdefault(kind, []).append(f)
+    for fs in alike.values():
+        merge([(f["depth"], D.value(d, f["depth"])) for f in fs], lambda v: max(SAME_DEEP * v, 1.0), partial(same_dim, d, fs, "depth"))
     for axis in "xyz":
         lvls = {p["lvl"] for f in new for p in (f.get("u"), f.get("v")) if p and p["lvl"] in d["levels"]
                 and d["levels"][p["lvl"]]["axis"] == axis}  # fmt: skip
