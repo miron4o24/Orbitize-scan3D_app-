@@ -295,6 +295,29 @@ def test_calm_smoothing_flattens_shallow_waves_and_keeps_ridges():
     assert np.ptp(got[75:105, 15:105]) > 0.85 * np.ptp(ridges[75:105, 15:105])
 
 
+def test_dents_go_only_from_a_smooth_object():
+    """Плитките вълни по стените на кутия изчезват, ръбовете ѝ остават; същите вълни по предмет, целия на гънки (вълна,
+    козина), са негови и не се пипат."""
+    box = trimesh.creation.box(extents=(2.0, 1.2, 1.0))
+    for _ in range(6):
+        box = box.subdivide()
+    v = np.asarray(box.vertices)
+    side, up = v[:, 1] < -0.6 + 1e-9, v[:, 2] > 0.5 - 1e-9
+    wave = 0.003 * np.sin(2 * np.pi * v[:, 0] / 0.12) * np.sin(2 * np.pi * v[:, 2] / 0.12)
+    dented = v.copy()
+    dented[side, 1] += wave[side]
+    out, smooth = F.calm_dents(trimesh.Trimesh(dented, box.faces, process=False))
+    inner = side & (np.abs(v[:, 0]) < 0.85) & (np.abs(v[:, 2]) < 0.35)
+    assert smooth > F.DENT_SMOOTH[1] and np.std(out.vertices[inner, 1]) < 0.35 * np.std(dented[inner, 1])
+    edge = side & up & (np.abs(v[:, 0]) < 0.9)
+    assert np.linalg.norm(out.vertices[edge] - v[edge], axis=1).max() < 0.012
+    ball = trimesh.creation.icosphere(subdivisions=6, radius=1.0)
+    p = np.asarray(ball.vertices)
+    woolly = trimesh.Trimesh(p * (1 + 0.02 * np.sin(40 * p[:, :1]) * np.sin(40 * p[:, 1:2])), ball.faces, process=False)
+    same, smooth = F.calm_dents(woolly)
+    assert same is woolly and smooth < F.DENT_SMOOTH[0]
+
+
 def test_cells_inside_a_closed_shape():
     ball = trimesh.creation.icosphere(subdivisions=4, radius=1.0)
     ring = trimesh.creation.torus(major_radius=1.0, minor_radius=0.35)

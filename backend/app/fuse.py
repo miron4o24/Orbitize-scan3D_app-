@@ -172,6 +172,20 @@ CALM_MOVES = 40
 CALM_LOW = 5.0
 CALM_HIGH = 9.0
 CALM_AROUND = 6
+# Вдлъбнатини по гладък предмет (боядисана ламарина, пластмаса; вижте calm_dents): по еднаква боя няма какво да се
+# съпостави между кадрите, дълбочината там е само предположение и оставя вълни, широки 2-8% от размера и дълбоки 0,1-0,2%:
+# под един пиксел, но на светлината личат като удари. Изглаждат се вълните, по-къси от DENT_WAVE (от размера), където
+# повърхността, осреднена през DENT_OVER от размера, се върти с под DENT_BEND градуса; по ръбовете - само най-ситните
+# (DENT_EDGE), за да не остават на зъбци. Никой връх не се мести с повече от DENT_MOST от размера.
+# Животно, цвете или плетка имат истински вълни със същата ширина и не се пипат: решава каква част от повърхността е
+# гладка и през 2 * DENT_OVER (автобус 55%, къщичка 42%, трактор 41%; цветя 16%, носорог 9%, лъв 4%, динозавър 2%).
+# Посоката на равните места срещу точната форма: автобус 6,8 -> 6,1 градуса, трактор 8,1 -> 7,4, къщичка 6,3 -> 5,9.
+DENT_WAVE = 0.12
+DENT_OVER = 0.01
+DENT_BEND = 10.0
+DENT_EDGE = 0.1
+DENT_MOST = 0.005
+DENT_SMOOTH = (0.2, 0.35)  # под първото нищо не се пипа, над второто - напълно
 # Тяло на въртене около отвесна ос, стъпило на масата (кръгла основа на фигурка, чаша, ваза; вижте turned_shape):
 # страничната стена на пояси, високи TURN_BAND от размера, всеки на TURN_SECTORS сектора. Пояс е кръгъл, ако
 # най-външната стена на поне TURN_SHARE от секторите му е до SNAP_TOL от една окръжност; поне TURN_TALL от размера
@@ -654,6 +668,41 @@ def calm_smoothed(mesh: trimesh.Trimesh) -> trimesh.Trimesh:
     calm = np.clip((CALM_HIGH - np.degrees(np.sqrt(turned))) / (CALM_HIGH - CALM_LOW), 0, 1)
     share = ((by_vertex.T @ calm) / count)[:, None]
     return trimesh.Trimesh(mesh.vertices + share * (heavy.vertices - mesh.vertices), f, process=False)
+
+
+def calm_dents(mesh: trimesh.Trimesh) -> tuple[trimesh.Trimesh, float]:
+    """Мрежата без плитките вълни по равните ѝ места, ако предметът е гладък (вижте DENT_WAVE), и каква част от него е
+    гладка. Върховете са решението на задачата "близо до сегашните, но с малка кривина" (тънка плоча)."""
+    v, links = np.asarray(mesh.vertices, float), vertex_links(mesh)
+    size, one = float(mesh.extents.max()), sparse.identity(len(v), format="csr")
+    mean = sparse.diags(1 / np.maximum(np.asarray(links.sum(1)).ravel(), 1)) @ links
+    walk = (0.5 * (one + mean)).tocsr()
+    ends = v[mesh.edges_unique]
+    edge = float(np.linalg.norm(ends[:, 0] - ends[:, 1], axis=1).mean())
+
+    def around(x, reach):
+        for _ in range(max(1, round(4 * (reach * size / edge) ** 2))):
+            x = walk @ x
+        return x
+
+    def bend(reach):
+        return np.degrees(np.arccos(np.clip(np.linalg.norm(around(mesh.vertex_normals, reach), axis=1), 0, 1)))
+
+    area = vertex_areas(mesh)
+    smooth = float(area[bend(2 * DENT_OVER) < DENT_BEND].sum() / area.sum())
+    low, high = DENT_SMOOTH
+    much = min((smooth - low) / (high - low), 1.0)
+    if much <= 0:
+        return mesh, smooth
+    flat = np.clip((DENT_BEND - bend(DENT_OVER)) / (0.4 * DENT_BEND), 0, 1)
+    flat = np.maximum(np.minimum(flat, around(flat, 0.5 * DENT_OVER)), DENT_EDGE) * much
+    stiff = sparse.diags(4 * (DENT_WAVE * size / (2 * np.pi * edge)) ** 2 * flat) @ (mean - one)
+    system = (one + stiff.T @ stiff).tocsr()
+    first = sparse.diags(1 / system.diagonal())
+    move = np.stack([splinalg.cg(system, v[:, k], x0=v[:, k], rtol=1e-6, maxiter=300, M=first)[0] for k in range(3)], 1) - v
+    far = np.linalg.norm(move, axis=1, keepdims=True)
+    move *= np.minimum(1, DENT_MOST * size / np.maximum(far, 1e-12))
+    return trimesh.Trimesh(v + move, mesh.faces, process=False), smooth
 
 
 def vertex_areas(mesh: trimesh.Trimesh) -> np.ndarray:
@@ -1266,6 +1315,9 @@ def fuse(dense: Path, inputs: Path, crops_file: Path, out: Path) -> None:
             mesh = smooth_keeping_edges(mesh, SMOOTH_PASSES)
             if CALM_PASSES > 0:
                 mesh = calm_smoothed(mesh)
+            if DENT_WAVE > 0:
+                mesh, smooth = calm_dents(mesh)
+                note(f"smooth: {smooth:.0%} of the surface{'' if smooth > DENT_SMOOTH[0] else ', dents are left as they are'}")
         if held is not None and SNAP_TOL > 0:
             at = np.clip(np.round((mesh.vertices - lo) / step).astype(int), 0, shape - 1)
             pool = ndimage.binary_dilation(held.reshape(tuple(shape)))[at[:, 0], at[:, 1], at[:, 2]]
