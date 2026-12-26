@@ -521,6 +521,13 @@ input[type=range] { width: 100%; accent-color: var(--text); height: 28px; }
 .cad-drawing { margin: 12px 0; }
 .cad-drawing img { display: block; width: 100%; aspect-ratio: 420 / 297; object-fit: contain; background: #fff; border: 1px solid var(--line); border-radius: var(--radius-sm); }
 .cad-drawing p { margin: 8px 0 0; }
+.cad-check { margin: 12px 0 18px; }
+.cad-check img { display: block; width: 100%; min-height: 120px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-2); }
+.cad-check p { margin: 8px 0 0; }
+.cad-check .verdict { margin: 0 0 10px; padding-left: 12px; border-left: 3px solid var(--success); }
+.cad-check .verdict.bad { border-color: var(--danger); }
+.cad-check .row-actions { margin-top: 10px; }
+.cad-check .chip-btn.bad:not(.on) { border-color: var(--danger); color: var(--danger); }
 .formats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .format-btn { flex-direction: column; align-items: flex-start; gap: 2px; padding: 12px 14px; text-align: left; white-space: normal; background: var(--surface-2); border-color: var(--line); }
 .format-btn:hover { border-color: var(--line-strong); }
@@ -853,6 +860,9 @@ dialog .row-actions { justify-content: flex-end; margin-top: 18px; }
 .eng-preview { height: 340px; border-radius: var(--radius); border: 1px solid var(--line); margin: 8px 0; }
 .eng-preview model-viewer { width: 100%; height: 100%; --poster-color: transparent; }
 .eng-items { padding: 0 16px; margin: 8px 0 12px; }
+.eng-notes { border-color: var(--signal, var(--line-strong)); margin-bottom: 18px; }
+.eng-notes p { margin: 0; }
+.eng-notes p + p { margin-top: 8px; }
 .eng-item { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line); font-size: 14.5px; }
 .eng-item:last-child { border-bottom: 0; }
 .eng-item svg { width: 18px; height: 18px; color: var(--signal); flex: none; }

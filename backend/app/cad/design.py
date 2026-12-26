@@ -142,13 +142,14 @@ def end_level(axis: str) -> str:
 
 
 def level_for(d: dict, axis: str, at: float, name: str, what: str, allow_center: bool = False,
-              view: str | None = None, merge: bool = True) -> str:
+              view: str | None = None, merge: bool = True, tol: float | None = None) -> str:
     """Ниво за координата `at` (оценка в мм): особено ниво, съществуващо близко ниво от същия вид или ново с размер
     за измерване от по-близкия край. name: името на размера ("Стъпало по дължината"); what: до какво се мери
-    ("ръба на стъпалото"). merge=False: само свое ниво (положенията на отвори не се сливат със стъпала)."""
+    ("ръба на стъпалото"). merge=False: само свое ниво (положенията на отвори не се сливат със стъпала). tol: до
+    колко мм нивата са едно и също (без него 3% от размера: на груба снимка по-малко не се различава от наклон)."""
     size = total(d, axis)
-    tol = MERGE_TOL * size
-    if abs(at) <= tol:  # до 3% от ръба е ръбът (на снимка по-малко не се различава от наклон и шум)
+    tol = MERGE_TOL * size if tol is None else tol
+    if abs(at) <= tol:
         return f"{axis}0"
     if abs(at - size) <= tol:
         return end_level(axis)
@@ -711,7 +712,8 @@ def describe(d: dict) -> list[dict]:
             text = "кръг" if abs(total(d, VIEW_AXES[view][0]) - total(d, VIEW_AXES[view][1])) < 1e-6 else "елипса"
         elif spec.get("curve"):
             sharp = len(spec.get("corners") or [])
-            text = "гладка форма по снимката" + (f", {sharp} остри ъгъла" if sharp else "")
+            text = ("прави и дъги по снимката" if spec.get("arcs") or sharp == len(pts) else "гладка форма по снимката"
+                    + (f", {sharp} остри ъгъла" if sharp else ""))  # fmt: skip
         elif spec.get("free"):
             text = "форма по снимката (оценена)"
         elif plain:
@@ -742,6 +744,16 @@ def through_wall(d: dict, f: dict) -> str:
     return " (през стената)" if dim and dim.get("hidden") else ""
 
 
+def feature_dims(d: dict, f: dict) -> list[str]:
+    """Размерите на елемента, в реда на въпросите: неговите, после мястото му."""
+    out = [f[key] for key in ("d", "w", "h", "len", "depth", "r", "c", "fin") if isinstance(f.get(key), str)]
+    out += [d["levels"][p["lvl"]]["dim"] for p in (f.get("u"), f.get("v")) if p and p["lvl"] in d["levels"]]
+    if f.get("polar"):
+        out.append(f["polar"]["pcd"])
+    out += [d["levels"][f[key]]["dim"] for key in ("at", "at2") if f.get(key) in d["levels"]]
+    return [i for i in out if i in d["dims"]]
+
+
 def used_dims(d: dict) -> list[str]:
     """Размерите, които моделът използва, в реда на въпросите: общите, нивата по изгледи, елементите, радиусите."""
     order: list[str] = []
@@ -763,18 +775,8 @@ def used_dims(d: dict) -> list[str]:
                     take(d["levels"][lvl]["dim"])
             radii.append(row[2])
     for f in d["features"]:
-        for key in ("d", "w", "h", "len", "depth", "r", "c", "fin"):
-            if isinstance(f.get(key), str):
-                take(f[key])
-        for key in ("u", "v"):
-            p = f.get(key)
-            if p and p["lvl"] in d["levels"]:
-                take(d["levels"][p["lvl"]]["dim"])
-        if f.get("polar"):
-            take(f["polar"]["pcd"])
-        for key in ("at", "at2"):
-            if f.get(key) in d["levels"]:
-                take(d["levels"][f[key]]["dim"])
+        for i in feature_dims(d, f):
+            take(i)
     for r in radii:
         take(r)
     return order

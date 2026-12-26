@@ -84,6 +84,7 @@ class Frame:
         pairs = [(np.asarray(m, float) * [1.0, -1.0], i) for m, i in zip(shot.get("marks", []), info) if len(m) >= 4]
         self.marks = [m for m, _ in pairs]
         self.mark_info = [i for _, i in pairs]
+        self.rounds = shot.get("rounds") or []
         self.lines = shot.get("lines") or {}
         self.looks = shot.get("looks") or {}
         self.size = tuple(shot["size"])
@@ -570,11 +571,12 @@ def placement(shot: dict, o: dict, U: float, V: float, depth: dict | None = None
 
     outer, holes = ortho(f.q), [ortho(h) for h in f.holes]
     marks = [ortho(m) for m in f.marks]
+    rounds = [r | {"pts": ortho(np.asarray(r["pts"], float) * [1.0, -1.0])} for r in f.rounds]
     hidden = ortho(np.asarray(shot.get("hidden") or np.zeros((0, 2)), float).reshape(-1, 2) * [1.0, -1.0])
     ratio = ka / kb
     if depth is not None:
         outer, holes, ratio = unproject(shot, f, eu, ev, outer, holes, U, V, math.sqrt(ka * kb), depth)
-    return {"outer": outer, "holes": holes, "marks": marks, "mark_info": f.mark_info, "A": A, "U": U, "V": V,
+    return {"outer": outer, "holes": holes, "marks": marks, "mark_info": f.mark_info, "rounds": rounds, "A": A, "U": U, "V": V,
             "ratio": ratio, "ortho": ortho(f.q), "own": outer, "hidden": hidden}  # fmt: skip
 
 
@@ -795,6 +797,7 @@ def combine(shots: dict, lay: dict, L: float, W: float, H: float, solid, fuse_pa
             warnings[view] = (f"Пропорциите на снимката {TITLE[primary]} се разминават с мерките с "
                               f"{abs(1 - p['ratio']) * 100:.0f}%: снимката може да е под ъгъл или мярка да е грешна.")  # fmt: skip
         used = [primary]
+        back, turns = None, [[1, 1]]  # срещуположната снимка и как може да е обърната: за кръговете (rounded)
         if fuse_pairs and others:
             q = place(others[0])
             pa = largest(Polygon(p["outer"]).buffer(0))
@@ -814,6 +817,7 @@ def combine(shots: dict, lay: dict, L: float, W: float, H: float, solid, fuse_pa
                             q = q | {"holes": [g for g in q["holes"] if seen_on(g, p, flips, U, V)]}
                     holes = hole_union(own, q["holes"], extra, p["outer"], q["outer"])
                     alts = [[1, 1]] if extra else lay.get("alts", {}).get(others[0], [[1, 1]])
+                    back, turns = q, alts
                     if not extra:
                         holes += confirmed(p, q, alts, U, V)
                     holes += mark_pairs(p, q, holes, alts, U, V)
@@ -821,6 +825,7 @@ def combine(shots: dict, lay: dict, L: float, W: float, H: float, solid, fuse_pa
                     used.append(others[0])
         p_holes = widen(p["holes"], p.get("marks", []), U, V)
         p_holes += dark_holes(p, p_holes, U, V)
+        p_holes = rounded(p_holes, p, back, turns, U, V)
         blind = blind_holes(lay, names, primary, place, fits, p, p_holes, U, V)
         if view == "end":
             for b in blind:
@@ -892,6 +897,51 @@ def hole_union(a: list, b: list, extra: bool = True, outer_a=None, outer_b=None)
     if extra:
         out += [np.asarray(g) for k, g in enumerate(b) if k not in used]
     return out
+
+
+RING = 0.9  # кръг (rounds.py) е ръб на отвор, ако личи толкова от обиколката му
+RING_SMALL = 0.015  # и е поне толкова широк (дял от размера)
+RING_PART = 0.35  # и най-много толкова от вътрешността му е с цвета на стената
+RING_TABLE = 0.25  # толкова от нея е масата: отворът е проходен
+RING_TWIN = 0.04  # на срещуположната снимка същият отвор е до толкова настрани (дял от размера): перспективата
+
+
+def rounded(holes: list, p: dict, q: dict | None, alts: list, U: float, V: float) -> list:
+    """Отворите с точния си кръг вместо с това, което се вижда през тях, и тези, които маската е изпуснала: кръг и на
+    двете срещуположни снимки, а при една снимка - кръг, през който се вижда масата."""
+    size = max(U, V)
+
+    def rings(on: dict | None) -> list[tuple[Polygon, dict]]:
+        out = []
+        for r in on.get("rounds", []) if on else []:
+            g = largest(Polygon(r["pts"]).buffer(0))
+            if r["full"] >= RING and r["part"] < RING_PART and 2 * math.sqrt(g.area / math.pi) >= RING_SMALL * size:
+                out.append((g, r))
+        return out
+
+    mine, theirs, out = rings(p), rings(q), []
+    for h in holes:
+        hp = largest(Polygon(h).buffer(0))
+        around = [g for g, _ in mine if hp.area > 0.1 * g.area and hp.intersection(g).area > 0.8 * hp.area]
+        out.append(np.asarray(min(around, key=lambda g: g.area).exterior.coords)[:-1] if around else np.asarray(h))
+    have = [largest(Polygon(h).buffer(0)) for h in out]
+    for g, r in mine:
+        if any(same_hole(g, h, 0.3) for h in have):
+            continue
+        if q is None:
+            through = r["table"] >= RING_TABLE
+        else:
+            through = any(turned_ring(k, su, sv, U, V).centroid.distance(g.centroid) < RING_TWIN * size
+                          and 0.7 < math.sqrt(k.area / g.area) < 1.4 for k, _ in theirs for su, sv in alts)  # fmt: skip
+        if through:
+            out.append(np.asarray(g.exterior.coords)[:-1])
+            have.append(g)
+    return out
+
+
+def turned_ring(g: Polygon, su: int, sv: int, U: float, V: float) -> Polygon:
+    q = np.asarray(g.exterior.coords)
+    return Polygon(np.c_[q[:, 0] if su > 0 else U - q[:, 0], q[:, 1] if sv > 0 else V - q[:, 1]])
 
 
 HOLE_DARK = 0.45  # петно, по-тъмно от това (дял от яркостта на детайла), сиво и с форма на отвор: отвор

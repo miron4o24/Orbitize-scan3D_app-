@@ -288,32 +288,31 @@ def fitting_arcs(cs: list[tuple[float, float, float]]) -> list[tuple[float, floa
     return [(u, v, rr) for (u, v, _), rr in zip(cs, r)]
 
 
+def corner_arc(before, corner, after, steps: int = 12) -> list[tuple[float, float]]:
+    """Точките на ъгъла (u, v, r) между двата му съседа: дъгата, а без радиус - самият той."""
+    u, v, r = corner[:3]
+    a = np.array([before[0] - u, before[1] - v])
+    b = np.array([after[0] - u, after[1] - v])
+    na, nb = np.linalg.norm(a), np.linalg.norm(b)
+    if r <= 0 or na < 1e-9 or nb < 1e-9:
+        return [(u, v)]
+    a, b = a / na, b / nb
+    ang = math.acos(max(-1.0, min(1.0, float(a @ b))))
+    if ang > math.pi - 1e-3 or ang < 1e-3:
+        return [(u, v)]
+    t = min(r / math.tan(ang / 2), na, nb)
+    r = t * math.tan(ang / 2)
+    c = np.array([u, v]) + (a + b) / np.linalg.norm(a + b) * r / math.sin(ang / 2)
+    p1, p2 = np.array([u, v]) + a * t, np.array([u, v]) + b * t
+    a1, a2 = math.atan2(*(p1 - c)[::-1]), math.atan2(*(p2 - c)[::-1])
+    da = (a2 - a1 + math.pi) % (2 * math.pi) - math.pi
+    return [tuple(c + r * np.array([math.cos(a1 + da * s), math.sin(a1 + da * s)])) for s in np.linspace(0, 1, steps)]
+
+
 def rounded(cs: list[tuple[float, float, float]], steps: int = 12) -> np.ndarray:
     """Ъглите (u, v, r) -> начупена линия със заоблените ъгли като дъги."""
     n = len(cs)
-    out = []
-    for k in range(n):
-        u, v, r = cs[k]
-        a = np.array([cs[k - 1][0] - u, cs[k - 1][1] - v])
-        b = np.array([cs[(k + 1) % n][0] - u, cs[(k + 1) % n][1] - v])
-        na, nb = np.linalg.norm(a), np.linalg.norm(b)
-        if r <= 0 or na < 1e-9 or nb < 1e-9:
-            out.append((u, v))
-            continue
-        a, b = a / na, b / nb
-        ang = math.acos(max(-1.0, min(1.0, float(a @ b))))
-        if ang > math.pi - 1e-3 or ang < 1e-3:
-            out.append((u, v))
-            continue
-        t = min(r / math.tan(ang / 2), na, nb)
-        r = t * math.tan(ang / 2)
-        c = np.array([u, v]) + (a + b) / np.linalg.norm(a + b) * r / math.sin(ang / 2)
-        p1, p2 = np.array([u, v]) + a * t, np.array([u, v]) + b * t
-        a1, a2 = math.atan2(*(p1 - c)[::-1]), math.atan2(*(p2 - c)[::-1])
-        da = (a2 - a1 + math.pi) % (2 * math.pi) - math.pi
-        for s_ in np.linspace(0, 1, steps):
-            out.append(tuple(c + r * np.array([math.cos(a1 + da * s_), math.sin(a1 + da * s_)])))
-    return np.asarray(out)
+    return np.asarray([p for k in range(n) for p in corner_arc(cs[k - 1], cs[k], cs[(k + 1) % n], steps)])
 
 
 def smooth_out(lines: list, p: np.ndarray, size: float) -> list:
@@ -637,7 +636,7 @@ def hole_shape(pts: np.ndarray, size: float, depth: float | None = None) -> dict
     rim = robust_circle(pts, depth=depth)
     if rim is not None and Polygon(pts).buffer(0).area < SEEN_WHOLE * math.pi * rim[2] ** 2:
         return {"t": "hole", "u": rim[0], "v": rim[1], "d": 2 * rim[2]}
-    return shaped_hole(pts) or plain_hole(pts, size, depth)
+    return shaped_hole(pts, size) or plain_hole(pts, size, depth)
 
 
 def detail_shape(pts: np.ndarray) -> dict:
@@ -661,8 +660,12 @@ DETAIL_ROUND = 0.12  # кръгъл детайл: ширината и височ
 DETAIL_FILL = 0.88  # и запълва поне толкова от кръга си
 
 
-def shaped_hole(pts: np.ndarray) -> dict | None:
-    """Отворът по снимката, вписан в правоъгълника около него (по осите)."""
+def shaped_hole(pts: np.ndarray, size: float = 0.0, noise: float = 1.0) -> dict | None:
+    """Отворът по снимката, вписан в правоъгълника около него (по осите): прави и дъги (trace.py), а свободната форма
+    е гладка крива. size: по-големият размер на изгледа (шумът на снимката е дял от него), noise: колко пъти е
+    по-голям (картата на дълбочините)."""
+    from . import trace
+
     poly = Polygon(pts).buffer(0)
     if poly.geom_type != "Polygon" or poly.area <= 0:
         return None
@@ -670,12 +673,26 @@ def shaped_hole(pts: np.ndarray) -> dict | None:
     w, h = u1 - u0, v1 - v0
     if min(w, h) <= 0:
         return None
-    local, corners = smooth_outline(np.asarray(poly.exterior.coords) - [u0, v0], w, h)
-    if len(local) < 6:
+    ring = np.asarray(poly.exterior.coords) - [u0, v0]
+    rough = min(max(size / max(w, h), 1.0) * noise, ROUGH)
+    out = {"t": "rect", "u": (u0 + u1) / 2, "v": (v0 + v1) / 2, "w": w, "h": h, "r": 0.0}
+    got = trace.lined(ring, w, h, rough)
+    cs = got and got["corners"]
+    if cs and len(cs) == 4 and all(min(u, w - u) < 1e-6 and min(v, h - v) < 1e-6 for u, v, _ in cs):
+        rs = [r for _, _, r in cs]  # чист правоъгълник: с един радиус, а не форма от снимката
+        r = float(np.mean(rs))
+        return out | {"r": 0.0 if r < SHARP * max(w, h) else min(r, 0.499 * min(w, h))}
+    if got and got["pts"]:
+        local, corners, arcs = got["pts"], got["marks"], got["arcs"]
+    else:
+        local, corners, arcs = (*smooth_outline(ring, w, h), [])
+    if len(local) < 3:
         return None
     shape = [[round(a / w, 5), round(b / h, 5)] for a, b in local]
-    return {"t": "rect", "u": (u0 + u1) / 2, "v": (v0 + v1) / 2, "w": w, "h": h, "r": 0.0, "shape": shape,
-            "corners": corners}
+    return out | {"shape": shape, "corners": corners, "arcs": arcs}
+
+
+ROUGH = 5.0  # малък отвор: шумът на очертанието му е най-много толкова пъти над обичайния дял от размера
 
 
 def plain_hole(pts: np.ndarray, size: float, depth: float | None = None) -> dict:

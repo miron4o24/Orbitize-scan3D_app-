@@ -229,35 +229,8 @@ def test_clean_keeps_the_levels():
         B.clean(bad)
 
 
-def noisy(points):
-    rng = np.random.default_rng(0)
-    r = np.asarray(Polygon(points).segmentize(0.3).exterior.coords)[:-1]
-    return Polygon(r + rng.normal(0, 0.12, r.shape)).buffer(0)
-
-
-@pytest.mark.parametrize("points, U, V", [
-    ([(0, 0), (56, 0), (56, 10), (40, 10), (40, 20), (15, 20), (15, 10), (0, 10)], 56, 20),
-    ([(0, 6), (30, 6), (30, 0), (75, 0), (75, 9), (41, 9), (41, 21), (75, 21), (75, 30), (30, 30), (30, 24), (0, 24)], 75, 30),
-    ([(0, 0), (60, 0), (60, 5), (45, 5), (5, 40), (5, 50), (0, 50)], 60, 50),
-])  # fmt: skip
-def test_straight_outline_keeps_its_corners(points, U, V):
-    got = LV.straight(noisy(points), U, V)
-    assert got is not None and len(got) == len(points)
-    for p in points:
-        assert np.linalg.norm(got - p, axis=1).min() < 0.8
-
-
-def test_an_arc_is_not_straight():
-    t = np.linspace(-np.pi / 2, np.pi / 2, 60)
-    end = [(30, 0), (60, 0), *np.c_[60 + 15 * np.cos(t), 15 + 15 * np.sin(t)], (60, 30), (30, 30)]
-    assert LV.straight(noisy(end), 75, 30) is None
-    t = np.linspace(0, 2 * np.pi, 90)[:-1]
-    assert LV.straight(noisy(np.c_[20 + 20 * np.cos(t), 20 + 20 * np.sin(t)]), 40, 40) is None
-
-
 def test_a_step_can_be_taken_out_of_the_model():
     m = LV.Model(40.0, 30.0, 20.0)
-    m.start()
     half = np.zeros((m.n["x"], m.n["y"]), bool)
     half[: m.n["x"] // 2] = True
     m.keep("z", half)
@@ -382,3 +355,58 @@ def test_a_hole_through_a_wall_asks_for_no_depth():
     asked = {q["id"] for q in D.questions(d)} - before
     assert f["depth"] not in asked and f["d"] in asked
     assert next(i for i in D.describe(d) if i["id"] == f["id"])["text"].endswith("(през стената)")
+
+
+def plate_maps(field, L, W, H, top_rounds, bottom_rounds=None):
+    """Картите на плоча отгоре и (ако bottom_rounds не е None) отдолу. Кръговете са (u, v, d, "table") в мм, по стената."""
+
+    def rounds(spots, flip):
+        t = np.arange(72) * math.pi / 36
+        out = []
+        for u, v, dia, table in spots:
+            v = W - v if flip else v
+            x = SIZE[0] / 2 + (u + dia / 2 * np.cos(t) - L / 2) * FPX / (300.0 - H)
+            y = SIZE[1] / 2 - (v + dia / 2 * np.sin(t) - W / 2) * FPX / (300.0 - H)
+            out.append({"pts": np.c_[x, y].tolist(), "full": 1.0, "table": table, "dark": 0.0, "part": 0.0, "light": 1.0})
+        return out
+
+    maps = {}
+    for name, spots in (("top", top_rounds), ("bottom", bottom_rounds)):
+        if spots is None:
+            continue
+        flip = name == "bottom"
+        disp, crop, shot = photo((lambda u, v: field(u, W - v)) if flip else field, L, W, H)
+        shot["rounds"] = rounds(spots, flip)
+        o = {"view": "top", "eu": np.array([1.0, 0.0]), "ev": np.array([0.0, -1.0 if flip else 1.0])}
+        m = LV.ortho(disp, crop, shot, o["eu"], o["ev"], L, W, H)
+        maps[name] = LV.placed(m, o, shot, disp, crop) | {"name": name}
+        assert maps[name]["face"] == name
+    views = {"top": rect_view(L, W), "side": rect_view(L, H), "end": rect_view(W, H)}
+    return LV.apply(AS.assemble(views, L, W, H), maps, views)
+
+
+@pytest.mark.parametrize("bottom, table, count", [([(20, 15, 5, 0.9)], 0.0, 1), ([], 0.9, 0), ([(26, 15, 5, 0.9)], 0.0, 0),
+                                                  (None, 0.9, 1), (None, 0.0, 0)])  # fmt: skip
+def test_small_hole_that_only_the_photos_show(bottom, table, count):
+    """Отвор, през който се вижда масата: картата е гладка там, но ръбът му личи на двете срещуположни снимки (или, ако
+    снимката е само една, масата личи през него)."""
+    L, W, H = 70.0, 50.0, 12.0
+    d = plate_maps(steps((box(0, 0, L, W), H)), L, W, H, [(20, 15, 5, table)], bottom)
+    holes = [f for f in d["features"] if f["t"] == "hole"]
+    assert len(holes) == count
+    if count:
+        place = D.feature_place(d, holes[0])
+        assert (place["u"], place["v"]) == pytest.approx((20, 15), abs=0.3)
+        assert D.value(d, holes[0]["d"]) == pytest.approx(5, abs=0.1) and not holes[0].get("depth")
+
+
+def test_the_circle_in_the_photo_gives_the_size_of_the_hole():
+    """Картата е размазана около отвора, а на снимката ръбът му е ясен: размерът и мястото са от нея."""
+    L, W, H = 70.0, 50.0, 20.0
+    field = steps((box(0, 0, L, W), H), (Point(40, 25).buffer(8, 48), 8.0))
+    d = plate_maps(field, L, W, H, [(40.1, 25.1, 16.5, 0.0)])
+    hole = next(f for f in d["features"] if f["t"] == "hole")
+    place = D.feature_place(d, hole)
+    assert D.value(d, hole["d"]) == pytest.approx(16.5, abs=0.1)
+    assert (place["u"], place["v"]) == pytest.approx((40.1, 25.1), abs=0.12)
+    assert D.depth_of(d, hole) == pytest.approx(12, abs=0.8)

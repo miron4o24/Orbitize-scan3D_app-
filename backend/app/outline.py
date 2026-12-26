@@ -41,6 +41,16 @@ AGREE_SHARP = 0.95
 # оставяйки батерията като кутия (задача 6509: 76% вярност на очертанията), докато тънкото тяло на фигура остава
 # дебело при 0,75.
 AGREE_LEVELS = (0.95, 0.9, 0.85, 0.8, 0.75)
+# Тънките части, които строгият дял губи (thin_parts): с какви дялове се търсят, с колко (от размера) стърчат, най-малкият
+# им обем (дял от формата), по колко на дял и каква част от новото очертание трябва да е предмет на снимките.
+THIN_LEVELS = (0.9, 0.8, 0.7, 0.6, 0.5, 0.4)
+THIN_OUT = 0.012
+THIN_CELLS = 0.0002
+THIN_MOST = 12
+THIN_TRUE = 0.75
+MISFIT = 0.02  # от ширината на предмета в кадъра: толкова встрани е очертанието му, когато камерата е на грешно място (misfits)
+MISFIT_TIMES = 4.0  # и поне толкова пъти повече, отколкото при повечето кадри
+MISFIT_MOST = 0.2
 # Измерването вижда само вътре в маските, затова масата се намира сред точките на решаващия алгоритъм, които виждат
 # стаята. Не е масата, когато над този дял от предмета е под нея или когато предметът свършва на толкова (от размера
 # му) над нея: далечен под би оставил формата да стигне до него.
@@ -91,6 +101,102 @@ def overlap(occ: np.ndarray, axes, step: float, to_up: np.ndarray, views: M.View
         return (a & b).sum() / max(1, (a | b).sum())
 
     return float(np.mean(PAR.each(fit, zip(views.R, views.t, views.K, masks))))
+
+
+def misfits(views: M.Views, masks: list, cloud: M.Cloud) -> list[str]:
+    """Кадрите, чието очертание се разминава с формата от очертанията на всички: по средата на ръба му с повече от
+    MISFIT от ширината на предмета и MISFIT_TIMES колкото при повечето кадри. Камерата им е изместена спрямо предмета,
+    макар че фонът съвпада (динозавър: 2 от 46 кадъра, с 3-4%), и режат тънките части (рогата). Най-много MISFIT_MOST от
+    кадрите: при повече не се знае кои са верните."""
+    found = M.hull_volume(views, masks, S.MASK_SCALE, cloud, cells=BAND_CELLS)
+    if found is None:
+        return []
+    frac, axes, step = found
+    tried = {a: overlap(frac >= a, axes, step, cloud.to_up, views, masks, S.MASK_SCALE) for a in AGREE_LEVELS if (frac >= a).any()}
+    inside = few(frac >= max(tried, key=tried.get))
+    X = np.stack([axes[k][idx] for k, idx in enumerate(np.nonzero(inside))], -1) @ cloud.to_up
+
+    def off(frame):
+        R, t, K, m = frame
+        m = m > 127
+        shape = shown(X, step, R, t, K, m.shape, S.MASK_SCALE)
+        frame_edge = np.ones(m.shape, bool)
+        frame_edge[1:-1, 1:-1] = False
+        rim = shape & ~ndimage.binary_erosion(shape, border_value=1) & ~frame_edge
+        if not rim.any() or not m.any():
+            return 1.0
+        away = ndimage.distance_transform_edt(~m) + ndimage.distance_transform_edt(m) - 1  # пиксели до ръба на маската
+        return float(np.median(away[rim]) / np.sqrt(m.sum()))
+
+    far = np.array(PAR.each(off, zip(views.R, views.t, views.K, masks)))
+    out = np.flatnonzero(far > max(MISFIT, MISFIT_TIMES * np.median(far)))
+    return [views.names[i] for i in out] if len(out) <= MISFIT_MOST * len(far) else []
+
+
+def thin_parts(frac: np.ndarray, inside: np.ndarray, axes, step: float, to_up: np.ndarray, views: M.Views, masks: list,
+               scale: int) -> tuple[np.ndarray, int]:  # fmt: skip
+    """(вътрешните воксели с върнатите тънки части, колко са частите). Рог, дръжка или крак с дебелина 2-3% от предмета
+    излиза извън очертанието си в няколко кадъра, щом камерите грешат с 1%, и при строг дял изчезва, а при снизходителен
+    дебелее всичко друго. Затова при все по-малък дял (THIN_LEVELS) се гледа какво стърчи от формата дотук с повече от
+    THIN_OUT и остава само ако там, където то се показва извън нея, кадрите наистина имат предмет: поне THIN_TRUE от
+    новите пиксели. После върнатото надебелява, докато повечето нови пиксели още са от предмета."""
+    out, parts = inside.copy(), []
+    reach = max(2, int(round(THIN_OUT * max(inside.shape))))
+    small = max(1, int(THIN_CELLS * inside.sum()))
+
+    def points(o: np.ndarray) -> np.ndarray:
+        return np.stack([axes[i][idx] for i, idx in enumerate(np.nonzero(o))], -1) @ to_up
+
+    def new(part: np.ndarray, core: int) -> tuple[int, int]:
+        """(колко от пикселите, които part добавя към очертанията на формата, са от предмета на снимките; колко са)."""
+        X, Y = points(part), points(few(out))
+
+        def look(frame):
+            R, t, K, m = frame
+            shape = shown(X, step, R, t, K, m.shape, scale) & ~shown(Y, step, R, t, K, m.shape, scale)
+            shape = ndimage.binary_opening(shape, iterations=core) if core else shape  # ивицата по ръба не е от частта
+            return int((shape & (m > 127)).sum()), int(shape.sum())
+
+        good, every = np.sum(PAR.each(look, zip(views.R, views.t, views.K, masks)), 0)
+        return int(good), int(every)
+
+    def around(where: np.ndarray, box: tuple, k: int, cells: np.ndarray) -> np.ndarray:
+        """Вокселите cells до k воксела от where (в кутията box около него)."""
+        wide = tuple(slice(max(0, b.start - k), b.stop + k) for b in box)
+        near = np.zeros_like(out)
+        near[wide] = ndimage.binary_dilation(where[wide], iterations=k) & cells[wide]
+        return near
+
+    for level in THIN_LEVELS:
+        more = (frac >= level) & ~out
+        beyond, found = ndimage.label(more & (ndimage.distance_transform_edt(~out) > reach), np.ones((3, 3, 3)))
+        if not found:
+            continue
+        sizes, boxes = np.bincount(beyond.ravel()), ndimage.find_objects(beyond)
+        for k in np.argsort(-sizes[1:])[:THIN_MOST] + 1:
+            if sizes[k] < small:
+                break
+            part = around(beyond == k, boxes[k - 1], reach + 1, more)  # и връзката с формата
+            good, every = new(part, 1)
+            if every and good >= THIN_TRUE * every:
+                out |= part
+                parts.append(part)
+    for part in parts:
+        box = ndimage.find_objects(part.astype(np.uint8))[0]
+        for level in THIN_LEVELS:
+            more = around(part, box, reach, (frac >= level) & ~out)
+            if not more.any():
+                continue
+            good, every = new(more, 0)
+            if good < 0.5 * every:
+                break
+            out |= more
+    return out, len(parts)
+
+
+def few(occ: np.ndarray) -> np.ndarray:
+    """Външният слой на вокселите: силуетът му е същият, а точките са в пъти по-малко."""
+    return occ & ~ndimage.binary_erosion(occ, iterations=2)
 
 
 def surface(occ: np.ndarray, axes, step: float) -> trimesh.Trimesh | None:
@@ -202,6 +308,10 @@ def measured(job: Path, work: Path, dense: Path, views: M.Views, masks: list, cl
     best = max(tried, key=lambda a: (round(tried[a], 3), a))  # най-вярната; при равни по-строгата
     agree = best
     inside = frac >= agree
+    inside, thin = thin_parts(frac, inside, axes, step, cloud.to_up, views, masks, S.MASK_SCALE)
+    if thin:
+        P.note(job, f"AI model: {thin} thin parts put back in the outline shape: true to the frames "
+               f"{overlap(inside, axes, step, cloud.to_up, views, masks, S.MASK_SCALE):.1%}")  # fmt: skip
     outline = surface(inside, axes, step)
     if outline is None:
         raise P.Failed("the frames' outlines give no shape")

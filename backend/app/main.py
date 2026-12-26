@@ -700,6 +700,24 @@ def cad_file(job_id: str, name: str, p: Principal = Depends(principal)):
                     headers={"Content-Disposition": f'attachment; filename="{path.stem}-{job_id[:8]}{path.suffix}"'})
 
 
+@app.get("/jobs/{job_id}/cad/check")
+def cad_check(job_id: str, p: Principal = Depends(A.heavy)):
+    """Проверката на построения детайл по снимките му (app/cad/check.py): за всяка снимка колко мм встрани от
+    очертанието ѝ е детайлът и различава ли се някъде. Прави се при първото отваряне (около 5 секунди на снимка)."""
+    return cad_call(CAD.check, cad_job(job_id, p))
+
+
+@app.get("/jobs/{job_id}/cad/check/{photo}.jpg")
+def cad_check_photo(job_id: str, photo: str, p: Principal = Depends(principal)):
+    """Снимката с ръбовете на готовия детайл върху нея (оранжево) и местата, на които се различават (червено)."""
+    job = cad_job(job_id, p)
+    try:
+        path = CAD.check_photo(job, photo)
+    except CD.DesignError as e:
+        raise HTTPException(404, str(e)) from e
+    return Response(path.read_bytes(), media_type="image/jpeg", headers={"Cache-Control": "private, max-age=60"})
+
+
 @app.delete("/jobs/{job_id}")
 def delete_job(job_id: str, p: Principal = Depends(principal)):
     s = existing(job_id, p)

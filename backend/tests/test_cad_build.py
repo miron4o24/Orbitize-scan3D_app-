@@ -786,3 +786,57 @@ def test_needless_triangles_go_and_the_shape_stays():
     assert light.is_watertight and len(light.faces) < len(dense.faces) / 10
     assert light.volume == pytest.approx(dense.volume, rel=1e-3) and np.allclose(light.extents, dense.extents, atol=2 * SLIM)
     assert slim([trimesh.Trimesh([[0, 0, 0], [1, 0, 0], [0, 1, 0]], [[0, 1, 2]])]) is None  # не е тяло
+
+
+def pocketed():
+    d = D.add_feature(D.new("block", 60, 40, 12), {"t": "hole", "face": "top", "through": True, "centered": [False, True]})
+    d = D.add_feature(d, {"t": "rect", "face": "top", "through": False, "centered": [True, True]})
+    hole, pocket = d["features"]
+    return measured(D.set_values(d, {hole["d"]: 6.0, d["levels"][hole["u"]["lvl"]]["dim"]: 8.0, pocket["w"]: 20.0,
+                                     pocket["h"]: 15.0, pocket["depth"]: 5.0}))  # fmt: skip
+
+
+def test_an_impossible_element_is_left_out_with_a_note(tmp_path, monkeypatch):
+    """Един джоб, който ядрото не може да изреже, не проваля целия детайл: пропуска се и се казва."""
+    d = pocketed()
+    assert B.failing(B.clean(d)) == set()
+    draw = B.sketch_expr
+    monkeypatch.setattr(B, "sketch_expr", lambda f: "impossible()" if f["t"] == "rect" else draw(f))
+    assert B.failing(B.clean(d)) == {d["features"][1]["id"]}
+    rep = B.build(d, tmp_path)
+    assert rep["volume_mm3"] == pytest.approx(60 * 40 * 12 - math.pi * 9 * 12, rel=1e-4)
+    assert any("пропуснат" in t for t in rep["adjusted"])
+
+
+def test_a_curve_that_cannot_be_built_becomes_lines(tmp_path, monkeypatch):
+    d = measured(D.new("block", 50, 30, 10))
+    t = [k * math.pi / 12 for k in range(24)]
+    pts = [[f"x~{0.5 + 0.5 * math.cos(a):.5f}", f"y~{0.5 + 0.5 * math.sin(a):.5f}", None] for a in t]
+    d["views"]["top"] = {"pts": pts, "curve": True, "free": True, "corners": []}
+    round_ = B.build(d, tmp_path / "curve")
+    assert round_["volume_mm3"] == pytest.approx(math.pi * 25 * 15 * 10, rel=0.01)
+    monkeypatch.setattr(B, "marks_expr", lambda spec: "impossible()")
+    lines = B.build(d, tmp_path / "lines")
+    assert lines["volume_mm3"] == pytest.approx(round_["volume_mm3"], rel=0.02)
+    assert any("прави вместо от криви" in t for t in lines["adjusted"])
+
+
+def test_the_mesh_has_a_limit(tmp_path, monkeypatch):
+    """Мрежата се прави по-груба, вместо да стане с милиони триъгълници, но детайлът остава същият."""
+    import trimesh
+
+    d = pocketed()
+    fine = B.build(d, tmp_path / "fine")
+    many = len(trimesh.load(tmp_path / "fine" / "part.stl", force="mesh").faces)
+    monkeypatch.setattr(B, "MOST_FACES", many // 2)
+    B.build(d, tmp_path / "few")
+    mesh = trimesh.load(tmp_path / "few" / "part.stl", force="mesh")
+    assert len(mesh.faces) <= many // 2 and mesh.is_watertight
+    assert mesh.volume == pytest.approx(fine["volume_mm3"], rel=0.002)
+
+
+def test_helper_names_cannot_be_dimensions():
+    import re
+
+    names = set(re.findall(r"^def (\w+)", B.HELPERS, re.M)) | set(re.findall(r"^([A-Z]\w*) = ", B.HELPERS, re.M))
+    assert {n for n in names if D.DIM_ID.match(n)} <= B.RESERVED

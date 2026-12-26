@@ -30,10 +30,12 @@ export function Measure({
   count,
   kicker = 'Инженерен CAD · мярка',
   zero = true,
+  final = false,
   answer,
   busy,
   error,
   onAnswer,
+  onBuild,
   onBack,
 }: {
   jobId: string;
@@ -41,12 +43,14 @@ export function Measure({
   question: CadQuestion;
   kicker?: string;
   zero?: boolean; // 0 е позволено (не за общите размери)
+  final?: boolean; // след нея се строи
   index: number;
   count: number;
   answer: number | null | undefined; // undefined: още не е отговорено; null: пропуснато
   busy: boolean;
   error: string | null;
   onAnswer: (value: number | null) => void;
+  onBuild?: () => void; // мерките по желание: стига толкова, строи
   onBack: () => void;
 }) {
   const s = useStyles();
@@ -58,7 +62,6 @@ export function Measure({
     const t = setTimeout(() => field.current?.focus(), 250);
     return () => clearTimeout(t);
   }, []);
-  const last = index === count - 1;
 
   function next() {
     const v = mmOf(text, zero);
@@ -104,7 +107,7 @@ export function Measure({
         </ErrorText>
       )}
       {error && <ErrorText>{error}</ErrorText>}
-      <Button title={last ? 'Построй модела' : 'Напред'} variant="brand" size="lg" icon={last ? 'cube-outline' : 'arrow-forward'} loading={busy} onPress={next} />
+      <Button title={final ? 'Построй модела' : 'Напред'} variant="brand" size="lg" icon={final ? 'cube-outline' : 'arrow-forward'} loading={busy} onPress={next} />
       {question.est != null && (
         <Button
           title="Не мога да го измеря"
@@ -112,6 +115,16 @@ export function Measure({
           variant="secondary"
           disabled={busy}
           onPress={() => onAnswer(null)}
+        />
+      )}
+      {onBuild && !final && (
+        <Button
+          title="Стига толкова, построй"
+          sub="останалите остават по снимката"
+          variant="secondary"
+          icon="cube-outline"
+          disabled={busy}
+          onPress={onBuild}
         />
       )}
       <Button title="Назад" variant="ghost" icon="arrow-back" disabled={busy} onPress={onBack} />

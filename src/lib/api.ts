@@ -558,6 +558,7 @@ export type CadQuestion = {
   est: number | null;
   value: number | null;
   src: CadDim['src'];
+  main?: boolean; // мести много от детайла: пита се първо; false: по желание (без него: по-стар сървър, всички са главни)
   optional: boolean;
   kind: CadDimKind;
 };
@@ -599,6 +600,17 @@ export type CadReport = {
   adjusted?: string[]; // радиусите, свити, за да се съберат дъгите (по-старите отчети нямат)
   relief?: { name: string; relief: boolean; height_mm?: number }[]; // горното и долното лице (празно: няма снимки или е изключен)
 };
+// Проверката на построения детайл по една от снимките му (сървър app/cad/check.py).
+export type CadChecked = {
+  photo: CadPhoto;
+  title: string; // отгоре, отпред...
+  off: number; // средно толкова мм е очертанието на детайла от това на снимката
+  worst: number; // мм, без 2% от очертанието
+  within: number; // дял от очертанието в рамките на 1% от размера
+  differs: boolean; // има място, на което детайлът не е като на снимката (в червено на картинката)
+  shown: number; // дял от очертанието, на който снимката е ясна
+};
+export type CadCheck = { photos: CadChecked[]; stamp: string };
 export type CadFile = 'part.step' | 'part.py' | 'part.stl' | 'part.glb' | 'drawing.pdf' | 'drawing.dxf' | 'drawing.png';
 
 // Четенето на снимките след престой на сървъра е дълга заявка (моделите се зареждат наново): прекъсната връзка или
@@ -652,6 +664,9 @@ export const cadRetrace = (jobId: string, photo: CadPhoto, points: CadPoint[]) =
 // Кой отвор (джоб, канал) е докоснат на снимката с очертанието (x, y от 0 до 1): за махане на лъжлив отвор.
 export const cadTap = (jobId: string, photo: CadPhoto, x: number, y: number) =>
   call<{ id: string | null; text?: string }>('POST', `/jobs/${jobId}/cad/tap/${photo}`, { x, y });
+// Прави се при първото отваряне (около 5 секунди на снимка); след това е запазена.
+export const cadCheck = (jobId: string) => cadCall<CadCheck>('GET', `/jobs/${jobId}/cad/check`);
+export const cadCheckUrl = (jobId: string, photo: CadPhoto, stamp: string) => `${API_URL}/jobs/${jobId}/cad/check/${photo}.jpg?s=${stamp}`;
 export const downloadCadPreview = (jobId: string, dest: File) =>
   retrying(() => File.downloadFileAsync(`${API_URL}/jobs/${jobId}/cad/preview.glb`, dest, { headers: headers(), idempotent: true }));
 export const downloadCadFile = (jobId: string, name: CadFile, dest: File) =>

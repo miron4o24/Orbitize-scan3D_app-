@@ -22,8 +22,8 @@ import { ZoomTap } from './ZoomTap';
 import { font, makeStyles, radius, space, useColors } from '@/theme';
 import { showDialog } from '@/lib/dialog';
 
-// "Какво виждам": снимките с разпознатото очертание, детайлът в 3D по оценките (за да се види, че е разчетен
-// правилно: посоки, стъпала, отвори) и списъкът на елементите, които могат да се махнат, обърнат или добавят.
+// "Какво виждам": бележките на сървъра, детайлът в 3D по оценките (за да се види, че е разчетен правилно: посоки,
+// стъпала, отвори) и снимките с разпознатото очертание, на които лъжлив отвор се маха с докосване.
 
 const PHOTO_TITLE: Record<CadPhoto, string> = {
   top: 'Отгоре',
@@ -67,12 +67,23 @@ export function Review({
   const s = useStyles();
   const c = useColors();
   const turned = state.design.kind === 'turned';
-  const left = state.questions.filter((q) => q.src !== 'measured').length;
+  const left = state.questions.filter((q) => q.src !== 'measured');
+  const main = left.filter((q) => q.main !== false).length;
   const canFlip = flippable(state.views);
+  const notes = [...new Set([...state.warnings, ...state.notes])];
 
   return (
     <Screen>
       <Header kicker="Инженерен CAD · проверка" title="Какво виждам" sub="Проверете, че предметът е разчетен правилно. Подробните мерки идват после, по една." />
+      {notes.length > 0 && (
+        <Card style={s.notes}>
+          {notes.map((t) => (
+            <Text key={t} style={s.note}>
+              {t}
+            </Text>
+          ))}
+        </Card>
+      )}
 
       <Section label="В 3D (по оценките от снимките)">
         <Preview key={state.stamp} jobId={jobId} stamp={state.stamp} />
@@ -126,8 +137,8 @@ export function Review({
 
       {error && <ErrorText>{error}</ErrorText>}
       <Button
-        title={left ? `Към мерките (${left})` : 'Построй модела'}
-        sub="с шублер, по една"
+        title={main ? `Към мерките (${main})` : left.length ? 'Напред' : 'Построй модела'}
+        sub={left.length > main ? `и ${left.length - main} по желание` : left.length ? 'с шублер, по една' : undefined}
         variant="brand"
         size="lg"
         icon="resize-outline"
@@ -225,14 +236,8 @@ function Preview({ jobId, stamp }: { jobId: string; stamp: string }) {
   );
 }
 
-// --- Добавяне на елемент -------------------------------------------------------------------------------------------
-
 const useStyles = makeStyles((c) => ({
-  flex: { flex: 1 },
   list: { paddingVertical: 0 },
-  item: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingVertical: space.md },
-  itemLine: { borderBottomWidth: 1, borderBottomColor: c.line },
-  itemText: { flex: 1, color: c.text, fontFamily: font.regular, fontSize: 14.5, lineHeight: 20 },
   chip: {
     minWidth: 36,
     height: 32,
@@ -244,22 +249,14 @@ const useStyles = makeStyles((c) => ({
     borderWidth: 1,
     borderColor: c.line,
   },
-  chipText: { color: c.text2, fontFamily: font.monoMedium, fontSize: 12.5 },
+  notes: { gap: space.sm, borderColor: c.signal },
+  note: { color: c.text2, fontFamily: font.regular, fontSize: 14, lineHeight: 20 },
   photoCard: { gap: space.sm, padding: space.sm },
   photoHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: space.sm, paddingTop: 4 },
   photoTitle: { color: c.text, fontFamily: font.semibold, fontSize: 14.5 },
   flipRow: { flexDirection: 'row', gap: space.sm },
-  photo: { width: '100%', aspectRatio: 4 / 3, borderRadius: radius.sm, overflow: 'hidden', backgroundColor: c.surface2 },
   fill: { width: '100%', height: '100%' },
   tapBusy: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', backgroundColor: c.backdrop },
   preview: { height: 260, borderRadius: radius.md, overflow: 'hidden', backgroundColor: c.surface2 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: space.lg },
-  add: { gap: space.md },
-  addTitle: { color: c.text, fontFamily: font.semibold, fontSize: 15 },
-  addButtons: { flexDirection: 'row', gap: space.md },
-  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
-  pick: { paddingHorizontal: 12, height: 34, borderRadius: radius.sm, justifyContent: 'center', borderWidth: 1, borderColor: c.lineStrong, backgroundColor: c.surface },
-  pickOn: { backgroundColor: c.accentSoft, borderColor: c.accentLine },
-  pickText: { color: c.text2, fontFamily: font.medium, fontSize: 13 },
-  pickTextOn: { color: c.accent },
 }));

@@ -43,5 +43,6 @@ imageio
 matplotlib
 # Инженерният режим (app/cad): CAD модел от измерените размери, STEP (OpenCascade)
 cadquery==2.8.0
+ezdxf  # техническият чертеж като DXF (app/cad/plot.py)
 pytest
 httpx

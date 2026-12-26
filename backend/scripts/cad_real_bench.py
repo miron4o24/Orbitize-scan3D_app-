@@ -169,6 +169,7 @@ def fetch(home: Path, number: int) -> str:
     truth.apply_translation(-truth.bounds[0])
     truth.export(job / "truth.stl")
     (job / "off.json").write_text(json.dumps(off))
+    shutil.rmtree(job / "cad", ignore_errors=True)  # прочетеното от предишните снимки
     return f"{job.name}: {np.round(truth.extents, 1).tolist()} mm, camera off by {off} deg"
 
 

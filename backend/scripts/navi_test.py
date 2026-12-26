@@ -71,13 +71,13 @@ def icp(M: np.ndarray, X: np.ndarray, T: np.ndarray, steps: int) -> tuple[np.nda
     size = np.cbrt(np.linalg.det(M[:3, :3]))
     tree = cKDTree(T)
     for _ in range(steps):
-        Q = VT.moved(M, X)
+        Q = was = VT.moved(M, X)
         a, i = cKDTree(Q).query(T, workers=-1)
         b, j = tree.query(Q, workers=-1)
         p, q = a <= np.quantile(a, 0.85), b <= np.quantile(b, 0.8)  # парче маса или липсващо място не тегли
         M = VT.similarity(np.r_[X[i[p]], X[q]], np.r_[T[p], T[j[q]]])
         k = np.cbrt(np.linalg.det(M[:3, :3])) / size
-        if not 0.8 < k < 1.25:
+        if not 0.8 < k < 1.25 or np.abs(VT.moved(M, X) - was).max() < 0.003:
             break
     a, _ = cKDTree(VT.moved(M, X)).query(T, workers=-1)
     return M, float(np.sort(a)[: int(0.85 * len(a))].mean())
@@ -93,8 +93,9 @@ def base_up(mesh: trimesh.Trimesh) -> np.ndarray:
     return -np.average(n[on], axis=0, weights=w[on])
 
 
-def aligned(mesh: trimesh.Trimesh, truth: tuple) -> np.ndarray:
-    """4 x 4: моделът върху точната форма, без камерите. И двата са изправени: посоката около отвесната ос се търси."""
+def aligned(mesh: trimesh.Trimesh, truth: tuple) -> tuple[np.ndarray, float]:
+    """(4 x 4: моделът върху точната форма, без камерите; колко е далеч). И двата са изправени: търси се само посоката
+    около отвесната ос."""
     rng = np.random.default_rng(0)
     X, _ = VT.samples(mesh, 60_000)
     T = truth[0][truth[0][:, 2] > 3]
@@ -110,7 +111,8 @@ def aligned(mesh: trimesh.Trimesh, truth: tuple) -> np.ndarray:
         M, far = icp(M, few_x, few_t, 25)
         if best is None or far < best[1]:
             best = (M, far)
-    return icp(best[0], X, T[rng.permutation(len(T))[:30_000]], 40)[0]
+    M, _ = icp(best[0], few_x, few_t, 200)  # докато спре: дълго тяло с наклонено "нагоре" се върти бавно
+    return icp(M, X, T[rng.permutation(len(T))[:30_000]], 60)
 
 
 def extra(mesh: trimesh.Trimesh, M: np.ndarray, truth: tuple) -> float:
@@ -164,6 +166,7 @@ def one(data: Path, home: Path, which: str) -> None:
     N = upright(scan, S[:3, :3] @ kept["up"] / np.linalg.norm(S[:3, :3] @ kept["up"]))
     exact = trimesh.Trimesh(VT.moved(N, scan.vertices), scan.faces, process=False)
     truth = VT.samples(exact, 300_000)
+    (job / "up.json").write_text(json.dumps(kept["up"].tolist()))
     away = np.median(np.linalg.norm(VT.moved(N @ S, views.centers[ok]) - VT.moved(N, real[ok]), axis=1))
     VT.say(f"{tag}: {spent:.0f} s, {report.get('photos_used')} of {report.get('photos_total')} frames, cameras off by "
            f"{away:.2f}% ({ok.sum()} compared), object {report.get('object_width')} of the frame")  # fmt: skip
@@ -180,13 +183,21 @@ def rate(job: Path, truth: tuple | None = None, exact: trimesh.Trimesh | None = 
         exact = trimesh.load(job / "exact.ply", process=False)
         truth = VT.samples(exact, 300_000)
     rows = [("exact scan", exact)]
-    R = np.asarray(P.M.rotation_to(base_up(trimesh.load(job / "final.ply", process=False))))
+    final = trimesh.load(job / "final.ply", process=False)
+    if (job / "up.json").exists():
+        ups = [np.array(json.loads((job / "up.json").read_text()))]
+    else:  # стара проба: по плоското дъно, но фигурка с крачета може да се окаже с тях нагоре
+        ups = [base_up(final), -base_up(final)]
+    turns = [np.asarray(P.M.rotation_to(up)) for up in ups]
+    if len(turns) > 1:
+        turns.sort(key=lambda R: aligned(trimesh.Trimesh(final.vertices @ R.T, final.faces, process=False), truth)[1])
+    R = turns[0]
     for label in ("fused", "final"):
         if not (job / f"{label}.ply").exists():
             continue
         mesh = trimesh.load(job / f"{label}.ply", process=False)
         mesh.vertices = mesh.vertices @ R.T
-        M = aligned(mesh, truth)
+        M, _ = aligned(mesh, truth)
         s = VT.score(mesh, M, truth)
         VT.say(f"{job.name} | {label:6} | off {s['off']:.3f}% | off90 {s['off90']:.2f}% | within0.5 {s['within']:.1%} | "
                f"turn {s['turn']:.2f} deg | extra {extra(mesh, M, truth):.1%} | {len(mesh.faces)} faces")  # fmt: skip

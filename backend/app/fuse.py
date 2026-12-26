@@ -43,7 +43,7 @@ else:  # изпълнение като скрипт: импортира паке
 # От размера на предмета: клетката на мрежата. 0,25% (400 клетки по него) пази детайла на отпечатък от 10 см до около
 # 0,5 мм след размазването по-долу; по-финото само добавяше шум при дрелка.
 VOXEL = 0.0025
-MAX_VOXELS = 60_000_000  # около 1,5 GB при пика; по-големите мрежи получават по-груби клетки
+MAX_VOXELS = 60_000_000  # около 3,5 GB при пика; по-големите мрежи получават по-груби клетки
 TRUNC = 6  # клетки: разстоянието със знак се пресича на това разстояние от повърхността (шумът на дълбочината е няколко клетки)
 MIN_CONF = 0.5  # увереността на OpenMVS, под която измерена дълбочина не се брои (медианата при дрелка: 0,8)
 FIELD = 0.01  # от дългата страна на изрязването: колко гладка е корекцията на AI дълбочината (при дрелка: 10 пиксела)
@@ -239,29 +239,26 @@ HAS_NORMAL, HAS_CONF, HAS_VIEWS = 2, 4, 8
 
 
 def read_dmap(path: Path) -> DepthMap:
-    """Суровата карта на дълбочината на OpenMVS (DepthMap.cpp, ExportDepthDataRaw)."""
-    b = path.read_bytes()
-    magic, flags, _, iw, ih, dw, dh, _, _ = struct.unpack_from(HEADER, b, 0)
-    if magic != struct.unpack("<H", b"DR")[0]:
-        raise ValueError(f"{path.name}: not a depth map")
-    o = struct.calcsize(HEADER)
-    (n,) = struct.unpack_from("<H", b, o)
-    image = Path(b[o + 2 : o + 2 + n].decode("utf-8", "replace")).name
-    o += 2 + n
-    (nids,) = struct.unpack_from("<I", b, o)
-    o += 4 + 4 * nids
-    K, R, C = (np.frombuffer(b, np.float64, k, o + off) for k, off in ((9, 0), (9, 72), (3, 144)))
-    o += 168
-    area = dw * dh
-    depth = np.frombuffer(b, np.float32, area, o).reshape(dh, dw)
-    o += 4 * area
-    if flags & HAS_NORMAL:
-        o += 12 * area
-    conf = np.frombuffer(b, np.float32, area, o).reshape(dh, dw) if flags & HAS_CONF else None
-    o += 4 * area if flags & HAS_CONF else 0
-    o += 4 * area if flags & HAS_VIEWS else 0
-    if o != len(b):
-        raise ValueError(f"{path.name}: unexpected layout")
+    """Суровата карта на дълбочината на OpenMVS (DepthMap.cpp, ExportDepthDataRaw). Чете се само нужното от файла
+    (около 50 MB на кадър), и то като отделни масиви: част от общ буфер би държала целия файл в паметта."""
+    with open(path, "rb") as f:
+        magic, flags, _, iw, ih, dw, dh, _, _ = struct.unpack(HEADER, f.read(struct.calcsize(HEADER)))
+        if magic != struct.unpack("<H", b"DR")[0]:
+            raise ValueError(f"{path.name}: not a depth map")
+        (n,) = struct.unpack("<H", f.read(2))
+        image = Path(f.read(n).decode("utf-8", "replace")).name
+        (nids,) = struct.unpack("<I", f.read(4))
+        f.seek(4 * nids, 1)
+        K, R, C = np.fromfile(f, np.float64, 9), np.fromfile(f, np.float64, 9), np.fromfile(f, np.float64, 3)
+        area = dw * dh
+        size = f.tell() + 4 * area * (1 + 3 * bool(flags & HAS_NORMAL) + bool(flags & HAS_CONF) + bool(flags & HAS_VIEWS))
+        if size != path.stat().st_size:
+            raise ValueError(f"{path.name}: unexpected layout")
+        depth = np.fromfile(f, np.float32, area).reshape(dh, dw)
+        conf = None
+        if flags & HAS_CONF:
+            f.seek(12 * area if flags & HAS_NORMAL else 0, 1)
+            conf = np.fromfile(f, np.float32, area).reshape(dh, dw)
     return DepthMap(image, (iw, ih), K.reshape(3, 3), R.reshape(3, 3), C, depth, conf)
 
 
@@ -937,16 +934,65 @@ def snap_shapes(mesh: trimesh.Trimesh, pool: np.ndarray, rng=None) -> tuple[trim
     return trimesh.Trimesh(P + move, mesh.faces, process=False), shapes
 
 
-def hull_distance(hull: trimesh.Trimesh, lo: np.ndarray, shape, step: float) -> np.ndarray:
-    """Разстояние със знак (световни единици) от клетките на мрежата до обвивката: отрицателно вътре."""
-    vg = hull.voxelized(step).fill()
-    inside = np.zeros(shape, bool)
-    off = np.round((vg.transform[:3, 3] - lo) / step).astype(int)
-    m = vg.matrix[: shape[0] - off[0], : shape[1] - off[1], : shape[2] - off[2]]
-    inside[off[0] : off[0] + m.shape[0], off[1] : off[1] + m.shape[1], off[2] : off[2] + m.shape[2]] = m
+RAYS = 4_000_000  # толкова двойки (стена, отвесен лъч) се проверяват наведнъж
+OFF_EDGE = (1.3e-4, 2.9e-4)  # от клетка: лъчите са малко встрани, за да не минава никой точно през ръб между две стени
+
+
+def enclosed(hull: trimesh.Trimesh, lo: np.ndarray, shape, step: float) -> np.ndarray:
+    """Клетките, чийто център е вътре в затворената повърхност: по отвесния лъч през всяка колона се брои колко пъти се
+    влиза и излиза. Раздробяването на стените до една клетка (trimesh voxelized) искаше над 2 GB памет."""
+    p = (np.asarray(hull.triangles) - lo) / step - [*OFF_EDGE, 0.0]
+    a, b, c = p[:, 0], p[:, 1], p[:, 2]
+    area = (b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (c[:, 0] - a[:, 0]) * (b[:, 1] - a[:, 1])
+    first = np.maximum(np.ceil(p[..., :2].min(1)), 0).astype(np.int64)
+    last = np.minimum(np.floor(p[..., :2].max(1)), np.array(shape[:2]) - 1).astype(np.int64)
+    n = np.maximum(last - first + 1, 0)
+    many = n[:, 0] * n[:, 1] * (area != 0)
+    cross = np.zeros((shape[0], shape[1], shape[2] + 1), np.int8)
+    ends = np.r_[0, np.cumsum(many)]
+    at = 0
+    while at < len(p):
+        to = max(at + 1, int(np.searchsorted(ends, ends[at] + RAYS, "right")) - 1)
+        who = np.repeat(np.arange(at, to), many[at:to])
+        k = np.arange(len(who)) - (ends[who] - ends[at])
+        x, y = first[who, 0] + k // n[who, 1], first[who, 1] + k % n[who, 1]
+        A, B, C, S = a[who], b[who], c[who], area[who]
+        u = ((B[:, 0] - x) * (C[:, 1] - y) - (C[:, 0] - x) * (B[:, 1] - y)) / S
+        v = ((C[:, 0] - x) * (A[:, 1] - y) - (A[:, 0] - x) * (C[:, 1] - y)) / S
+        w = 1 - u - v
+        hit = (u >= 0) & (v >= 0) & (w >= 0)
+        z = (u * A[:, 2] + v * B[:, 2] + w * C[:, 2])[hit]
+        up = np.clip(np.ceil(z), 0, shape[2]).astype(np.int64)
+        np.add.at(cross, (x[hit], y[hit], up), np.where(S[hit] < 0, 1, -1).astype(np.int8))
+        at = to
+    inside = np.cumsum(cross, axis=2, dtype=np.int8) != 0
+    torn = inside[..., -1]  # колона, която влиза, но не излиза: дупка в повърхността; като съседната ѝ
+    if torn.any() and not torn.all():
+        i, j = ndimage.distance_transform_edt(torn, return_distances=False, return_indices=True)[:, torn]
+        inside[torn] = inside[i, j]
+    return inside[..., :-1]
+
+
+def near(mask: np.ndarray, reach: int) -> np.ndarray:
+    """Разстоянието в клетки до най-близката от маската, точно до reach (по-далечните са reach + 1). По осите една след
+    друга, с по 2 байта на клетка: distance_transform_edt на scipy иска над 50 и точно тук паметта свършваше."""
+    far = (reach + 1) ** 2
+    d = np.where(mask, 0, far).astype(np.uint16)
+    for axis in range(3):
+        line = np.moveaxis(d, axis, 0)
+        was = line.copy()
+        for k in range(1, min(reach + 1, len(line))):
+            np.minimum(line[k:], was[:-k] + np.uint16(k * k), out=line[k:])
+            np.minimum(line[:-k], was[k:] + np.uint16(k * k), out=line[:-k])
+    return np.sqrt(np.minimum(d, far), dtype=np.float32)
+
+
+def hull_distance(hull: trimesh.Trimesh, lo: np.ndarray, shape, step: float, reach: int) -> np.ndarray:
+    """Разстояние със знак (световни единици) от клетките на мрежата до обвивката: отрицателно вътре; до reach клетки."""
+    inside = enclosed(hull, lo, shape, step)
     if not inside.any():
         raise SystemExit("the visual hull encloses nothing")
-    away, within = PAR.each(lambda a: ndimage.distance_transform_edt(a).astype(np.float32), [~inside, inside])
+    away, within = PAR.each(lambda a: near(a, reach), [inside, ~inside])
     return (away - within) * step
 
 
@@ -1032,22 +1078,26 @@ def fuse(dense: Path, inputs: Path, crops_file: Path, out: Path) -> None:
     trunc = TRUNC * step
     note(f"grid {shape[0]}x{shape[1]}x{shape[2]}, cell {step / size:.2%} of the size")
 
-    sdf = hull_distance(hull, lo, tuple(shape), step).ravel()
+    reach = int(np.ceil(max(OUTSIDE * size / step, TRUNC))) + 1  # по-нататък не се пита
+    sdf = hull_distance(hull, lo, tuple(shape), step, reach).ravel()
     tsdf = np.clip(sdf / trunc, -1, 1)
     weight = np.full(tsdf.shape, HULL_WEIGHT, np.float32)
     rim_cells = np.flatnonzero(np.abs(sdf) <= trunc) if HULL_RIM > 0 else None
     held = None
-    active = np.flatnonzero(sdf <= OUTSIDE * size)
+    active = np.flatnonzero(sdf <= OUTSIDE * size).astype(np.int32)
     inside = np.flatnonzero(sdf < 0)
     del sdf
     pick = np.random.default_rng(0).choice(len(inside), min(len(inside), HULL_POINTS), replace=False)
     spacing = step * (len(inside) / len(pick)) ** (1 / 3)
     cells = np.stack(np.unravel_index(inside[pick], tuple(shape)), 1)
     hull_points = (cells * step + lo) @ to_up
-    del inside, pick
-    cells = np.stack(np.unravel_index(active, tuple(shape)), 1).astype(np.float32)
-    world = (cells * np.float32(step) + lo.astype(np.float32)) @ to_up.astype(np.float32)
-    del cells
+    del inside, pick, cells
+
+    def centres(idx: np.ndarray) -> np.ndarray:
+        """Центровете на клетките idx в координатите на камерите; за блок наведнъж, за да не стоят всички в паметта."""
+        at = np.stack([a.astype(np.float32) for a in np.unravel_index(idx, tuple(shape))], 1)
+        return (at * np.float32(step) + lo.astype(np.float32)) @ to_up.astype(np.float32)
+
     note(f"{len(active) / 1e6:.1f} million cells near the hull")
 
     maps = {}
@@ -1143,8 +1193,8 @@ def fuse(dense: Path, inputs: Path, crops_file: Path, out: Path) -> None:
 
     def vote(tsdf: np.ndarray, weight: np.ndarray, prev: np.ndarray | None) -> int:
         starts = range(0, len(active), BLOCK)
-        return sum(PAR.each(lambda s: vote_block(frames, world[s : s + BLOCK], active[s : s + BLOCK], tsdf, weight, prev,
-                                                 trunc, told), starts))  # fmt: skip
+        return sum(PAR.each(lambda s: vote_block(frames, centres(active[s : s + BLOCK]), active[s : s + BLOCK], tsdf, weight,
+                                                 prev, trunc, told), starts))  # fmt: skip
 
     passes = (int(z["passes"]) if "passes" in z.files else PASSES) if OUTLIER > 0 else 1
     empty_tsdf, empty_weight, prev = tsdf, weight, None

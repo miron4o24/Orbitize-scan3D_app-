@@ -1,0 +1,79 @@
+# Всички проверки след всяко качване: приложението, уебсайтът и сървърът. Пускат се на машините на GitHub.
+name: Тестове
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  app:
+    name: Приложение и уебсайт
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Типове
+        run: npm run typecheck
+      - name: Правила за кода
+        run: npm run lint
+      - name: Тестове на приложението
+        run: npm test
+      - name: Скриптовете на уебсайта
+        run: for f in website/assets/*.js; do node --check "$f"; done
+
+  backend:
+    name: Сървър (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: backend
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: видео и форма
+            tests: >-
+              tests/test_depth.py tests/test_fuse.py tests/test_mesh.py tests/test_motion.py tests/test_multiview.py
+              tests/test_projection.py tests/test_silhouette.py tests/test_texture.py tests/test_video.py
+          - name: инженерен, четене
+            tests: tests/test_cad_levels.py tests/test_cad_proof.py tests/test_cad_trace.py
+          - name: инженерен, строене
+            tests: tests/test_cad_build.py tests/test_cad_api.py
+          - name: всичко останало
+            tests: >-
+              tests --ignore=tests/test_depth.py --ignore=tests/test_fuse.py --ignore=tests/test_mesh.py
+              --ignore=tests/test_motion.py --ignore=tests/test_multiview.py --ignore=tests/test_projection.py
+              --ignore=tests/test_silhouette.py --ignore=tests/test_texture.py --ignore=tests/test_video.py
+              --ignore=tests/test_cad_levels.py --ignore=tests/test_cad_proof.py --ignore=tests/test_cad_trace.py
+              --ignore=tests/test_cad_build.py --ignore=tests/test_cad_api.py
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - name: Библиотеки
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends libgl1 libglu1-mesa libegl1 libopengl0 libxrender1
+          pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          pip install -r requirements.txt
+      - name: Тестове
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m pytest -q -p no:cacheprovider --durations=15 ${{ matrix.tests }}

@@ -1,12 +1,15 @@
 """Съединяването на частите на камерите през модел с научени особености (app/pipeline.py same_place) и опората на
 обвивката от очертанията (app/fuse.py rim_support)."""
 
+import sqlite3
+
 import numpy as np
 import pytest
 import trimesh
 from scipy.spatial.transform import Rotation
 
 from app import fuse as F
+from app import matches as MA
 from app import mesh as M
 from app import pipeline as P
 
@@ -226,3 +229,174 @@ def test_a_sift_piece_with_misplaced_frames_does_not_overrule_a_better_learned_m
     assert P.confirmed(tmp_path, work, learned, masks)
     log = (tmp_path / "log.txt").read_text(encoding="utf-8")
     assert "with the pieces that disagree" in log
+
+
+def test_learned_features_run_as_many_at_a_time_as_the_memory_holds(tmp_path, monkeypatch):
+    """12 мрежи наведнъж не се събраха в паметта и резервният път отпадна точно където е нужен (носорог на гола маса, 26 от
+    50 кадъра): пускат се колкото се събират, а при неуспех - пак с по-малко."""
+    (tmp_path / "sparse" / "incremental").mkdir(parents=True)
+    monkeypatch.setattr(P, "THREADS", "12")
+    monkeypatch.setattr(P.guard, "free_gb", lambda: 2.5 + 6.5)
+    monkeypatch.setattr(P, "bridge_pieces", lambda *a: None)
+    ran = []
+
+    def sh(step, argv):
+        argv = [str(a) for a in argv]
+        many = next((int(argv[i + 1]) for i, a in enumerate(argv) if a.endswith("num_threads") and "Mapper" not in a), None)
+        ran.append((argv[1], many))
+        if argv[1] == "matches_importer" and many > 2:
+            raise P.Failed("Failed to allocate memory")
+
+    names = [f"img_{i:04d}.jpg" for i in range(8)]
+    P.learned_cameras(tmp_path, tmp_path, tmp_path, names, True, {}, sh)
+    assert ran == [("feature_extractor", 2), ("matches_importer", 6), ("matches_importer", 3), ("matches_importer", 1), ("mapper", None)]
+    assert "again with 3 at a time" in (tmp_path / "log.txt").read_text(encoding="utf-8")
+
+    def none(step, argv):
+        raise P.Failed("Failed to allocate memory")
+
+    P.learned_cameras(tmp_path, tmp_path, tmp_path, names, True, {}, none)  # и с една не става: остават частите на SIFT
+    assert "keeping SIFT" in (tmp_path / "log.txt").read_text(encoding="utf-8")
+
+
+def test_the_solver_goes_on_from_joined_pieces(tmp_path, monkeypatch):
+    """Слепените части още нямат връзки помежду си: алгоритъмът продължава от слепения модел (динозавър, 35 + 30 кадъра). Ако
+    не успее, остава слепеният."""
+    many, sparse, fails = {}, tmp_path / "sparse", []
+
+    def put(d, n):
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "images.bin").write_bytes(b"")
+        many[d] = n
+
+    def sh(step, argv):
+        if argv[1] in fails:
+            raise P.Failed(argv[1])
+        put(argv[argv.index("--output_path") + 1], {"model_merger": 49, "bundle_adjuster": 49, "mapper": 50}[argv[1]])
+
+    put(sparse / "incremental" / "0", 35)
+    put(sparse / "incremental" / "1", 30)
+    monkeypatch.setattr(P, "read_views", lambda d: range(many[d]))
+    P.merge_pieces(tmp_path, tmp_path, tmp_path / "photos", sparse, "incremental", sh)
+    made = sparse / "merged-incremental"
+    assert many[made / "0"] == 49 and many[made / "1"] == 50
+    P.shutil.rmtree(made)
+    fails.append("mapper")
+    P.merge_pieces(tmp_path, tmp_path, tmp_path / "photos", sparse, "incremental", sh)
+    assert [d.name for d in made.iterdir()] == ["0"]
+
+
+def test_the_camera_model_that_most_matches_fit_wins_among_the_nearly_complete(tmp_path, monkeypatch):
+    """Динозавър: слепеният модел имаше един съгласен кадър повече (грешен), а на решението наведнъж пасваха повече
+    съвпадения; огледалният също има много, но кадрите му не гледат към предмета."""
+    outlines = {"glued": 0.3, "both": 0.4, "same": 0.5, "mirror": 0.9}
+    monkeypatch.setattr(P, "read_views", lambda d: d.name)
+    monkeypatch.setattr(P, "outline_agreement", lambda views, masks: outlines[views])
+    row = lambda name, many, fits: (tmp_path / name, many, [name], fits)  # noqa: E731
+    models = [row("glued", 47, 79734), row("both", 46, 83659), row("mirror", 16, 90000)]
+    best, placed, stray = P.the_best(models, {})
+    assert (best.name, placed, stray) == ("both", 46, ["both"])
+    assert P.the_best([*models, row("same", 46, 83659)], {})[0].name == "same"  # равни: по очертанията
+    assert P.the_best([], {}) == (None, 0, [])
+
+
+def matched(path, names: list[str], points: dict, pairs: dict) -> None:
+    """База като на COLMAP: names - кадрите по номер (от 1), points: {кадър: [n, k]}, pairs: {(кадър, кадър): [m, 2]}."""
+    con = sqlite3.connect(path)
+    con.execute("CREATE TABLE images (image_id INTEGER PRIMARY KEY, name TEXT)")
+    for table in ("keypoints", "descriptors"):
+        con.execute(f"CREATE TABLE {table} (image_id INTEGER, rows INTEGER, cols INTEGER, data BLOB)")
+    for table in ("matches", "two_view_geometries"):
+        con.execute(f"CREATE TABLE {table} (pair_id INTEGER, rows INTEGER, cols INTEGER, data BLOB)")
+    ids = {n: i + 1 for i, n in enumerate(names)}
+    con.executemany("INSERT INTO images VALUES (?, ?)", [(i, n) for n, i in ids.items()])
+    for n, q in points.items():
+        con.execute("INSERT INTO keypoints VALUES (?, ?, ?, ?)", (ids[n], *q.shape, q.astype(np.float32).tobytes()))
+    for (a, b), m in pairs.items():
+        assert ids[a] < ids[b]
+        m = np.array(m, np.uint32)
+        con.execute("INSERT INTO two_view_geometries VALUES (?, ?, ?, ?)", (MA.PAIR_ID * ids[a] + ids[b], *m.shape, m.tobytes()))
+    con.commit()
+    con.close()
+
+
+def test_the_matches_of_sift_and_of_the_learned_features_become_one(tmp_path):
+    """Научените особености идват след тези на SIFT, а съвпаденията им - с техните нови номера; кадрите в двете бази може да
+    са с различни номера."""
+    at = lambda n, k: np.arange(n * k, dtype=float).reshape(n, k)  # noqa: E731
+    matched(tmp_path / "sift.db", ["a", "b", "c"], {"a": at(5, 6), "b": at(4, 6), "c": at(3, 6)}, {("a", "b"): [[0, 1], [4, 3]]})
+    matched(tmp_path / "learned.db", ["c", "b", "a"], {"a": 100 + at(2, 2), "b": 100 + at(3, 2), "c": 100 + at(2, 2)},
+            {("b", "a"): [[2, 1]], ("c", "a"): [[0, 1]]})  # fmt: skip
+    many = MA.both_matches(tmp_path / "sift.db", tmp_path / "learned.db", tmp_path / "both.db", tmp_path / "both.txt")
+    assert many == 2
+    assert (tmp_path / "both.txt").read_text() == "a b\n0 1\n4 3\n6 6\n\na c\n6 3\n\n"
+    points, pairs = MA.found_matches(tmp_path / "both.db")
+    assert not pairs and [len(points[n]) for n in "abc"] == [7, 7, 5]
+    assert points["a"][:5] == pytest.approx(at(5, 6)[:, :2]) and points["a"][5:] == pytest.approx(100 + at(2, 2))
+
+
+def test_without_the_databases_the_pieces_stay(tmp_path):
+    (tmp_path / "sparse").mkdir()
+    assert P.both_cameras(tmp_path, tmp_path, tmp_path, lambda *a: None) is None
+    assert "together failed" in (tmp_path / "log.txt").read_text(encoding="utf-8") and not (tmp_path / "sparse" / "both").exists()
+
+
+def seen(views: M.Views, n: int = 60) -> tuple[dict, dict]:
+    """({кадър: пикселите на n точки около началото}, {(кадър, кадър): съвпаденията}) при тези камери."""
+    X = np.random.default_rng(1).uniform(-0.6, 0.6, (n, 3))
+    points = {}
+    for name, R, t, (fx, fy, cx, cy) in zip(views.names, views.R, views.t, views.K):
+        q = X @ R.T + t
+        points[name] = np.c_[fx * q[:, 0] / q[:, 2] + cx, fy * q[:, 1] / q[:, 2] + cy]
+    k, same = len(views), np.stack([np.arange(n)] * 2, 1)
+    near = [(i, (i + d) % k) for i in range(k) for d in (1, 2, 3, 7)]
+    return points, {(views.names[min(p)], views.names[max(p)]): same for p in near}
+
+
+def test_a_frame_in_a_wrong_place_is_found_by_its_matches():
+    views = ring(24, np.eye(3), 1.0, np.zeros(3))
+    found = seen(views)
+    flat = lambda q: (q - [320, 240]) / 500  # noqa: E731
+    every = sum(len(m) for m in found[1].values())
+    assert MA.fitting(views, [found], flat) == (every, set())
+    assert MA.fitting(views, [found, found], flat) == (2 * every, set())  # двата вида особености
+    R, t = views.R.copy(), views.t.copy()
+    R[5], t[5] = R[17], t[17]  # от обратната страна: очертанието там е почти същото, огледално
+    fits, lost = MA.fitting(M.Views(R, t, views.K, views.names), [found], flat)
+    assert lost == {views.names[5]} and every - 8 * 60 <= fits < every - 7 * 60
+    few = {k: m[: MA.FIT_LEAST - 1] for k, m in found[1].items()}  # без достатъчно съвпадения нищо не се казва
+    assert MA.fitting(M.Views(R, t, views.K, views.names), [(found[0], few)], flat) == (0, set())
+
+
+@pytest.mark.parametrize("camera", [(2, 640, 480, (500.0, 320.0, 240.0, 0.06)), (4, 640, 480, (500.0, 510.0, 320.0, 240.0, 0.05, -0.02, 0.001, 0.002))])
+def test_the_lens_distortion_is_undone(camera):
+    x, y = np.random.default_rng(0).uniform(-0.6, 0.6, (2, 200))
+    q = np.stack(P.distort(camera[0], camera[3], x, y), 1)
+    assert np.allclose(P.straight(camera, q), np.c_[x, y], atol=1e-6)
+
+
+def test_a_frame_that_lands_elsewhere_each_time_is_left_out(tmp_path, monkeypatch):
+    """Решава се по няколко пъти от различно начало: кадърът без опора е всеки път другаде, а сбъркано цяло решение не
+    изхвърля верните кадри."""
+    views = ring(24, np.eye(3), 1.0, np.zeros(3))
+    points, pairs = seen(views)
+    matched(tmp_path / "db.db", views.names, points, pairs)
+    matched(tmp_path / "learned.db", views.names, {}, {})
+
+    def sh(step, argv):
+        if argv[1] != "mapper":
+            return
+        seed = int(argv[argv.index("--Mapper.random_seed") + 1])
+        t = views.t.copy()
+        t[7] += [0.6 * (seed + 1), 0, 0]
+        if seed == 2:
+            t[12:] += np.random.default_rng(3).normal(size=(12, 3))
+        write_model(argv[argv.index("--output_path") + 1] / "0", M.Views(views.R, t, views.K, views.names))
+
+    monkeypatch.setattr(P, "colmap_prefixes", lambda: ("a", "b"))
+    out = P.both_cameras(tmp_path, tmp_path, tmp_path, sh)
+    assert out == tmp_path / "sparse" / "both" / "0" and (out / P.UNSTEADY).read_text() == views.names[7]
+    monkeypatch.setattr(P.M, "consistent_frames", lambda v, masks, scale: np.ones(len(v), bool))
+    ((d, many, stray, fits),) = P.judged(tmp_path, [out], dict.fromkeys(views.names, np.zeros((4, 4))), P.matches_in(tmp_path))
+    assert (d, many, stray) == (out, 23, [views.names[7]]) and fits >= 60 * (len(pairs) - 8)
+    assert views.names[7] in (tmp_path / "log.txt").read_text(encoding="utf-8")

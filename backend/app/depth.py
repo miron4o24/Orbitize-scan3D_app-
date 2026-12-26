@@ -66,10 +66,11 @@ def session():
     return ort.InferenceSession(str(MODEL), PAR.onnx_options(), providers=["CPUExecutionProvider"])
 
 
-def disparity(sess, crop: Image.Image) -> np.ndarray:
-    """Относителна обратна дълбочина (по-голямо = по-близо) при размера на изрязването."""
+def disparity(sess, crop: Image.Image, size: int = SIZE) -> np.ndarray:
+    """Относителна обратна дълбочина (по-голямо = по-близо) при размера на изрязването; size: колко едро го вижда
+    моделът (по-малко: по-малко памет)."""
     w, h = crop.size
-    s = SIZE / max(w, h)
+    s = size / max(w, h)
     iw, ih = max(14, round(w * s / 14) * 14), max(14, round(h * s / 14) * 14)
     a = (np.asarray(crop.convert("RGB").resize((iw, ih), Image.BICUBIC), np.float32) / 255 - MEAN) / STD
     d = sess.run(None, {sess.get_inputs()[0].name: a.transpose(2, 0, 1)[None].astype(np.float32)})[0][0]

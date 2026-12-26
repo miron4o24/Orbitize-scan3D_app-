@@ -1,6 +1,11 @@
 """Части от сливането на дълбочината (app/fuse.py)."""
 
+import struct
+
 import numpy as np
+import pytest
+import trimesh
+from scipy import ndimage
 
 from app import fuse as F
 
@@ -25,8 +30,6 @@ def test_facing_is_the_cosine_to_the_surface():
 
 
 def test_smoothing_flattens_ripples_and_keeps_the_edges():
-    import trimesh
-
     box = trimesh.creation.box(extents=(2.0, 2.0, 2.0))
     for _ in range(5):
         box = box.subdivide()
@@ -44,7 +47,6 @@ def test_smoothing_flattens_ripples_and_keeps_the_edges():
 
 
 def bumpy(mesh, scale, seed=0):
-    import trimesh
 
     rng = np.random.default_rng(seed)
     moved = mesh.vertices + mesh.vertex_normals * rng.normal(scale=scale, size=(len(mesh.vertices), 1))
@@ -52,7 +54,6 @@ def bumpy(mesh, scale, seed=0):
 
 
 def test_snapping_makes_a_bumpy_can_an_exact_cylinder_with_a_flat_top():
-    import trimesh
 
     can = trimesh.creation.cylinder(radius=1.0, height=1.6, sections=96)
     for _ in range(3):
@@ -68,7 +69,6 @@ def test_snapping_makes_a_bumpy_can_an_exact_cylinder_with_a_flat_top():
 
 
 def test_snapping_leaves_a_ball_and_the_trusted_part_alone():
-    import trimesh
 
     ball = bumpy(trimesh.creation.icosphere(subdivisions=5), 0.008)
     out, shapes = F.snap_shapes(ball, np.ones(len(ball.vertices), bool))
@@ -233,7 +233,6 @@ def test_measured_depth_the_ai_depth_contradicts_hardly_votes():
 
 def turned_body(bite: float = 0.0):
     """Бъчва върху масата (z от 0 до 1, радиус 1 до 1,1), на бучки; с `bite`: и нагризана отстрани."""
-    import trimesh
 
     z = np.linspace(0, 1, 150)
     profile = np.r_[[[0, 0]], np.stack([1 + 0.1 * np.sin(np.pi * z), z], 1), [[0, 1]]]
@@ -263,7 +262,6 @@ def test_a_round_hat_above_the_table_is_not_a_stand():
 
 
 def test_a_box_and_a_ribbed_body_are_not_turned():
-    import trimesh
 
     box = trimesh.creation.box(extents=(2.0, 2.0, 1.0))
     for _ in range(5):
@@ -278,7 +276,6 @@ def test_a_box_and_a_ribbed_body_are_not_turned():
 
 
 def test_calm_smoothing_flattens_shallow_waves_and_keeps_ridges():
-    import trimesh
 
     n = 120
     y, x = np.mgrid[:n, :n].astype(float)
@@ -292,3 +289,59 @@ def test_calm_smoothing_flattens_shallow_waves_and_keeps_ridges():
     # CALM_PASSES е 8 (с 25 вълните падаха под 0,25, но с тях се стапяше и истински детайл: гривата на лъв).
     assert np.ptp(got[15:45, 15:105]) < 0.45 * np.ptp(waves[15:45, 15:105])
     assert np.ptp(got[75:105, 15:105]) > 0.85 * np.ptp(ridges[75:105, 15:105])
+
+
+def test_cells_inside_a_closed_shape():
+    ball = trimesh.creation.icosphere(subdivisions=4, radius=1.0)
+    ring = trimesh.creation.torus(major_radius=1.0, minor_radius=0.35)
+    for shape, true in ((ball, lambda x: np.linalg.norm(x, axis=-1) < 1),
+                        (ring, lambda x: np.hypot(np.hypot(x[..., 0], x[..., 1]) - 1, x[..., 2]) < 0.35)):  # fmt: skip
+        lo, step, n = np.full(3, -1.5), 0.04, (76, 76, 76)
+        got = F.enclosed(shape, lo, n, step)
+        want = true(np.stack(np.meshgrid(*[np.arange(76)] * 3, indexing="ij"), -1) * step + lo)
+        assert (got != want).mean() < 0.004  # само по повърхността: многоъгълникът е вписан в окръжността
+        assert abs(got.sum() * step**3 / shape.volume - 1) < 0.01
+
+
+def test_a_hole_in_the_shape_does_not_leak():
+    ball = trimesh.creation.icosphere(subdivisions=4, radius=1.0)
+    whole = F.enclosed(ball, np.full(3, -1.5), (76, 76, 76), 0.04)
+    ball.update_faces(np.arange(len(ball.faces)) != np.argmax(ball.triangles_center[:, 2]))
+    torn = F.enclosed(ball, np.full(3, -1.5), (76, 76, 76), 0.04)
+    assert (torn != whole).sum() < 20
+
+
+def test_near_is_the_exact_distance():
+    mask = np.random.default_rng(0).random((40, 30, 50)) < 0.0008
+    true = ndimage.distance_transform_edt(~mask)
+    got = F.near(mask, 9)
+    assert np.allclose(got[true <= 9], true[true <= 9], atol=1e-5) and (got[true > 9] > 9).all()
+
+
+def test_distance_to_the_outline_shape():
+    box = trimesh.creation.box((1.0, 0.6, 0.4))
+    step, lo = 0.02, np.array([-0.7, -0.5, -0.4])
+    d = F.hull_distance(box, lo, (71, 51, 41), step, 9)
+    assert d[35, 25, 20] == pytest.approx(-9 * step, abs=step)  # на 0,2 навътре, но се мери само до 9 клетки
+    assert d[35, 25, 34] == pytest.approx(0.08, abs=0.6 * step) and d[35, 25, 27] == pytest.approx(-0.06, abs=0.6 * step)
+
+
+def test_a_depth_map_is_read_without_keeping_the_file(tmp_path):
+    w, h, name = 6, 4, b"img_0007.jpg"
+    depth, conf = np.random.default_rng(1).random((2, h, w)).astype(np.float32)
+    K, R, C = np.arange(9.0), np.eye(3).ravel(), np.array([1.0, 2.0, 3.0])
+    body = struct.pack(F.HEADER, struct.unpack("<H", b"DR")[0], F.HAS_NORMAL | F.HAS_CONF | F.HAS_VIEWS, 0, 12, 8, w, h, 0.1, 9.0)
+    body += struct.pack("<H", len(name)) + name + struct.pack("<3I", 2, 5, 6) + K.tobytes() + R.tobytes() + C.tobytes()
+    body += depth.tobytes() + np.zeros((h, w, 3), np.float32).tobytes() + conf.tobytes() + bytes(4 * w * h)
+    path = tmp_path / "depth0007.dmap"
+    path.write_bytes(body)
+    dm = F.read_dmap(path)
+    assert dm.image == "img_0007.jpg" and dm.image_size == (12, 8)
+    assert np.array_equal(dm.depth, depth) and np.array_equal(dm.conf, conf)
+    assert np.array_equal(dm.K.ravel(), K) and np.array_equal(dm.R.ravel(), R) and np.array_equal(dm.C, C)
+    for a in (dm.depth, dm.conf, dm.K, dm.R, dm.C):  # всеки държи само своето, а не целия файл
+        base = a if a.base is None else a.base
+        assert base.nbytes == a.nbytes
+    path.write_bytes(body + b"x")
+    with pytest.raises(ValueError):
+        F.read_dmap(path)

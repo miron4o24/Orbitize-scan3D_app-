@@ -9,6 +9,7 @@ from shapely.geometry import Polygon
 from . import design as D
 from . import fit
 from . import ports as PT
+from . import trace
 
 TURNED_SYM = 0.93  # очертание, огледално на себе си поне толкова (IoU), е от струг
 TURNED_DIAM = 0.08  # W и H в рамките на 8%: кръгло сечение
@@ -91,6 +92,7 @@ def assemble(views: dict, L: float, W: float, H: float, flat: bool = False) -> d
         v = views[name]
         a, b = D.VIEW_AXES[name]
         axis = {"top": "z", "side": "y", "end": "x"}[name]
+        v = v | {"outer": trace.even(v["outer"], v["U"], v["V"])}
         for h in v["holes"]:
             add_hole(d, h, axis, name, max(v["U"], v["V"]))
         for h, face in v["blind"]:
@@ -111,6 +113,11 @@ def assemble(views: dict, L: float, W: float, H: float, flat: bool = False) -> d
                     top_tabs = tabs
         # Без готови форми (кръг, елипса, заоблен правоъгълник на мястото на очертанието): каквото не е прави и дъги
         # по самата снимка, е очертанието от снимката (монета от 20 цента с 7 вдлъбнатини ставаше кръг).
+        if cs is None or trace.apart(fit.rounded(cs), v["outer"], max(v["U"], v["V"])):
+            fine = trace.tagged(trace.lined(v["outer"], v["U"], v["V"]))  # и малките стъпала и устни
+            if fine:
+                d["views"][name] = fine_view(d, fine, a, b, v["U"], v["V"], name, radius_dims)
+                continue
         if cs is None:
             d["views"][name] = free_view(d, v, a, b, name)
             continue
@@ -264,6 +271,107 @@ def view_pts(d: dict, cs: list, a: str, b: str, U: float, V: float, name: str, r
     return {"pts": pts} if len(pts) >= 3 else {"pts": D.box(a, b)}
 
 
+FINE_MERGE = 0.008  # нивата на точно очертание, по-близки от толкова (дял от най-големия размер), са едно
+FINE_PLANE = 0.025  # и ниво до толкова от стена, която вече има размер (дъното на стъпало), е самата тя
+ASK_LONG = 0.12  # стъпало, чиято стена е дълга поне толкова от страната, се мери; по-малките са по снимката
+ASK_MOST = 10  # и най-много толкова на изглед (кои са главните мерки: rank.py)
+FINE_TILT = 0.3  # наклон, при който краят на стената е още самата тя
+FINE_RADIUS = 0.012  # радиус под толкова от размера е остър ъгъл
+
+
+def fine_view(d: dict, cs: list, a: str, b: str, U: float, V: float, name: str, radius_dims: list,
+              planes: list[tuple[str, float, str]] = ()) -> dict:
+    """fine_levels, но нивата не бива да пресекат очертанието: тогава без вече известните стени, накрая и без нива."""
+    for near, most in ((planes, ASK_MOST), ((), ASK_MOST), ((), 0)):
+        spec = fine_levels(d, cs, a, b, U, V, name, radius_dims, near, most)
+        at = [(D.coord(d, p[0]), D.coord(d, p[1])) for p in spec["pts"]]
+        if Polygon(at).is_valid:
+            break
+    if not spec.get("free"):  # нивата са закръглили страните: радиусите пак трябва да се събират на тях
+        radii = [D.value(d, p[2]) if p[2] else 0.0 for p in spec["pts"]]
+        for p, (_, _, r) in zip(spec["pts"], fit.fitting_arcs([(*q, r) for q, r in zip(at, radii)])):
+            if p[2] and r < D.value(d, p[2]):
+                d["dims"][p[2]]["v"] = d["dims"][p[2]]["est"] = math.floor(r * 100) / 100
+    return spec
+
+
+def fine_levels(d: dict, cs: list, a: str, b: str, U: float, V: float, name: str, radius_dims: list,
+                planes: list[tuple[str, float, str]], most: int) -> dict:
+    """Изгледът от точните ъгли (trace.tagged) с всички малки стъпала, устни и дъги. Мерят се само по-дългите стени, а
+    останалите ъгли са по снимката (дял от общия размер, без въпрос). Еднаквите отстъпи от двата края са един размер.
+    planes: (ос, координата, ниво) на стените, които вече имат размер."""
+    size = max(U, V)
+    big = max(D.total(d, x) for x in ("x", "y", "z"))
+    tol = FINE_MERGE * big
+    n = len(cs)
+    walls: dict[str, list[list]] = {a: [], b: []}  # по оста: [координатата, дължината, кои ъгли са на нея]
+    for k in range(n):
+        j = (k + 1) % n
+        for i, axis in ((0, a), (1, b)):
+            if not cs[k][3] and cs[j][3] != "~" and abs(cs[k][i] - cs[j][i]) < 1e-6 < abs(cs[k][1 - i] - cs[j][1 - i]):
+                walls[axis].append([cs[k][i], abs(cs[k][1 - i] - cs[j][1 - i]), {k, j}])
+    lvl: dict[tuple[int, str], str] = {}  # (ъгъл, ос) -> ниво
+    ways = []
+    for axis, total, across in ((a, U, V), (b, V, U)):
+        groups: list[list] = []
+        for at, long, on in sorted(walls[axis], key=lambda w: w[0]):
+            if groups and at - groups[-1][0] <= tol:
+                g = groups[-1]
+                g[0], g[1], g[2] = (g[0] * g[1] + at * long) / (g[1] + long), g[1] + long, g[2] | on
+            else:
+                groups.append([at, long, set(on)])
+        for at, long, on in groups:
+            near = [(abs(at - x), i) for ax, x, i in planes if ax == axis and abs(at - x) <= FINE_PLANE * big]
+            side = min(at, total - at) <= 0.5 * tol
+            got = (f"{axis}0" if at < total / 2 else D.end_level(axis)) if side else min(near)[1] if near else None
+            if got is None:
+                ways.append((long / across, axis, at, total, on))
+            for k in on if got else ():
+                lvl[k, axis] = got
+    for k in range(n):  # почти хоризонталният край на стена с известна височина (от перспективата) е на нея
+        j = (k + 1) % n
+        for i, axis in ((0, a), (1, b)):
+            along, across = abs(cs[k][1 - i] - cs[j][1 - i]), abs(cs[k][i] - cs[j][i])
+            if cs[k][3] or cs[j][3] == "~" or not 0 < across <= FINE_TILT * along:
+                continue
+            for ax, x, lid in planes:
+                if ax == axis and max(abs(cs[k][i] - x), abs(cs[j][i] - x)) <= FINE_PLANE * big:
+                    lvl.setdefault((k, axis), lid)
+                    lvl.setdefault((j, axis), lid)
+    asked: dict[str, list] = {a: [], b: []}
+    for share, axis, at, total, on in sorted(ways, key=lambda w: -w[0]):
+        far, off = at > total / 2, min(at, total - at)
+        twin = next((w for w in asked[axis] if w[1] != far and abs(w[0] - off) <= 1.5 * tol), None)
+        if twin:  # същият отстъп от другия край: един размер
+            got = f"{twin[2]}b"
+            d["levels"][got] = {**d["levels"][twin[2]], "from": "end" if far else "start"}
+            asked[axis].remove(twin)
+        elif share >= ASK_LONG and sum(map(len, asked.values())) < most:
+            got = D.level_for(d, axis, at, step_name(axis), step_what(axis), view=name, tol=0.5 * tol)
+            if got in d["levels"]:
+                asked[axis].append((off, far, got))
+        else:
+            got = D.frac_level(axis, at, total)
+        for k in on:
+            lvl[k, axis] = got
+    pts: list[list] = []
+    for k, (u, w, r, tag) in enumerate(cs):
+        (pu, pw), (nu, nw) = cs[k - 1][:2], cs[(k + 1) % n][:2]
+        outward = (u - pu) * (nw - w) - (w - pw) * (nu - u) > 0
+        rid = radius_dim(d, radius_dims, r, name, outward) if r > FINE_RADIUS * size else None
+        if rid and r < fit.SHARP * size:
+            d["dims"][rid]["noask"] = True
+        pts.append([lvl.get((k, a)) or D.frac_level(a, u, U), lvl.get((k, b)) or D.frac_level(b, w, V), rid, tag])
+    pts = tidy(pts)
+    if len(pts) < 3:
+        return {"pts": D.box(a, b)}
+    rows, tags = [p[:3] for p in pts], [p[3] for p in pts]
+    if not any(tags):
+        return {"pts": rows}
+    return {"pts": rows, "free": True, "curve": True, "corners": [i for i, t in enumerate(tags) if t != "~"],
+            "arcs": [i for i, t in enumerate(tags) if t == "arc"]}  # fmt: skip
+
+
 EXTREME = 0.06  # най-крайните ъгли до толкова (от размера) от общия размер са на него
 
 
@@ -290,15 +398,19 @@ def to_extremes(cs: list, U: float, V: float) -> list:
 
 def tidy(pts: list) -> list:
     """Маха ъглите, които не са ъгли: повторени точки и точки по средата на права по едно ниво (стъпало, по-малко
-    от допуска, слято с ръба), докато не остане какво да се маха."""
+    от допуска, слято с ръба), докато не остане какво да се маха. Дъгите (четвъртият елемент, trace.tagged) остават."""
+    tag = lambda p: p[3] if len(p) > 3 else ""  # noqa: E731
     changed = True
     while changed and len(pts) > 3:
         changed = False
         for k in range(len(pts)):
             p, c, n = pts[k - 1], pts[k], pts[(k + 1) % len(pts)]
             same = c[:2] == p[:2]
-            on_line = (p[0] == c[0] == n[0]) or (p[1] == c[1] == n[1])
+            straight = not tag(p) and not tag(c) and tag(n) != "~"
+            on_line = straight and ((p[0] == c[0] == n[0]) or (p[1] == c[1] == n[1]))
             if same or (on_line and not c[2]):
+                if same and tag(c) != "~" and len(p) > 3:  # оттук нататък е каквото е било след втората
+                    p[3] = c[3]
                 pts = pts[:k] + pts[k + 1 :]
                 changed = True
                 break
@@ -334,11 +446,11 @@ def radius_dim(d: dict, known: list, r: float, view: str, outward: bool = True) 
 
 
 def free_view(d: dict, v: dict, a: str, b: str, view: str) -> dict:
-    """Свободна форма (кука, дъга): гладка крива през точки от очертанието на снимката (fit.smooth_outline), които
-    следват общите размери и не се питат."""
+    """Свободна форма (монета, кука, играчка): гладка крива през точки от снимката (fit.smooth_outline), прекъсната само
+    в острите ѝ ъгли. Точките следват общите размери и не се питат."""
     pts, corners = fit.smooth_outline(v["outer"], v["U"], v["V"])
     rows = [[D.frac_level(a, u, v["U"]), D.frac_level(b, w, v["V"]), None] for u, w in pts]
-    return {"pts": rows, "free": True, "curve": True, "corners": corners}
+    return {"pts": rows, "free": True, "curve": True, "corners": corners, "arcs": []}
 
 
 FACE_OF = {("z", "+"): "top", ("z", "-"): "bottom", ("y", "-"): "front", ("y", "+"): "back", ("x", "-"): "left",
@@ -478,7 +590,7 @@ def add_detail(d: dict, pts: np.ndarray, axis: str, view: str, size: float, face
     if key:
         add_port(d, pts, axis, view, size, face, key, dirs or {})
         return
-    add_hole(d, pts, axis, view, size, blind=face, shape=fit.shaped_hole(pts) or fit.detail_shape(pts))
+    add_hole(d, pts, axis, view, size, blind=face, shape=fit.shaped_hole(pts, size) or fit.detail_shape(pts))
     f = d["features"][-1]
     f["kind"] = kind
     word, depth = DETAIL[kind]
@@ -529,7 +641,7 @@ def add_hole(d: dict, pts: np.ndarray, axis: str, view: str, size: float, blind:
         f["h"] = D.add_dim(d, "h", shape["h"], "Височина на отвора", f"Измерете отвора по {D.axis_word(b)}",
                            "С вътрешните челюсти.", show={"feature": fid, "along": b})  # fmt: skip
         if shape.get("shape"):  # по формата от снимката, вписана в ширината и височината
-            f["shape"], f["corners"] = shape["shape"], shape["corners"]
+            f["shape"], f["corners"], f["arcs"] = shape["shape"], shape["corners"], shape.get("arcs") or []
         elif shape.get("r"):
             f["r"] = D.add_dim(d, "r", shape["r"], "Радиус в ъглите на отвора", "Радиус в ъглите на отвора",
                                "Ако не можете да го измерите, оставете оценката.", "radius", optional=True,
@@ -662,7 +774,7 @@ def turned(views: dict, L: float, W: float, H: float, upright: bool = False) -> 
                 d["features"].append({"id": fid, "t": "hole", "axis": "x", "side": "-", "face": "left",
                                       "view": "end", "d": dim, "u": {"lvl": "yc", "anchor": "center"},
                                       "v": {"lvl": "zc", "anchor": "center"}})  # fmt: skip
-                d["notes"].append("Отворът по оста е взет като проходен: ако не е, сменете го на глух.")
+                d["notes"].append("Отворът по оста е взет като проходен. Ако не е, снимайте детайла и от двата края.")
     if "end" not in views:
         d["notes"].append("Няма снимка от края: приех, че сечението е кръгло. Ако не е, снимайте и края.")
     for k in ("top", "side"):

@@ -222,6 +222,10 @@ def model_from_solved(job: Path, work: Path, photos: Path, flat_base: bool, set_
     if keep.sum() < MIN_PLACED:
         P.note(job, f"AI model: only {keep.sum()} frames agree on the object's outline; making it from one frame")
         return None
+    off = OL.misfits(M.subset(views, keep), [m for m, k in zip(masks, keep) if k], cloud)
+    if off and keep.sum() - len(off) >= MIN_PLACED:
+        P.note(job, f"AI model: the object is shifted from the shape of the others' outlines in {', '.join(off)}: left out")
+        keep = keep & ~np.isin(views.names, off)
     if not keep.all():  # кадри с очертания, които още се разминават: извън гъстото съпоставяне и формата
         dropped = [n for n, k in zip(views.names, keep) if not k]
         kept = P.drop_stray(work, dense / "sparse", dropped, sh, "outline_kept")

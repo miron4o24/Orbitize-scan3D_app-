@@ -1,20 +1,33 @@
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { File, Paths } from 'expo-file-system';
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import * as Sharing from 'expo-sharing';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Modal, Pressable, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 
 import { Button, Card, ErrorText, IconButton, Row, Section, Small, type IconName } from '@/components/ui';
-import { authHeaders, cadPhotoUrl, downloadCadFile, errorText, type CadFile, type CadPhoto, type CadReport } from '@/lib/api';
-import { font, makeStyles, radius, space } from '@/theme';
+import {
+  authHeaders,
+  cadCheck,
+  cadCheckUrl,
+  cadPhotoUrl,
+  downloadCadFile,
+  errorText,
+  type CadCheck,
+  type CadChecked,
+  type CadFile,
+  type CadPhoto,
+  type CadReport,
+} from '@/lib/api';
+import { font, makeStyles, radius, space, useColors } from '@/theme';
 
 import { mmText } from './Measure';
 import { ZoomTap } from './ZoomTap';
 
-// Построеният детайл на екрана за преглед: размерът, кое е измерено и кое оценено, техническият чертеж, файловете за
-// CAD програмите и проверката върху снимките.
+// Построеният детайл на екрана за преглед: размерът, кое е измерено и кое оценено, проверката по снимките,
+// техническият чертеж и файловете за CAD програмите.
 
 const FILES: { name: CadFile; title: string; sub: string; mime: string; icon: IconName }[] = [
   { name: 'part.step', title: 'STEP за CAD', sub: 'SolidWorks, Fusion, FreeCAD, Onshape', mime: 'application/step', icon: 'cube-outline' },
@@ -55,6 +68,7 @@ export function CadPanel({ scanId, jobId, title, cad, stamp }: Props) {
         <Row label="Измерени с шублер" value={String(cad.measured)} />
         <Row label="Оценени от снимките" value={String(cad.estimated)} last />
       </Card>
+      <PhotoCheck key={stamp} jobId={jobId} stamp={stamp} />
       <Drawing key={`${stamp} ${title}`} jobId={jobId} />
       <View style={s.files}>
         {FILES.map((f) => (
@@ -77,12 +91,125 @@ export function CadPanel({ scanId, jobId, title, cad, stamp }: Props) {
         variant="ghost"
         onPress={() => router.push({ pathname: '/engineer', params: { scan: scanId } })}
       />
-      <Text style={s.label}>Проверка върху снимките</Text>
-      <Small>Оранжевото е построеният детайл. Трябва да лежи точно върху ръбовете на снимката.</Small>
-      {(['top', 'front', 'right'] as const).map((v) => (
-        <CheckPhoto key={v} jobId={jobId} photo={v} stamp={stamp} />
-      ))}
     </Section>
+  );
+}
+
+/* Проверката по снимките: ръбовете на готовия детайл, гледан през камерата на всяка снимка, върху нея, и колко мм встрани
+   е очертанието ѝ. Първото отваряне отнема около половин минута. За тяло на въртене и по-стар сървър: описанието върху
+   снимките. */
+function PhotoCheck({ jobId, stamp }: { jobId: string; stamp: string }) {
+  const s = useStyles();
+  const c = useColors();
+  const [check, setCheck] = useState<CadCheck | null>(null);
+  const [at, setAt] = useState(0);
+  const [ratio, setRatio] = useState(4 / 3);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    let live = true;
+    cadCheck(jobId)
+      .catch(() => ({ photos: [], stamp: '' }))
+      .then((got) => {
+        if (!live) return;
+        setCheck(got);
+        setAt(Math.max(0, got.photos.findIndex((p) => p.differs)));
+      });
+    return () => {
+      live = false;
+    };
+  }, [jobId]);
+
+  if (check && !check.photos.length)
+    return (
+      <View style={s.box}>
+        <Text style={s.label}>Проверка върху снимките</Text>
+        <Small>Оранжевото е построеният детайл. Трябва да лежи точно върху ръбовете на снимката.</Small>
+        {(['top', 'front', 'right'] as const).map((v) => (
+          <CheckPhoto key={v} jobId={jobId} photo={v} stamp={stamp} />
+        ))}
+      </View>
+    );
+  const now = check?.photos[at];
+  const wrong = check?.photos.filter((p) => p.differs) ?? [];
+  const picture = now && (
+    <Image
+      source={{ uri: cadCheckUrl(jobId, now.photo, check.stamp), headers: authHeaders() }}
+      style={s.fill}
+      contentFit="contain"
+      transition={150}
+      onLoad={(e) => setRatio(e.source.width / e.source.height)}
+    />
+  );
+  return (
+    <View style={s.box}>
+      <Text style={s.label}>Проверка по снимките</Text>
+      {check ? (
+        <View style={s.verdict}>
+          <Ionicons name={wrong.length ? 'alert-circle-outline' : 'checkmark-circle-outline'} size={20} color={wrong.length ? c.danger : c.success} />
+          <Text style={s.verdictText}>{verdict(check.photos)}</Text>
+        </View>
+      ) : (
+        <Small>Готовият детайл се сравнява със снимките…</Small>
+      )}
+      <Pressable style={[s.photo, { aspectRatio: ratio }]} disabled={!now} onPress={() => setOpen(true)} accessibilityRole="imagebutton" accessibilityLabel="Отвори снимката на цял екран">
+        {picture}
+      </Pressable>
+      {check && now && (
+        <>
+          <View style={s.chips} accessibilityRole="tablist">
+            {check.photos.map((p, i) => (
+              <Pressable
+                key={p.photo}
+                style={[s.chip, i === at && s.chipOn]}
+                onPress={() => setAt(i)}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: i === at }}
+              >
+                {p.differs && <Ionicons name="alert-circle" size={14} color={i === at ? c.onPrimary : c.danger} />}
+                <Text style={[s.chipText, i === at && s.chipTextOn]}>
+                  {p.title} {mmText(p.off)}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+          <Small>
+            Оранжевото е готовият детайл, гледан от мястото на камерата{wrong.length ? '; червеното е там, където снимката е различна' : ''}. Числото е средното
+            разстояние между двете очертания в мм.
+          </Small>
+        </>
+      )}
+      <Full open={open} onClose={() => setOpen(false)} ratio={ratio} label="Проверка по снимката">
+        {picture}
+      </Full>
+    </View>
+  );
+}
+
+function verdict(photos: CadChecked[]): string {
+  const wrong = photos.filter((p) => p.differs).map((p) => p.title);
+  if (wrong.length)
+    return `Детайлът се различава на ${wrong.length > 1 ? 'снимките' : 'снимката'} ${wrong.join(', ')}. Проверете дали има сгрешена мярка или пропуснат елемент.`;
+  const mean = photos.reduce((sum, p) => sum + p.off, 0) / photos.length;
+  return `Детайлът ляга върху ${photos.length > 1 ? `всичките ${photos.length} снимки` : 'снимката'}: средно на ${mmText(Math.round(mean * 100) / 100)} мм от очертанията.`;
+}
+
+/* Картинка на цял екран, която се увеличава с два пръста. */
+function Full({ open, onClose, ratio, label, children }: { open: boolean; onClose: () => void; ratio: number; label: string; children: ReactNode }) {
+  const s = useStyles();
+  return (
+    <Modal visible={open} animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={onClose}>
+      <SafeAreaProvider>
+        <SafeAreaView style={s.full}>
+          <IconButton icon="close" label="Затвори" onPress={onClose} />
+          <View style={s.middle}>
+            <ZoomTap ratio={ratio} onTap={() => {}} label={label} style={s.zoom}>
+              {children}
+            </ZoomTap>
+            <Small>Увеличете с два пръста или с бутоните.</Small>
+          </View>
+        </SafeAreaView>
+      </SafeAreaProvider>
+    </Modal>
   );
 }
 
@@ -112,19 +239,9 @@ function Drawing({ jobId }: { jobId: string }) {
         {uri && <Image source={{ uri }} style={s.fill} contentFit="contain" cachePolicy="none" transition={150} />}
       </Pressable>
       <Small>{uri ? 'Докоснете го, за да го увеличите. Със * са размерите, оценени от снимките.' : 'Чертежът се прави…'}</Small>
-      <Modal visible={open} animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={() => setOpen(false)}>
-        <SafeAreaProvider>
-          <SafeAreaView style={s.full}>
-            <IconButton icon="close" label="Затвори чертежа" onPress={() => setOpen(false)} />
-            <View style={s.middle}>
-              <ZoomTap ratio={SHEET} onTap={() => {}} label="Технически чертеж на детайла" style={s.zoom}>
-                {uri && <Image source={{ uri }} style={s.fill} contentFit="contain" cachePolicy="none" allowDownscaling={false} />}
-              </ZoomTap>
-              <Small>Увеличете с два пръста или с бутоните.</Small>
-            </View>
-          </SafeAreaView>
-        </SafeAreaProvider>
-      </Modal>
+      <Full open={open} onClose={() => setOpen(false)} ratio={SHEET} label="Технически чертеж на детайла">
+        {uri && <Image source={{ uri }} style={s.fill} contentFit="contain" cachePolicy="none" allowDownscaling={false} />}
+      </Full>
     </View>
   );
 }
@@ -137,7 +254,7 @@ function CheckPhoto({ jobId, photo, stamp }: { jobId: string; photo: CadPhoto; s
   return (
     <Image
       source={{ uri: cadPhotoUrl(jobId, photo, stamp), headers: authHeaders() }}
-      style={s.photo}
+      style={[s.photo, s.plain]}
       contentFit="contain"
       transition={150}
       onError={() => setMissing(true)}
@@ -155,5 +272,13 @@ const useStyles = makeStyles((c) => ({
   fill: { width: '100%', height: '100%' },
   files: { gap: space.sm },
   label: { color: c.text, fontFamily: font.semibold, fontSize: 15, marginTop: space.sm },
-  photo: { width: '100%', aspectRatio: 4 / 3, borderRadius: radius.sm, backgroundColor: c.surface2 },
+  photo: { width: '100%', borderRadius: radius.sm, overflow: 'hidden', backgroundColor: c.surface2 },
+  plain: { aspectRatio: 4 / 3 },
+  verdict: { flexDirection: 'row', alignItems: 'flex-start', gap: space.sm, marginBottom: 4 },
+  verdictText: { flex: 1, color: c.text, fontFamily: font.regular, fontSize: 14.5, lineHeight: 20 },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginVertical: 4 },
+  chip: { flexDirection: 'row', alignItems: 'center', gap: 5, borderWidth: 1, borderColor: c.lineStrong, borderRadius: radius.sm, paddingHorizontal: 10, height: 34 },
+  chipOn: { backgroundColor: c.accent, borderColor: c.accent },
+  chipText: { fontFamily: font.monoMedium, fontSize: 13, color: c.text },
+  chipTextOn: { color: c.onPrimary },
 }));

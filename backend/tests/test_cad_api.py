@@ -26,7 +26,7 @@ def client(tmp_path, monkeypatch):
 
     def fake_segment(sess, path, points=None):
         """Плоча 60 x 30 x 8 мм (10 пиксела на мм): отгоре два ъгъла R5 вдясно и отвор Ø6 на 15 мм от левия край,
-        отпред правоъгълник. Както я дава vision.segment: пиксели, y надолу."""
+        отпред правоъгълник. Както го дава vision.segment: пиксели, y надолу."""
         U, V = (60.0, 30.0) if path.stem == "top" else (60.0, 8.0)
         if path.stem == "top":
             t = np.linspace(-math.pi / 2, math.pi / 2, 40)
@@ -39,7 +39,7 @@ def client(tmp_path, monkeypatch):
             outer, holes = densify(np.array([[0, 0], [U, 0], [U, V], [0, V]], float)), []
 
         def px(p):
-            return (np.c_[100 + p[:, 0] * 10, 500 - p[:, 1] * 10]).tolist()
+            return (np.c_[100 + p[:, 0] * 10, 300 + (V / 2 - p[:, 1]) * 10]).tolist()  # детайлът е в средата на кадъра
 
         return {"outer": px(outer), "holes": [px(h) for h in holes], "size": [800, 600],
                 "by": "tap" if points else "isnet"}
@@ -113,6 +113,7 @@ def test_read_measure_build_and_download(client):
     again = client.post(f"/jobs/{job}/cad/edit", json={"design": off["design"], "op": {"flip": ["front", 1]}}).json()
     assert again["design"]["relief"] == "off"
     assert client.post(f"/jobs/{job}/cad/edit", json={"design": got["design"], "op": {"relief": "x"}}).status_code == 400
+    assert client.get(f"/jobs/{job}/cad/check").status_code == 400  # още не е построен
     done = client.post(f"/jobs/{job}/cad/build", json={"design": got["design"]}).json()
     assert done["state"] == "done"
     cad = done["report"]["cad"]
@@ -129,6 +130,13 @@ def test_read_measure_build_and_download(client):
     assert client.get(f"/jobs/{job}/cad/file/drawing.pdf").content[:5] == b"%PDF-" and made.stat().st_mtime_ns == first
     CAD.drawing(jobs.job_dir(job), "drawing.pdf", "Капак за проба")
     assert made.stat().st_mtime_ns > first
+    # Проверката по снимките: ред и картинка за всяка снимка, само на този, който може да види детайла.
+    checked = client.get(f"/jobs/{job}/cad/check").json()
+    assert [p["photo"] for p in checked["photos"]] == ["top", "front"] and checked["stamp"]
+    assert all(p["off"] < 0.5 for p in checked["photos"]), checked  # очертанията в теста са без перспектива
+    assert client.get(f"/jobs/{job}/cad/check/top.jpg").content[:2] == b"\xff\xd8"
+    assert client.get(f"/jobs/{job}/cad/check/bottom.jpg").status_code == 404
+    assert client.get(f"/jobs/{job}/cad/check", headers={"Authorization": "Bearer x"}).status_code == 401
     assert b"ISO-10303" in client.get(f"/jobs/{job}/cad/file/part.step").content[:200]
     assert client.get(f"/jobs/{job}/cad/file/../status.json").status_code == 404
     glb = client.get(f"/jobs/{job}/result.glb")  # прегледът в приложението

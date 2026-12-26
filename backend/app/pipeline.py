@@ -28,6 +28,8 @@ from scipy.spatial.transform import Rotation
 
 from . import depth as D
 from . import fuse as F
+from . import guard
+from . import matches as MA
 from . import mesh as M
 from . import motion as MO
 from . import parallel as PAR
@@ -87,10 +89,18 @@ LEARNED_CONFIRMED = 0.9
 # 50 (15 от 23 на същото място). Съединени около тази част, кадрите на лицето бяха 53-62%: дупки в лицето. Колонката
 # от LEARNED_BELOW: частта 85%, наученият модел 66% - частта остава.
 LEARNED_BETTER = 0.1
+BOTH_TRIES = 3  # решения от двата вида съвпадения, всяко от друго начало (both_cameras)
+UNSTEADY = "unsteady.txt"  # до модела на камерите: кадрите, които всеки път излизат на друго място
+NEARLY = 0.9  # модел с поне толкова от най-многото кадри на мястото си се сравнява по съвпаденията (the_best)
+BOTH_ENOUGH = 0.85  # толкова от кадрите съгласни в решението от двата вида съвпадения (both_cameras): частите не се лепят
 LEARNED_FEATURES = 2048  # на кадър: при 4096 съпоставянето е 3 пъти по-бавно, а кадрите - същите
 # Двойките за него (вижте match_pairs): по-малко от тези за SIFT, защото LightGlue е около 1 с на двойка на процесор, а
 # моделът му е само резервен (при неуспех на SIFT).
 LEARNED_NEAR, LEARNED_EVERY = 3, 3
+# Мрежите му се пускат по няколко наведнъж, но всяка заема GB: 12 (колкото са нишките) не се събраха в паметта и
+# резервният път отпадна точно там, където е нужен (носорог на гола маса: 26 от 50 кадъра; с две мрежи - всичките 50,
+# камерите до 2,3% от точните). Затова са колкото се събират, а при неуспех се опитва пак с по-малко.
+LEARNED_GB = (3.0, 1.0)  # GB за една мрежа: особеностите; съпоставянето
 # Кадър е на едно и също място в два модела, когато след напасването им центърът му е до толкова от размаха на
 # камерите, а посоката му - до толкова градуса; за съединяване трябват поне толкова такива кадъра.
 BRIDGE_CENTER = 0.03
@@ -361,6 +371,19 @@ def distort(model: int, p: tuple[float, ...], x: np.ndarray, y: np.ndarray):
         yd = y * s + 2 * p2 * x * y + p1 * (r2 + 2 * y * y)
         return fx * xd + cx, fy * yd + cy
     return None
+
+
+PLAIN_LENS = (0, 1, 2, 3, 4)  # моделите на обектив, които distort познава
+
+
+def straight(camera: tuple, q: np.ndarray) -> np.ndarray:
+    """Обратното на distort: посоките (x, y) пред камерата (model, w, h, p) за пикселите q [n, 2]."""
+    model, _, _, p = camera
+    f, c = (p[:2], p[2:4]) if CAMERA_MODELS[model][1] else ((p[0], p[0]), p[1:3])
+    out = (q - c) / f
+    for _ in range(8):
+        out = out - (np.stack(distort(model, p, *out.T), 1) - q) / f
+    return out
 
 
 def undistort_masks(masks: dict[str, np.ndarray], distorted: Path, undistorted: Path):
@@ -884,7 +907,7 @@ def solve_cameras(job: Path, work: Path, photos: Path, n_photos: int, sh: Callab
             note(job, "global mapper failed; using the incremental one")
     if not one_piece:
         for family in ("incremental", "global"):
-            merge_pieces(job, work, sparse, family, sh)
+            merge_pieces(job, work, photos, sparse, family, sh)
 
     # Всяко решение се оценява по AI маските: при верни положения формата от очертанията от всички кадри съвпада с
     # маската на всеки кадър; несъвпадащите са грешно разположени и отпадат.
@@ -910,29 +933,17 @@ def solve_cameras(job: Path, work: Path, photos: Path, n_photos: int, sh: Callab
                        and "global" not in d.parent.name), default=0)  # fmt: skip
         if biggest < PLAIN_BELOW * n_photos:
             tip(job, "plain")
-        if biggest < LEARNED_BELOW * n_photos and has_learned_features():
+        whole = max((len(p) for p in pieces), default=0)  # без слепените: те са по-неточни от решение наведнъж
+        if whole < LEARNED_BELOW * n_photos and has_learned_features():
             try:
                 learned_cameras(job, work, photos, names, paired, all_masks, sh)
             except Exception as e:  # каквото и да се обърка там, частите на SIFT остават и сканирането продължава
                 shutil.rmtree(sparse / "bridged", ignore_errors=True)
                 shutil.rmtree(sparse / "learned", ignore_errors=True)
                 note(job, f"camera solving: joining the pieces failed ({e!r}); keeping the pieces")
-    def judged(dirs) -> list:
-        out = []
-        for d in dirs:
-            views = read_views(d)
-            has = np.array([n in all_masks for n in views.names])
-            ok = np.zeros(len(views), bool)
-            if has.sum() >= 3:
-                ok[has] = M.consistent_frames(M.subset(views, has),
-                                              [all_masks[n] for n in views.names if n in all_masks], S.MASK_SCALE)  # fmt: skip
-            out.append((d, int(ok.sum()), [n for n, good in zip(views.names, ok) if not good]))
-            note(job, f"camera solving: {d.parent.name} model {d.name}: {len(views)} frames, {ok.sum()} of "
-                 f"{int(has.sum())} with the object cut out consistent with its outline")  # fmt: skip
-        return out
-
-    models = judged(sorted(p for p in sparse.rglob("*") if (p / "images.bin").exists()))
-    best, placed, stray = max(models, key=lambda m: m[1], default=(None, 0, []))
+    found = matches_in(work)
+    models = judged(job, sorted(p for p in sparse.rglob("*") if (p / "images.bin").exists()), all_masks, found)
+    best, placed, stray = the_best(models, all_masks)
     if not one_piece and placed < RETRY_BELOW * len(all_masks):
         note(job, f"camera solving: only {placed} of {len(all_masks)} frames placed; solving again from another start")
         retry = sparse / "retry"
@@ -941,13 +952,50 @@ def solve_cameras(job: Path, work: Path, photos: Path, n_photos: int, sh: Callab
             sh("camera solving", [COLMAP, "mapper", "--database_path", db, "--image_path", photos,
                 "--output_path", retry, "--Mapper.num_threads", THREADS, "--Mapper.random_seed", RETRY_SEED,
                 "--Mapper.init_min_tri_angle", "4", "--Mapper.abs_pose_min_num_inliers", "15"])  # fmt: skip
-            merge_pieces(job, work, sparse, "retry", sh)
-            again = [p for p in [*retry.iterdir(), sparse / "merged-retry" / "0"] if (p / "images.bin").exists()]
-            models += judged(sorted(again))
-            best, placed, stray = max(models, key=lambda m: m[1])
+            merge_pieces(job, work, photos, sparse, "retry", sh)
+            again = [p for p in [*retry.iterdir(), *(sparse / "merged-retry").glob("*")] if (p / "images.bin").exists()]
+            models += judged(job, sorted(again), all_masks, found)
+            best, placed, stray = the_best(models, all_masks)
         except Failed:
             note(job, "camera solving: solving again failed; keeping the first models")
     return best, placed, stray, all_masks, photo_masks
+
+
+def judged(job: Path, models: list[Path], masks: dict, found: list[tuple[dict, dict]]) -> list[tuple]:
+    """За всеки модел на камерите: (папката му, колко кадъра са на мястото си, кои не са, колко съвпадения му пасват). На
+    мястото си е кадър, чието очертание съвпада с формата от всички очертания и на когото съвпаденията с другите кадри
+    пасват (found: matches_in)."""
+    out = []
+    for d in models:
+        views = read_views(d)
+        has = np.array([n in masks for n in views.names])
+        ok = np.zeros(len(views), bool)
+        if has.sum() >= 3:
+            ok[has] = M.consistent_frames(M.subset(views, has), [masks[n] for n in views.names if n in masks], S.MASK_SCALE)
+        fits, lost = by_matches(d, found)
+        if (d / UNSTEADY).exists():
+            lost = lost | set((d / UNSTEADY).read_text().split("\n"))
+        lost = sorted(n for n, good in zip(views.names, ok) if good and n in lost)
+        out.append((d, int(ok.sum()) - len(lost), [n for n, good in zip(views.names, ok) if not good or n in lost], fits))
+        note(job, f"camera solving: {d.parent.name} model {d.name}: {len(views)} frames, {ok.sum()} of {int(has.sum())} "
+             f"with the object cut out consistent with its outline, {fits} matches fit"
+             + (f"; in a wrong place by their matches: {', '.join(lost)}" if lost else ""))  # fmt: skip
+    return out
+
+
+def the_best(models: list[tuple], masks: dict) -> tuple[Path | None, int, list[str]]:
+    """Моделът на камерите (judged) с най-много пасващи съвпадения от тези с почти най-много кадри на мястото си (папка,
+    колко са, кои не са); при равен брой - този, при който очертанията съвпадат по-добре. Само по броя кадри печелеше и
+    модел с един грешен кадър повече, а само по съвпаденията - огледален (задната страна отпред)."""
+    most = max((m[1] for m in models), default=0)
+    if not most:
+        return None, 0, []
+    near = [m for m in models if m[1] >= NEARLY * most]
+    fits = max(m[3] for m in near)
+    first = [m for m in near if m[3] == fits]
+    if len(first) > 1:
+        first.sort(key=lambda m: (-m[1], -outline_agreement(read_views(m[0]), masks)))
+    return first[0][:3]
 
 
 def same_place(a: M.Views, b: M.Views):
@@ -1293,21 +1341,35 @@ def learned_cameras(job: Path, work: Path, photos: Path, names: list[str], paire
     out = work / "learned"
     out.mkdir(parents=True, exist_ok=True)
     note(job, "camera solving: placing the frames again with learned features (ALIKED + LightGlue)")
+
+    def fitting(gb: float, argv: Callable[[str], list]) -> None:
+        """Командата с толкова мрежи наведнъж, колкото се събират; при неуспех - пак, с все по-малко. Каквото е
+        станало дотам, остава в базата."""
+        many = max(1, min(int((guard.free_gb() - guard.RESERVE) / gb), int(THREADS)))
+        while True:
+            try:
+                return sh("camera solving", argv(str(many)))
+            except Failed:
+                if many == 1:
+                    raise
+                many = max(1, many // 2)
+                note(job, f"camera solving: learned features: again with {many} at a time")
+
     try:
-        sh("camera solving", [COLMAP, "feature_extractor", "--database_path", db, "--image_path", photos,
+        fitting(LEARNED_GB[0], lambda n: [COLMAP, "feature_extractor", "--database_path", db, "--image_path", photos,
             "--ImageReader.single_camera", "1", "--FeatureExtraction.use_gpu", "0", "--FeatureExtraction.type",
             "ALIKED_N16ROT", "--AlikedExtraction.max_num_features", str(LEARNED_FEATURES),
-            "--FeatureExtraction.max_image_size", MAX_IMAGE, "--FeatureExtraction.num_threads", THREADS])  # fmt: skip
-        match = ["--FeatureMatching.use_gpu", "0", "--FeatureMatching.num_threads", THREADS,
-                 "--FeatureMatching.type", "ALIKED_LIGHTGLUE"]  # fmt: skip
+            "--FeatureExtraction.max_image_size", MAX_IMAGE, "--FeatureExtraction.num_threads", n])  # fmt: skip
+        match = ["--FeatureMatching.use_gpu", "0", "--FeatureMatching.type", "ALIKED_LIGHTGLUE"]
         if paired:
             pair_list = work / "learned_pairs.txt"
             pairs = match_pairs(names, LEARNED_NEAR, LEARNED_EVERY)
             pair_list.write_text("".join(f"{a} {b}\n" for a, b in pairs))
-            sh("camera solving", [COLMAP, "matches_importer", "--database_path", db, "--match_list_path", pair_list,
-                "--match_type", "pairs", *match])  # fmt: skip
+            match = ["matches_importer", "--match_list_path", pair_list, "--match_type", "pairs", *match]
         else:
-            sh("camera solving", [COLMAP, "exhaustive_matcher", "--database_path", db, *match])
+            match = ["exhaustive_matcher", *match]
+        fitting(LEARNED_GB[1], lambda n: [COLMAP, match[0], "--database_path", db, *match[1:],
+            "--FeatureMatching.num_threads", n])  # fmt: skip
         sh("camera solving", [COLMAP, "mapper", "--database_path", db, "--image_path", photos, "--output_path", out,
             "--Mapper.num_threads", THREADS, "--Mapper.init_min_tri_angle", "8",
             "--Mapper.abs_pose_min_num_inliers", "20"])  # fmt: skip
@@ -1316,8 +1378,76 @@ def learned_cameras(job: Path, work: Path, photos: Path, names: list[str], paire
         return
     sizes = [len(read_views(d)) for d in sorted(out.iterdir()) if (d / "images.bin").exists()]
     note(job, f"camera solving: learned features placed {' + '.join(map(str, sizes)) or 'no'} frames")
-    if not confirmed(job, work, out, masks):
-        bridge_pieces(job, work, photos, out, masks, sh)
+    both = both_cameras(job, work, photos, sh)
+    if confirmed(job, work, out, masks):
+        return
+    if both is not None:  # почти всички кадри са на място: частите не са нужни
+        views = read_views(both)
+        views = M.subset(views, np.array([n in masks for n in views.names]))
+        good = M.consistent_frames(views, [masks[n] for n in views.names], S.MASK_SCALE) if len(views) >= 3 else np.zeros(1)
+        if good.sum() >= BOTH_ENOUGH * max(1, len(masks)):
+            note(job, f"camera solving: {int(good.sum())} of {len(masks)} frames agree there; the pieces need no joining")
+            return
+    bridge_pieces(job, work, photos, out, masks, sh)
+
+
+def both_cameras(job: Path, work: Path, photos: Path, sh: Callable[[str, list], None]) -> Path | None:
+    """Камерите от съвпаденията на SIFT и на научените особености заедно (в sparse/both): SIFT е по-точен, научените
+    свързват кадри, които той не може. По-добре е, отколкото да се избира между двата модела или частите да се лепят:
+    динозавър, на който SIFT даде 34 + 33 кадъра - 49 от 50 кадъра с обичайна грешка 2,1% от разстоянието вместо 47 с
+    3,0% и един напълно грешен. Връща папката на най-добрия модел или None.
+
+    Решава се BOTH_TRIES пъти от различно начало (по половин минута): остава решението, на което пасват най-много
+    съвпадения, а кадър, който в другите е на друго място, е несигурен и отпада (UNSTEADY). При динозавъра такъв беше
+    един: от 6 до 34% встрани, а останалите 48 бяха все на едно и също място."""
+    db, listed, out, tries = work / "both.db", work / "both_matches.txt", work / "sparse" / "both", work / "both"
+    try:
+        many = MA.both_matches(work / "db.db", work / "learned.db", db, listed)
+        match = colmap_prefixes()[1]
+        sh("camera solving", [COLMAP, "matches_importer", "--database_path", db, "--match_list_path", listed,
+            "--match_type", "raw", f"--{match}.use_gpu", "0", f"--{match}.num_threads", THREADS])  # fmt: skip
+        found, solved = matches_in(work), []
+        for seed in range(BOTH_TRIES):
+            folder = tries / str(seed)
+            folder.mkdir(parents=True)
+            sh("camera solving", [COLMAP, "mapper", "--database_path", db, "--image_path", photos, "--output_path", folder,
+                "--Mapper.num_threads", THREADS, "--Mapper.random_seed", str(seed), "--Mapper.init_min_tri_angle", "8",
+                "--Mapper.abs_pose_min_num_inliers", "20"])  # fmt: skip
+            models = [d for d in folder.iterdir() if (d / "images.bin").exists()]
+            if models:
+                solved.append(max(models, key=lambda d: len(read_views(d))))
+        if not solved:
+            raise Failed("no model")
+        fits = {d: by_matches(d, found)[0] for d in solved}
+        best = max(solved, key=lambda d: fits[d])
+        mine = read_views(best)
+        others = [same_place(mine, read_views(d)) for d in solved if d is not best]
+        others = [set(o[3]) for o in others if o is not None]
+        unsteady = [n for n in mine.names if others and 2 * sum(n not in o for o in others) > len(others)]
+        shutil.copytree(best, out / "0")
+        (out / "0" / UNSTEADY).write_text("\n".join(unsteady))
+    except (Failed, sqlite3.Error, OSError, ValueError) as e:
+        shutil.rmtree(out, ignore_errors=True)
+        note(job, f"camera solving: SIFT and learned features together failed ({e})")
+        return None
+    note(job, f"camera solving: SIFT and learned features together ({many} pairs of frames), {len(solved)} times: "
+         + ", ".join(f"{len(read_views(d))} frames with {n} matches that fit" for d, n in fits.items())
+         + (f"; in another place each time: {', '.join(unsteady)}" if unsteady else ""))  # fmt: skip
+    return out / "0"
+
+
+def matches_in(work: Path) -> list[tuple[dict, dict]]:
+    """Проверените съвпадения между кадрите (matches.found_matches) от всички особености на сканирането."""
+    return [MA.found_matches(db) for db in (work / "db.db", work / "learned.db") if db.exists()]
+
+
+def by_matches(model: Path, found: list[tuple[dict, dict]]) -> tuple[int, set[str]]:
+    """(колко съвпадения пасват на камерите на модела, кадрите на грешно място): matches.fitting. Без него (друг модел на
+    обектива): (0, никой)."""
+    camera = next(iter(read_cameras(model / "cameras.bin").values()))
+    if camera[0] not in PLAIN_LENS:
+        return 0, set()
+    return MA.fitting(read_views(model), found, lambda q: straight(camera, q))
 
 
 def outline_agreement(views: M.Views, masks: dict) -> float:
@@ -1379,13 +1509,18 @@ def refine_cameras(job: Path, work: Path, model: Path, sh: Callable[[str, list],
     return out
 
 
-def merge_pieces(job: Path, work: Path, sparse: Path, family: str, sh: Callable[[str, list], None]):
+def merge_pieces(job: Path, work: Path, photos: Path, sparse: Path, family: str, sh: Callable[[str, list], None]):
     """Един модел на камерите от частите, на които алгоритъм е разделил кадрите, когато частите имат общи кадри:
     model_merger на COLMAP съединява две части по общите им кадри (първо най-голямата, после всяка друга поред), а
     bundle_adjuster уточнява цялото. Дрелка, заснета в два кръга на различни разстояния, излезе на части от 35 и 24 от
     48-те кадъра, като 11 бяха и в двете (задача f4e8): нито една част не я показваше отвсякъде. Съединеният модел се
     записва в sparse/merged-<family>/0 и се оценява по очертанията на предмета като собствените на алгоритмите
-    (solve_cameras), така че се използва само когато им пасва по-добре."""
+    (solve_cameras), така че се използва само когато им пасва по-добре.
+
+    Слепените части още нямат общи точки освен тези в общите кадри. Затова алгоритъмът продължава от слепения модел
+    (sparse/merged-<family>/1): намира липсващите връзки между частите, маха грешните точки и намества всеки кадър
+    наново. Динозавър от 35 + 30 кадъра: 48 от 49 съгласни с очертанията си вместо 46, средно отклонение на най-лошата
+    пета от камерите 4,1% вместо 5,1%, за 7 секунди."""
     folder = sparse / family
     pieces = sorted((d for d in folder.iterdir() if (d / "images.bin").exists()), key=lambda d: -len(read_views(d)))
     if len(pieces) < 2:
@@ -1417,6 +1552,15 @@ def merge_pieces(job: Path, work: Path, sparse: Path, family: str, sh: Callable[
         return
     note(job, f"camera solving: joined {len(joined)} {family} pieces ({' + '.join(map(str, joined))} frames) into one "
          f"of {len(read_views(out))} frames")  # fmt: skip
+    more = sparse / f"merged-{family}" / "1"
+    more.mkdir()
+    try:
+        sh("camera solving", [COLMAP, "mapper", "--database_path", work / "db.db", "--image_path", photos,
+            "--input_path", out, "--output_path", more, "--Mapper.num_threads", THREADS,
+            "--Mapper.abs_pose_min_num_inliers", "20"])  # fmt: skip
+    except Failed:
+        shutil.rmtree(more, ignore_errors=True)
+        note(job, f"camera solving: solving on from the joined {family} pieces failed; keeping them as joined")
 
 
 def gravity_up(job: Path, views: M.Views) -> np.ndarray | None:

@@ -41,11 +41,11 @@ import { showDialog } from '@/lib/dialog';
 // шублерът казва колко е голямо, а моделът се строи само от числата.
 // 1. До шест снимки отгоре, всяка с друга страна на предмета нагоре (качват се и се четат, докато се снима).
 // 2. Преглед на снимките. 3. Проверка на очертанията (поправка с докосване). 4. Общите размери, всеки с линия
-// върху снимката. 5. "Какво виждам" с 3D по оценките. 6. Подробните мерки, по една, с линия върху снимката.
-// 7. Моделът и файловете.
+// върху снимката. 5. "Какво виждам" с 3D по оценките. 6. Главните мерки, по една, с линия върху снимката; после
+// моделът се строи или се уточняват и малките. 7. Моделът и файловете.
 // С ?scan=<id> се отваря построен детайл за промяна на мерките или елементите.
 
-type Phase = 'intro' | 'shoot' | 'photos' | 'reading' | 'outlines' | 'overall' | 'review' | 'measure' | 'building';
+type Phase = 'intro' | 'shoot' | 'photos' | 'reading' | 'outlines' | 'overall' | 'review' | 'measure' | 'more' | 'building';
 
 // Плосък детайл (кука, пластина, шайба): отстрани няма какво да се види (и не стои изправен), затова само отгоре и
 // отдолу; сървърът го прави с една дебелина навсякъде и пита за заобляне на ръбовете.
@@ -79,6 +79,7 @@ export default function Engineer() {
   const [asked, setAsked] = useState<CadQuestion[]>([]);
   const [qi, setQi] = useState(0);
   const [answers, setAnswers] = useState<Record<string, number | null>>({});
+  const main = asked.filter((q) => q.main !== false).length; // първите толкова са главните
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const finished = useRef(false);
@@ -224,7 +225,7 @@ export default function Engineer() {
       ),
     );
     setQi(0);
-    setPhase('measure');
+    setPhase(list[0].main === false ? 'more' : 'measure');
   }
 
   async function build(values: Record<string, number | null>) {
@@ -271,6 +272,7 @@ export default function Engineer() {
     const q = asked[qi];
     const next = { ...answers, [q.id]: value };
     setAnswers(next);
+    if (qi === main - 1 && asked.length > main) return setPhase('more');
     if (qi < asked.length - 1) {
       setQi(qi + 1);
       return;
@@ -471,14 +473,51 @@ export default function Engineer() {
           jobId={jobId}
           stamp={state.stamp}
           question={asked[qi]}
-          index={qi}
-          count={asked.length}
+          kicker={qi < main ? 'Инженерен CAD · мярка' : 'По желание · мярка'}
+          index={qi < main ? qi : qi - main}
+          count={qi < main ? main : asked.length - main}
+          final={qi === asked.length - 1}
           answer={answers[asked[qi].id]}
           busy={busy}
           error={error}
           onAnswer={answer}
-          onBack={() => (qi > 0 ? setQi(qi - 1) : setPhase('review'))}
+          onBuild={qi < main ? undefined : () => build(answers)}
+          onBack={() => (qi === main ? setPhase('more') : qi > 0 ? setQi(qi - 1) : setPhase('review'))}
         />
+      </SafeAreaView>
+    );
+
+  if (phase === 'more')
+    return (
+      <SafeAreaView style={s.safe} edges={['top']}>
+        <Screen>
+          <Header
+            kicker="Инженерен CAD · мерките"
+            title={main ? 'Главните мерки са готови' : 'Формата е готова'}
+            sub={`Остават още ${asked.length - main} по-малки. Каквото не измерите, моделът взема от снимките и го отбелязва като оценка; можете да го измерите и по-късно.`}
+          />
+          {error && <ErrorText>{error}</ErrorText>}
+          <Button title="Построй модела" variant="brand" size="lg" icon="cube-outline" loading={busy} onPress={() => build(answers)} />
+          <Button
+            title={`Уточни още ${asked.length - main}`}
+            sub="малките стъпала, отвори и заобляния"
+            variant="secondary"
+            size="lg"
+            icon="options-outline"
+            disabled={busy}
+            onPress={() => {
+              setQi(main);
+              setPhase('measure');
+            }}
+          />
+          <Button
+            title="Назад"
+            variant="ghost"
+            icon="arrow-back"
+            disabled={busy}
+            onPress={() => (main ? (setQi(main - 1), setPhase('measure')) : setPhase('review'))}
+          />
+        </Screen>
       </SafeAreaView>
     );
 
@@ -558,7 +597,7 @@ const STEPS: [string, string][] = [
   ],
   ['Общите размери', 'Дължина, ширина, височина: оранжева линия върху вашата снимка показва какво да измерите.'],
   ['Какво виждам', 'Сървърът разчита очертанията, стъпалата и отворите; проверявате ги в 3D и добавяте пропуснатото.'],
-  ['Мерките, по една', 'Всяка с линия върху снимката. Каквото не можете да измерите, остава с оценката от снимките.'],
+  ['Мерките, по една', 'Първо главните, всяка с линия върху снимката. Малките са по желание: остават с оценката от снимките.'],
   ['CAD файловете', 'STEP за SolidWorks, Fusion, FreeCAD, Onshape; кодът на модела; STL; чертеж.'],
 ];
 

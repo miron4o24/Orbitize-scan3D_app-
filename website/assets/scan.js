@@ -97,9 +97,44 @@
     const size = (cad.size_mm || []).map((v) => String(Math.round(v * 100) / 100).replace(".", ",")).join(" × ");
     return section("CAD модел 1:1",
       el("p", { class: "small muted" }, `${size ? size + " мм · " : ""}${cad.measured ?? "?"} измерени размера${cad.estimated ? `, ${cad.estimated} по оценка от снимките` : ""}.`),
+      photoCheck(),
       drawing(),
       box,
       (cad.elements || []).length ? el("ul", { class: "small muted", style: "margin:12px 0 0;padding-left:18px" }, cad.elements.map((t) => el("li", {}, t))) : null);
+  }
+
+  // The finished part drawn over the photos it was made from (backend app/cad/check.py): its edges in orange, red where
+  // the photo shows something else, and how far apart the two outlines are. The first view takes about half a minute; a
+  // turned part and an older server have no check.
+  function photoCheck() {
+    const mm = (v) => String(v).replace(".", ",");
+    const note = el("p", { class: "small muted" }, "Готовият детайл се сравнява със снимките…");
+    const box = el("div", { class: "cad-check" }, note);
+    api(`/jobs/${id}/cad/check`).then(({ photos, stamp }) => {
+      if (!photos.length) return box.remove();
+      const wrong = photos.filter((p) => p.differs).map((p) => p.title);
+      const mean = photos.reduce((sum, p) => sum + p.off, 0) / photos.length;
+      const verdict = wrong.length
+        ? `Детайлът се различава на ${wrong.length > 1 ? "снимките" : "снимката"} ${wrong.join(", ")}. Проверете дали има сгрешена мярка или пропуснат елемент.`
+        : `Детайлът ляга върху ${photos.length > 1 ? `всичките ${photos.length} снимки` : "снимката"}: средно на ${mm(mean.toFixed(2))} мм от очертанията.`;
+      const img = el("img", { alt: "Готовият детайл върху снимката" });
+      const link = el("a", { target: "_blank", rel: "noopener" }, img);
+      const urls = {};
+      let shown = null;
+      const chips = photos.map((p) => el("button", { class: `chip-btn ${p.differs ? "bad" : ""}`, type: "button", onclick: () => show(p) }, p.title, el("span", { class: "n" }, `${mm(p.off)} мм`)));
+      async function show(p) {
+        shown = p.photo;
+        photos.forEach((q, i) => { chips[i].classList.toggle("on", q === p); chips[i].setAttribute("aria-pressed", q === p); });
+        try {
+          urls[p.photo] ||= URL.createObjectURL(await api(`/jobs/${id}/cad/check/${p.photo}.jpg?s=${stamp}`, { as: "blob" }));
+          if (shown === p.photo) img.src = link.href = urls[p.photo];
+        } catch (err) { S.toast(err.message); }
+      }
+      box.replaceChildren(el("p", { class: `verdict ${wrong.length ? "bad" : "good"}` }, verdict), link, el("div", { class: "row-actions" }, chips),
+        el("p", { class: "small muted" }, `Оранжевото е готовият детайл, гледан от мястото на камерата${wrong.length ? "; червеното е там, където снимката е различна" : ""}. Числото е средното разстояние между двете очертания.`));
+      show(photos.find((p) => p.differs) || photos[0]);
+    }).catch(() => box.remove());
+    return box;
   }
 
   // The technical drawing of the part; a click opens it in full size. The server makes it on first view and after a

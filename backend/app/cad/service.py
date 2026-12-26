@@ -4,7 +4,8 @@ job/photos/top.jpg, front.jpg, back.jpg, right.jpg, left.jpg, bottom.jpg  - сн
                       само отгоре, другите са по желание (колкото повече, толкова по-сигурно)
 job/cad/shots.json  - очертанията на детайла на всяка снимка в пиксели (изрязването се прави веднъж на снимка)
 job/cad/draft.json  - текущото описание (от него са картинките към въпросите и наложените очертания)
-job/cad/out/        - последният построен детайл: part.step, part.py, part.stl, part.glb и чертежът (drawing.*)
+job/cad/out/        - последният построен детайл: part.step, part.py, part.stl, part.glb, чертежът (drawing.*) и
+                      проверката му по снимките (check.json, check-<снимка>.jpg)
 
 Редът: read (без мерки) -> общите размери, всеки с линия върху снимка -> assemble (с тях) -> "Какво виждам" ->
 мерките, по една, с линия върху снимката -> build. Всичко става веднага (секунди), не в опашката на сканиранията.
@@ -32,6 +33,7 @@ from . import design as D
 from . import fit
 from . import levels as LV
 from . import photos as P
+from . import rank
 from . import render as R
 
 VIEWS = P.NAMES + tuple(P.LEGACY)  # имената на снимките (и от първия вариант: side, end)
@@ -44,6 +46,7 @@ _busy = threading.BoundedSemaphore(2)  # най-много две четения
 # Строенето на детайла (build.py) е в отделен процес с ограничено време, най-много две наведнъж: описанието идва от
 # приложението и сървърът не бива да спира или да се претовари заради него.
 _builds = threading.BoundedSemaphore(2)
+_checks = threading.BoundedSemaphore(1)  # проверката по снимките не бива да бави строенето
 BUILD_TIMEOUT_S = 180
 BUILD_WAIT_S = 90
 _job_locks: dict[str, threading.Lock] = {}
@@ -52,9 +55,9 @@ _job_locks: dict[str, threading.Lock] = {}
 log = logging.getLogger("uvicorn.error")
 
 
-def lock(job: Path) -> threading.Lock:
+def lock(job: Path, what: str = "") -> threading.Lock:
     with _session_lock:
-        return _job_locks.setdefault(job.name, threading.Lock())
+        return _job_locks.setdefault(job.name + what, threading.Lock())
 
 
 def session():
@@ -176,7 +179,7 @@ def response(job: Path, d: dict, warnings: list[str] | None = None) -> dict:
     out.mkdir(exist_ok=True)
     write_json(out / "draft.json", d)
     stamp = str(int(time.time() * 1000))
-    return {"design": d, "items": D.describe(d), "questions": D.questions(d), "notes": d.get("notes", []),
+    return {"design": d, "items": D.describe(d), "questions": rank.questions(d), "notes": d.get("notes", []),
             "warnings": warnings or [], "views": present(job), "stamp": stamp}  # fmt: skip
 
 
@@ -221,7 +224,10 @@ def shots(job: Path) -> dict:
             with _busy:
                 for name in plain:
                     result[name] |= VI.find_details(VI.load(photo_path(job, name)), np.asarray(result[name]["outer"]))
-        if todo or old or plain:
+        rough = [n for n in result if result[n].get("rounds_v") != VI.ROUNDS_V]  # без кръговете по стената
+        for name in rough:
+            result[name] |= VI.find_rounds(VI.load(photo_path(job, name)), np.asarray(result[name]["outer"]))
+        if todo or old or plain or rough:
             write_json(cache, result)
         return result
 
@@ -394,13 +400,17 @@ def assemble(job: Path, values: dict, flips: dict | None = None, flat: bool = Fa
         sides = [P.TITLE[n] for n in ("front", "back", "right", "left")]  # предупрежденията за тях не важат
         warnings = [w for w in warnings if not any(t in w for t in sides)]
         lay = lay | {"warnings": [w for w in lay["warnings"] if not any(t in w for t in sides)]}
+    (job / "cad" / "cameras.json").unlink(missing_ok=True)
     maps = {} if flat else level_maps(job, sh, lay, L, W, H)
     if maps:
         views = LV.better_views(views, maps)
+        maps = LV.reframed(maps, views)
     d = AS.assemble(views, L, W, H, flat=flat)
     if maps and d["kind"] == "block":
         d = with_levels(job, d, maps, views)
-    xs = [D.coord(d, lid) for lid, spec in d["levels"].items() if spec["axis"] == "x"] + LV.edges(maps)
+    elif maps is None:
+        d["notes"].append(NO_LEVELS)
+    xs = [D.coord(d, lid) for lid, spec in d["levels"].items() if spec["axis"] == "x"] + LV.edges(maps or {})
     for x, x_bottom in seams(job, sh, lay, L, W, H):
         if all(abs(x - lx) > 0.04 * L for lx in xs):  # не е ръбът на стъпало
             d = D.add_split(d, x, x_bottom)
@@ -460,15 +470,19 @@ def warm_levels(job: Path, sh: dict) -> None:
     threading.Thread(target=run, name="cad-warm", daemon=True).start()
 
 
-def level_maps(job: Path, sh: dict, lay: dict, L: float, W: float, H: float) -> dict:
-    """Картите на височините от снимките (levels.py); празно без модела за дълбочина или при грешка."""
+NO_LEVELS = ("Стъпалата, джобовете и издатините не се прочетоха от снимките (сървърът е зает). Върнете се назад и опитайте "
+             "пак след минута; иначе детайлът е само по очертанията си.")  # fmt: skip
+
+
+def level_maps(job: Path, sh: dict, lay: dict, L: float, W: float, H: float) -> dict | None:
+    """Картите на височините от снимките (levels.py); празно без модела за дълбочина, None при грешка."""
     if not LEVELS or not LV.available():
         return {}
     try:
         return LV.read(job, sh, lay, {n: photo_path(job, n) for n in sh}, L, W, H)
     except Exception:  # noqa: BLE001 - без нивата детайлът е по очертанията, както преди
         log.exception("нивата не се прочетоха")
-        return {}
+        return None
 
 
 def with_levels(job: Path, d: dict, maps: dict, views: dict) -> dict:
@@ -479,6 +493,7 @@ def with_levels(job: Path, d: dict, maps: dict, views: dict) -> dict:
     try:
         got = LV.apply(d, maps, views)
         D.check(got)
+        (job / "cad" / "cameras.json").write_text(json.dumps(LV.cameras(maps)), encoding="utf-8")
         return got
     except Exception:  # noqa: BLE001
         log.exception("нивата не влязоха в описанието")
@@ -505,12 +520,14 @@ def add_details(d: dict, sh: dict, lay: dict, L: float, W: float, H: float, flat
         U, V = P.view_sizes(view, L, W, H)
         A = np.asarray(P.placement(sh[name], o, U, V)["A"], float)
         inv = np.linalg.inv(A[:, :2])
-        axis = {"top": "z", "side": "y", "end": "x"}[view]
+        axis, m = {"top": "z", "side": "y", "end": "x"}[view], (maps or {}).get(name)
         for found in sh[name]["details"]:
             mm = (np.asarray(found["pts"], float) - A[:, 2]) @ inv.T
             poly = Polygon(mm).buffer(0)
             if poly.is_empty or poly.geom_type != "Polygon" or taken(d, axis, poly):
                 continue
+            if m is not None and any(taken(d, axis, LV.at_height(m, found["pts"], h)) for h in np.linspace(0, m["T"], 13)):
+                continue  # отвор по-навътре в детайла: заради перспективата на снимката изглежда встрани от мястото си
             if LV.covered(maps or {}, name, poly) or (found["kind"] == "port" and LV.printed(maps or {}, name, poly)):
                 continue
             dirs = {k: (inv @ np.asarray(found[k], float)).tolist() for k in ("light", "wide") if found.get(k)}
@@ -1225,6 +1242,65 @@ def drawing(job: Path, name: str, title: str = "") -> Path:
         plain = R.drawing(json.loads((out / "design.json").read_text(encoding="utf-8")))
         plain.save(out / name, **({"optimize": True} if name.endswith(".png") else {"resolution": 200}))
         return out / name
+
+
+CHECK_STYLE = 1  # видът на проверката (check.py): при промяна запазените се правят наново
+CHECK_TIMEOUT_S = 300
+CHECK_WAIT_S = 240
+
+
+def check(job: Path) -> dict:
+    """Проверката на построения детайл по снимките (check.py): {"photos": по един ред на снимка, "stamp": за
+    картинките, check_photo}. Прави се при първото отваряне, в отделен процес, и не спира нито чертежа, нито ново
+    строене: ако междувременно детайлът е построен наново, резултатът за стария не се пази."""
+    out = job / "cad" / "out"
+    with lock(job, "/check"):
+        if not (out / "part.step").exists():
+            raise D.DesignError("Детайлът още не е построен.")
+        saved = out / "check.json"
+        if saved.exists():
+            got = json.loads(saved.read_text(encoding="utf-8"))
+            if got.get("style") == CHECK_STYLE:
+                return got
+        built = (out / "part.step").stat().st_mtime_ns
+        work = job / "cad" / "check.tmp"
+        shutil.rmtree(work, ignore_errors=True)
+        work.mkdir()
+        if not _checks.acquire(timeout=CHECK_WAIT_S):
+            raise D.DesignError("Сървърът проверява други детайли в момента. Опитайте след малко.")
+        try:
+            from .. import jobs as J
+
+            r = subprocess.run([sys.executable, "-m", "app.cad.check", str(job), str(work)], cwd=Path(__file__).parents[2],
+                               capture_output=True, text=True, errors="replace", timeout=CHECK_TIMEOUT_S,
+                               **J.low_priority(True))  # fmt: skip
+            why = r.stderr[-2000:] if r.returncode else ""
+        except subprocess.TimeoutExpired:
+            why = "timeout"
+        finally:
+            _checks.release()
+        if why or not (work / "photos.json").exists():
+            log.warning("photo check of %s failed: %s", job.name, why)
+            shutil.rmtree(work, ignore_errors=True)
+            raise D.DesignError("Проверката по снимките за този детайл не стана.")
+        photos = json.loads((work / "photos.json").read_text(encoding="utf-8"))
+        with lock(job):
+            step = out / "part.step"
+            if not step.exists() or step.stat().st_mtime_ns != built:
+                raise D.DesignError("Детайлът беше построен наново. Отворете проверката пак.")
+            for f in work.glob("check-*.jpg"):
+                os.replace(f, out / f.name)
+            got = {"photos": photos, "stamp": format(built, "x"), "style": CHECK_STYLE}
+            saved.write_text(json.dumps(got, ensure_ascii=False), encoding="utf-8")
+        shutil.rmtree(work, ignore_errors=True)
+        return got
+
+
+def check_photo(job: Path, name: str) -> Path:
+    path = job / "cad" / "out" / f"check-{P.LEGACY.get(name, name)}.jpg"
+    if name not in VIEWS or not path.exists():
+        raise D.DesignError("Няма такава проверка.")
+    return path
 
 
 RELIEF = True  # релефът по горното и долното лице (app/cad/relief.py); тестовете с празни снимки го изключват

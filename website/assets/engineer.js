@@ -296,7 +296,7 @@
   }
 
   // Една мярка на екран: снимката на човека с оранжева линия точно там, където да се мери (или чертеж).
-  function measureScreen({ kicker, q, hint, image, value, zero, index, count, error, onAnswer, onBack, last }) {
+  function measureScreen({ kicker, q, hint, image, value, zero, index, count, error, onAnswer, onBack, onBuild, last }) {
     const img = el("img", { class: "q-img", alt: q.name });
     picture(image).then((u) => (img.src = u)).catch(() => {});
     const input = el("input", { class: "input mm-input", inputmode: "decimal", placeholder: "0,00", value: value != null ? mmText(value) : "", "aria-label": `${q.name} в милиметри` });
@@ -306,6 +306,7 @@
       q.est != null ? el("p", { class: "small muted" }, `От снимката ≈ ${mmText(q.est)} мм (само ориентир)`) : null, invalid, errorBox(error),
       el("div", { class: "row-actions" }, next,
         q.est != null ? el("button", { class: "btn btn-secondary", type: "button", onclick: () => onAnswer(null) }, `Не мога да го измеря (остава ${mmText(q.est)} мм)`) : null,
+        onBuild && !last ? el("button", { class: "btn btn-secondary", type: "button", onclick: onBuild }, icon("cube"), "Стига толкова, построй") : null,
         el("button", { class: "btn btn-ghost", type: "button", onclick: onBack }, "Назад")));
     form.onsubmit = (e) => {
       e.preventDefault();
@@ -349,6 +350,7 @@
 
   function review(error) {
     const left = state.questions.filter((q) => q.src !== "measured").length;
+    const chief = state.questions.filter((q) => q.src !== "measured" && q.main !== false).length;
     const feature = (id) => state.design.features.find((f) => f.id === id);
     const turned = state.design.kind === "turned";
 
@@ -397,9 +399,12 @@
       return el("div", { class: "card eng-view" }, el("div", { class: "eng-view-head" }, el("b", {}, TITLE[v]), flips), img, hint);
     });
 
-    const next = el("button", { class: "btn btn-primary amber-btn btn-lg" }, icon("ruler"), left ? `Към мерките (${left})` : "Построй модела");
+    const next = el("button", { class: "btn btn-primary amber-btn btn-lg" }, icon("ruler"),
+      chief ? `Към мерките (${chief}${left > chief ? `, и ${left - chief} по желание` : ""})` : left ? "Напред" : "Построй модела");
     next.onclick = startMeasuring;
+    const notes = [...new Set([...(state.warnings || []), ...(state.notes || [])])];
     show(head("Инженерен CAD · проверка", "Какво виждам", "Проверете, че предметът е разчетен правилно. Подробните мерки идват после, по една."),
+      notes.length ? el("div", { class: "card eng-notes" }, notes.map((t) => el("p", {}, t))) : null,
       el("div", { class: "eng-review" },
         el("div", {}, el("div", { class: "sec-label" }, "В 3D (по оценките от снимките)"), preview,
           el("p", { class: "small muted" }, "Въртете го с мишката или пръст. Ако нещо е наобратно (стъпалото отдолу, отворът в грешния край), обърнете снимката отпред или отдясно по-долу.")),
@@ -445,17 +450,34 @@
     if (!asked.length) return build({});
     answers = Object.fromEntries(asked.filter((q) => q.id in answers).map((q) => [q.id, answers[q.id]]));
     qi = 0;
-    measureOne();
+    if (chiefs()) measureOne(); else more();
+  }
+
+  // Първите толкова мерки са главните: след тях моделът може да се построи, а останалите са по желание.
+  const chiefs = () => asked.filter((q) => q.main !== false).length;
+
+  function more(error) {
+    const main = chiefs(), rest = asked.length - main;
+    show(head("Инженерен CAD · мерките", main ? "Главните мерки са готови" : "Формата е готова",
+        `Остават още ${rest} по-малки. Каквото не измерите, моделът взема от снимките и го отбелязва като оценка; можете да го измерите и по-късно в приложението.`),
+      errorBox(error),
+      el("div", { class: "row-actions" },
+        el("button", { class: "btn btn-primary amber-btn btn-lg", onclick: () => build(answers) }, icon("cube"), "Построй модела"),
+        el("button", { class: "btn btn-secondary btn-lg", onclick: () => { qi = main; measureOne(); } }, `Уточни още ${rest}`),
+        el("button", { class: "btn btn-ghost", onclick: () => { if (!main) return review(); qi = main - 1; measureOne(); } }, "Назад")));
   }
 
   function measureOne(error) {
-    const q = asked[qi];
+    const q = asked[qi], main = chiefs(), extra = qi >= main;
+    const index = extra ? qi - main : qi, count = extra ? asked.length - main : main;
     measureScreen({
-      kicker: `Инженерен CAD · мярка ${qi + 1} от ${asked.length}`, q, hint: q.hint, image: `/jobs/${jobId}/cad/question/${q.id}.png?s=${state.stamp}`,
-      value: answers[q.id], zero: true, index: qi, count: asked.length, error, last: qi === asked.length - 1,
-      onBack: () => (qi > 0 ? (qi--, measureOne()) : review()),
+      kicker: `${extra ? "По желание" : "Инженерен CAD"} · мярка ${index + 1} от ${count}`, q, hint: q.hint, image: `/jobs/${jobId}/cad/question/${q.id}.png?s=${state.stamp}`,
+      value: answers[q.id], zero: true, index, count, error, last: qi === asked.length - 1,
+      onBuild: extra ? () => build(answers) : null,
+      onBack: () => (qi === main ? more() : qi > 0 ? (qi--, measureOne()) : review()),
       onAnswer: (v) => {
         answers[q.id] = v;
+        if (qi === main - 1 && asked.length > main) return more();
         if (qi < asked.length - 1) { qi++; return measureOne(); }
         build(answers);
       },
@@ -473,7 +495,8 @@
       await api(`/me/scans/${jobId}`, { method: "PATCH", json: { title: `CAD детайл ${size} мм`.trim() } }).catch(() => {});
       location.href = `scan.html?id=${encodeURIComponent(jobId)}`;
     } catch (err) {
-      if (asked.length) { qi = asked.length - 1; measureOne(err.message); } else review(err.message);
+      if (asked.length > chiefs()) more(err.message);
+      else if (asked.length) { qi = asked.length - 1; measureOne(err.message); } else review(err.message);
     }
   }
 

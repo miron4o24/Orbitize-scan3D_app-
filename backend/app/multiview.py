@@ -11,13 +11,15 @@
 import json
 import os
 import sys
+from functools import partial
 from pathlib import Path
 
 import numpy as np
 
 DIR = Path(os.environ.get("DA3_DIR") or Path(__file__).resolve().parent.parent / "tools" / "da3")
 CODE, CONFIG, WEIGHTS = DIR / "src", DIR / "model" / "config.json", DIR / "model" / "model.safetensors"
-GROUP = 17  # кадъра наведнъж: 46 s и 4,7 GB на сървъра; времето расте с квадрата им
+GROUP = 17  # кадъра наведнъж: 46 s и 3 GB на сървъра; времето расте с квадрата им
+HEAD = 1  # толкова кадъра наведнъж минават през последната част на мрежата: резултатът е същият, а при 8 иска 4,5 GB
 FEWEST = 5  # при недостиг на памет - наполовина, но поне толкова: пак по-точно от кадър по кадър
 SIDE = 504  # страната на преснимания кадър (кратно на 14); на толкова е обучена
 FILL = 0.88  # дял от нея, запълнен от предмета
@@ -103,6 +105,7 @@ def network():
     wrong = [k for k in lost.missing_keys if "output_conv2_aux" not in k] + list(lost.unexpected_keys)
     if wrong:
         raise ValueError(f"Depth Anything 3 weights do not fit the code: {wrong[:3]}")
+    net.head.forward = partial(net.head.forward, chunk_size=HEAD)
     return net.eval()
 
 

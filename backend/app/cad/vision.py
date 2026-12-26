@@ -638,7 +638,7 @@ def segment(sess, path, points: list | None = None) -> dict:
     if touches(outer + off, im.size):
         raise ValueError("cut")
     return {"outer": np.round(outer + off, 2).tolist(), "holes": [np.round(h + off, 2).tolist() for h in holes],
-            **find_details(im, outer + off),
+            **find_details(im, outer + off), **find_rounds(im, outer + off),
             "size": list(im.size), "f35": focal35(path), "lines": line_profiles(im, outer + off),
             "looks": looks(im, outer + off), "profiles": PROFILES,
             **marks_of(np.asarray(im.crop(box), np.float32), solid, off), "by": by,
@@ -791,6 +791,16 @@ def find_details(im: Image.Image, outer: np.ndarray) -> dict:
     return {"details": [{"pts": np.round(f["pts"], 1).tolist(), "kind": f["kind"],
                          **{k: f[k] for k in ("light", "wide") if f.get(k)}} for f in found],
             "details_v": DETAILS_V}
+
+
+ROUNDS_V = 1  # версията на кръговете по стената (app/cad/rounds.py): по-старите се търсят наново
+
+
+def find_rounds(im: Image.Image, outer: np.ndarray) -> dict:
+    """Кръглите ръбове по стената на снимката (отвори, зенкери, втулки): {"rounds": rounds.find, "rounds_v"}."""
+    from . import rounds as RO
+
+    return {"rounds": RO.find(im, outer), "rounds_v": ROUNDS_V}
 
 
 def marks_of(rgb: np.ndarray, solid: np.ndarray, off: np.ndarray) -> dict:

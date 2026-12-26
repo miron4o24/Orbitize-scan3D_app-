@@ -7,6 +7,7 @@ DIM_ID, числа и изброени стойности, никога текс
 
 import json
 import keyword
+import logging
 import math
 import re
 from pathlib import Path
@@ -14,9 +15,12 @@ from pathlib import Path
 from . import design as D
 from . import ports as PT
 
+log = logging.getLogger(__name__)
+
 RESERVED = {"cq", "math", "plane", "outline", "cut_tool", "rounded_rect", "std_port", "round_view", "body", "result",
             "top", "side", "end", "profile", "top_solid", "side_solid", "end_solid", "lambda", "None", "True", "False",
-            "narrow_end", "inside", "curve", "shaped", "tidy", "round_body", "round_profile", "boss", "lower"}
+            "narrow_end", "inside", "curve", "shaped", "tidy", "round_body", "round_profile", "boss", "lower", "cut", "common",
+            "joined", "sure", "volume", "whole", "traced", "NUDGE"}
 OPEN = 1.0  # мм: с толкова изрязването на канал до стената излиза извън нея от двете страни (без допиращи се стени)
 FEATURE_KEYS = {"hole": ("d", "depth"), "rect": ("w", "h", "depth", "r"), "slot": ("len", "w", "depth"),
                 "fillet": ("r",), "chamfer": ("c",), "split": (), "round": ("fin",), "layer": ("depth",)}  # fmt: skip
@@ -94,7 +98,7 @@ def clean(raw: dict) -> dict:
             if not (level_ok(d, u, a) and level_ok(d, v, b) and (r is None or r in d["dims"])):
                 raise D.DesignError("Непознат ъгъл на очертание.")
             pts.append([u, v, r])
-        if not 3 <= len(pts) <= 200:
+        if not 3 <= len(pts) <= MOST_POINTS:
             raise D.DesignError("Очертанието трябва да има поне 3 ъгъла.")
         d["views"][view] = {"pts": pts, **({"free": True} if spec.get("free") else {}),
                             **({"round": True} if spec.get("round") and view != "profile" else {})}  # fmt: skip
@@ -102,7 +106,8 @@ def clean(raw: dict) -> dict:
             corners = spec.get("corners") or []
             if not isinstance(corners, list) or not all(isinstance(i, int) and 0 <= i < len(pts) for i in corners):
                 raise D.DesignError("Непознат ъгъл на очертание.")
-            d["views"][view] |= {"curve": True, "free": True, "corners": sorted(set(corners))}
+            d["views"][view] |= {"curve": True, "free": True, "corners": sorted(set(corners)),
+                                 "arcs": clean_arcs(spec.get("arcs"), corners)}  # fmt: skip
     for f in (raw.get("features") or [])[:60]:
         t = f.get("t") if isinstance(f, dict) else None
         if t not in FEATURE_KEYS or not D.DIM_ID.match(str(f.get("id", ""))):
@@ -187,6 +192,7 @@ def clean(raw: dict) -> dict:
                 g["angle"] = 90 if f.get("angle") == 90 else 0
             if t == "rect" and f.get("shape") is not None:
                 g["shape"], g["corners"] = clean_shape(f.get("shape"), f.get("corners"))
+                g["arcs"] = clean_arcs(f.get("arcs"), g["corners"])
             if f.get("kind") in D.DETAIL_TITLE:  # детайл по стената (assemble.add_detail)
                 g["kind"] = f["kind"]
             if t == "rect" and f.get("port") in PT.PORTS:  # стандартен порт (assemble.add_port): с езичето
@@ -237,9 +243,18 @@ def surfaces(d: dict) -> None:
             g = on
 
 
+MOST_POINTS = 400  # на едно очертание (trace.POINTS)
+
+
+def clean_arcs(arcs, corners) -> list[int]:
+    """Кои от ъглите започват дъга (trace.lined): само измежду самите ъгли."""
+    known = set(corners or [])
+    return sorted({i for i in arcs if type(i) is int and i in known}) if isinstance(arcs, list) else []
+
+
 def clean_shape(shape, corners) -> tuple[list, list]:
-    """Формата на отвор по снимката: 6..300 точки (дял от ширината и височината, 0..1) и индексите на острите ъгли."""
-    if not isinstance(shape, list) or not 6 <= len(shape) <= 300:
+    """Формата на отвор по снимката: точки (дял от ширината и височината, 0..1) и индексите на острите ъгли."""
+    if not isinstance(shape, list) or not 3 <= len(shape) <= MOST_POINTS:
         raise D.DesignError("Непозната форма на отвор.")
     pts = []
     for q in shape:
@@ -331,18 +346,30 @@ def outline(pl, pts):
     return wp.close()
 
 
-def curve(pl, pts, corners):
-    """Затворена гладка форма през точките (u, v) в равнината `pl`: сплайн, който се чупи само в острите ъгли
-    (индексите `corners`); между два съседни ъгъла без точки помежду им е права."""
-    n = len(pts)
-    xy = [(u, v) for u, v, *_ in pts]
+def traced(wp, xy, corners, arcs):
+    """Затвореното очертание през точките xy, което се чупи само в `corners`: между два съседни ъгъла без точки помежду
+    им е права, от ъглите в `arcs` тръгва дъга (през средната точка), а останалото е гладка крива."""
+    n = len(xy)
     if not corners:
-        return cq.Workplane(pl).spline(xy, periodic=True, includeCurrent=False).close()
-    wp = cq.Workplane(pl).moveTo(*xy[corners[0]])
+        return wp.spline(xy, periodic=True, includeCurrent=False).close()
+    wp = wp.moveTo(*xy[corners[0]])
     for a, b in zip(corners, corners[1:] + [corners[0] + n]):
         run = [xy[k % n] for k in range(a + 1, b + 1)]
-        wp = wp.lineTo(*run[0]) if len(run) == 1 else wp.spline(run, includeCurrent=True)
+        if len(run) == 1:
+            wp = wp.lineTo(*run[0])
+        elif a in arcs:
+            (x0, y0), (x1, y1), (x2, y2) = xy[a], run[len(run) // 2 - 1], run[-1]
+            bow = abs((x2 - x0) * (y1 - y0) - (y2 - y0) * (x1 - x0))
+            flat = bow < 1e-4 * ((x2 - x0) ** 2 + (y2 - y0) ** 2)
+            wp = wp.lineTo(x2, y2) if flat else wp.threePointArc((x1, y1), (x2, y2))
+        else:
+            wp = wp.spline(run, includeCurrent=True)
     return wp.close()
+
+
+def curve(pl, pts, corners, arcs=()):
+    """Очертание по снимката през точките (u, v) в равнината `pl` (traced)."""
+    return traced(cq.Workplane(pl), [(u, v) for u, v, *_ in pts], corners, arcs)
 
 
 def cut_tool(axis, side, u, v, size, depth, sketch):
@@ -365,9 +392,21 @@ def volume(wp):
         return 0.0
 
 
+NUDGE = (0.0021, 0.0013, 0.0017)  # мм: толкова не се вижда, но две стени вече не са точно една в друга
+
+
+def whole(wp):
+    """Тялото е цяло (без липсващи или пресечени стени)."""
+    try:
+        return all(s.isValid() for s in wp.vals())
+    except Exception:
+        return False
+
+
 def sure(ways, good):
-    """Първият опит, чийто обем е възможен. При точно допиращи се стени (кръгла дръжка в квадрат със същия размер)
-    ядрото понякога мълчаливо връща празно или цялото тяло: тогава се опитва с малък допуск."""
+    """Първият опит, който е цяло тяло с възможен обем. При точно допиращи се стени (кръгла дръжка в квадрат със същия
+    размер) ядрото понякога мълчаливо връща празно, цялото или скъсано тяло: тогава се опитва с малък допуск и с
+    инструмента, преместен с 2 микрона."""
     last = None
     for way in ways:
         try:
@@ -375,8 +414,9 @@ def sure(ways, good):
         except Exception:
             continue
         if good(volume(out)):
-            return out
-        last = out if last is None else last
+            if whole(out):
+                return out
+            last = out
     if last is None:
         raise ValueError("boolean operation failed")
     return last
@@ -386,8 +426,8 @@ def cut(body, tool):
     """body без tool. Сливането на лицата след рязане понякога не успява (много криви ръбове): тогава без него."""
     a, b = volume(body), volume(tool)
     good = lambda v: a - b - 1e-3 * a <= v <= a * (1 + 1e-6)  # noqa: E731
-    return sure([lambda: body.cut(tool), lambda: body.cut(tool, clean=False),
-                 lambda: body.cut(tool, clean=False, tol=1e-3)], good)  # fmt: skip
+    return sure([lambda: body.cut(tool), lambda: body.cut(tool, clean=False), lambda: body.cut(tool, clean=False, tol=1e-3),
+                 lambda: body.cut(tool.translate(NUDGE)), lambda: body.cut(tool.translate(NUDGE), clean=False)], good)
 
 
 def common(body, tool, least=0.0):
@@ -395,14 +435,16 @@ def common(body, tool, least=0.0):
     a, b = volume(body), volume(tool)
     good = lambda v: least * b < v <= min(a, b) * (1 + 1e-4)  # noqa: E731
     return sure([lambda: body.intersect(tool), lambda: tool.intersect(body), lambda: body.intersect(tool, clean=False),
-                 lambda: body.intersect(tool, clean=False, tol=1e-3)], good)  # fmt: skip
+                 lambda: body.intersect(tool, clean=False, tol=1e-3), lambda: body.intersect(tool.translate(NUDGE)),
+                 lambda: body.intersect(tool.translate(NUDGE), clean=False)], good)
 
 
 def joined(body, more):
     a, b = volume(body), volume(more)
     good = lambda v: max(a, b) * (1 - 1e-4) <= v <= (a + b) * (1 + 1e-4)  # noqa: E731
     return sure([lambda: body.union(more), lambda: body.union(more, clean=False),
-                 lambda: body.union(more, clean=False, tol=1e-3)], good)  # fmt: skip
+                 lambda: body.union(more, clean=False, tol=1e-3), lambda: body.union(more.translate(NUDGE)),
+                 lambda: body.union(more.translate(NUDGE), clean=False)], good)
 
 
 def lower(body, axis, side, size, depth, area, islands):
@@ -452,11 +494,11 @@ def boss(body, axis, side, u, v, size, height, sketch, outside):
     at = hi if axis == "y" else lo  # равнината по Y изтегля към по-малки Y
     prism = sketch(cq.Workplane(plane(axis, at)).center(u, v)).extrude(hi - lo)
     if outside:
-        return body.union(prism)
+        return joined(body, prism)
     bb = body.val().BoundingBox()
     span = 2 * max(bb.xlen, bb.ylen, bb.zlen) + 2
     layer = cq.Workplane(plane(axis, at)).rect(span, span).extrude(hi - lo)
-    return body.cut(layer.cut(prism))
+    return cut(body, cut(layer, prism))
 
 
 def round_body(top_solid, L, W, H, yc, profile, fin, fin_x=(0.0, 1.0)):
@@ -484,23 +526,12 @@ def narrow_end(body, sign, x_bottom, x_top, section):
     pts = [(x_bottom - k, lo - 1), (far, lo - 1), (far, hi + 1), (x_top + k, hi + 1)]
     zone = cq.Workplane(plane("y", bb.ymax + 1)).polyline(pts).close().extrude(bb.ymax - bb.ymin + 2)
     keep = section(plane("x", bb.xmin - 1)).extrude(bb.xmax - bb.xmin + 2)
-    return body.cut(zone.cut(keep))
+    return cut(body, cut(zone, keep))
 
 
-def shaped(w, h, pts, corners):
-    """Отвор по формата от снимката, вписан в правоъгълника w x h около (0, 0): точките са дял от него; гладко
-    (сплайн), с чупка само в острите ъгли (индексите `corners`)."""
-    def draw(wp):
-        xy = [((a - 0.5) * w, (b - 0.5) * h) for a, b in pts]
-        n = len(xy)
-        if not corners:
-            return wp.spline(xy, periodic=True, includeCurrent=False).close()
-        wp = wp.moveTo(*xy[corners[0]])
-        for a, b in zip(corners, corners[1:] + [corners[0] + n]):
-            run = [xy[k % n] for k in range(a + 1, b + 1)]
-            wp = wp.lineTo(*run[0]) if len(run) == 1 else wp.spline(run, includeCurrent=True)
-        return wp.close()
-    return draw
+def shaped(w, h, pts, corners, arcs=()):
+    """Отвор по формата от снимката, вписан в правоъгълника w x h около (0, 0): точките са дял от него (traced)."""
+    return lambda wp: traced(wp, [((a - 0.5) * w, (b - 0.5) * h) for a, b in pts], corners, arcs)
 
 
 def rounded_rect(w, h, r):
@@ -529,7 +560,7 @@ def std_port(body, axis, side, u, v, size, w, h, depth, spec, turned=False, flip
             pts = [(y, x) for x, y in pts]
         return wp.polyline(pts).close()
 
-    body = body.cut(cut_tool(axis, side, u, v, size, depth, opening))
+    body = cut(body, cut_tool(axis, side, u, v, size, depth, opening))
     t = spec["tongue"]
     length = min(t["len"], depth - 0.2)
     if length <= 0:
@@ -539,7 +570,7 @@ def std_port(body, axis, side, u, v, size, w, h, depth, spec, turned=False, flip
     sk = rounded_rect(tw, tt, t.get("r"))
     deep = cut_tool(axis, side, u + du, v + dv, size, depth + 0.3, sk)  # 0,3 мм в стената: езичето е от нея
     tongue = deep.cut(cut_tool(axis, side, u + du, v + dv, size, depth - length, sk))
-    return body.union(tongue)
+    return joined(body, tongue)
 '''
 
 
@@ -547,8 +578,20 @@ def num(v: float) -> str:
     return repr(round(float(v), 4))
 
 
-def code(d: dict) -> str:
-    """part.py за описанието (вече проверено от clean и check)."""
+class Step(str):
+    """Ред от кода, който строи елемента (или изгледа) owner."""
+
+    owner: str
+
+
+def step(owner: str, text: str) -> Step:
+    s = Step(text)
+    s.owner = owner
+    return s
+
+
+def code(d: dict, owners: dict | None = None) -> str:
+    """part.py за описанието (вече проверено от clean и check). owners: попълва се с {номер на ред: елементът му}."""
     lines = ['"""CAD модел от Orbitize (инженерен режим): размерите са в мм.', ""]
     est = [i for i in D.used_dims(d) if d["dims"][i]["src"] not in D.KNOWN]
     lines.append("Всички размери са измерени с шублер." if not est else
@@ -602,22 +645,22 @@ def code(d: dict) -> str:
             at = "W" if axis == "y" else "0"
             if spec.get("round"):
                 a, b = (D.AXIS_TOTAL[k] for k in D.VIEW_AXES[view])
-                lines.append(f"{view}_solid = round_view(plane('{axis}', {at}), {a}, {b}).extrude({size})"
-                             f"  # {D.VIEW_NAME[view]}: кръг/елипса")  # fmt: skip
+                lines.append(step(f"view:{view}", f"{view}_solid = round_view(plane('{axis}', {at}), {a}, {b})"
+                                  f".extrude({size})  # {D.VIEW_NAME[view]}: кръг/елипса"))  # fmt: skip
             elif spec.get("curve"):
                 lines.append(f"{view} = {pts_expr(view)}  # {D.VIEW_NAME[view]}: гладка форма по снимката")
-                lines.append(f"{view}_solid = curve(plane('{axis}', {at}), {view}, {spec.get('corners') or []})"
-                             f".extrude({size})")  # fmt: skip
+                lines.append(step(f"view:{view}", f"{view}_solid = curve(plane('{axis}', {at}), {view}, "
+                                  f"{marks_expr(spec)}).extrude({size})"))  # fmt: skip
             else:
                 lines.append(f"{view} = {pts_expr(view)}  # {D.VIEW_NAME[view]}")
-                lines.append(f"{view}_solid = outline(plane('{axis}', {at}), {view}).extrude({size})")
-            parts.append(f"{view}_solid")
+                lines.append(step(f"view:{view}", f"{view}_solid = outline(plane('{axis}', {at}), {view}).extrude({size})"))
+            parts.append(view)
         if not parts:
             lines.append("body = cq.Workplane(plane('z', 0)).moveTo(L / 2, W / 2).rect(L, W).extrude(H)")
         else:
-            lines.append("body = " + parts[0])
+            lines.append(step(f"view:{parts[0]}", f"body = {parts[0]}_solid"))
             for p in parts[1:]:
-                lines.append(f"body = common(body, {p})")
+                lines.append(step(f"view:{p}", f"body = common(body, {p}_solid)"))
         for n in D.narrow_ends(d):
             lines += narrow_lines(d, n, lv)
         for f in d["features"]:
@@ -650,8 +693,9 @@ def code(d: dict) -> str:
             keep = "[" + ", ".join(area_expr(byid[i], lv)[:-1] + f", {D.depth_expr(d, byid[i]) or '0.0'})"
                                    for i in f.get("islands") or [] if i in byid) + "]"  # fmt: skip
             area = "None" if f["t"] == "layer" else area_expr(f, lv)
-            lines.append(f"body = lower(body, '{f['axis']}', '{f['side']}', {axis_total_expr(d, f['axis'])}, "
-                         f"{D.depth_expr(d, f) or 'None'}, {area}, {keep})  # {_txt(D.label(d, f), 80)}")  # fmt: skip
+            lines.append(step(f["id"], f"body = lower(body, '{f['axis']}', '{f['side']}', "
+                              f"{axis_total_expr(d, f['axis'])}, {D.depth_expr(d, f) or 'None'}, {area}, {keep})"
+                              f"  # {_txt(D.label(d, f), 80)}"))  # fmt: skip
     for title, group in (("Изрези, джобове и канали", cut_feats), ("Отвори", holes)):
         if not group:
             continue
@@ -666,18 +710,18 @@ def code(d: dict) -> str:
                 spec = PT.PORTS[f["port"]]
                 spec = {k: spec[k] for k in ("r", "bottom", "tongue") if k in spec}
                 note = D.label(d, f) + (f", {D.face_name(d, f['face'])}" if f.get("face") else "")
-                lines.append(f"body = std_port(body, '{f['axis']}', '{f['side']}', {u}, {v}, {size}, {f['w']}, "
-                             f"{f['h']}, {depth}, {spec!r}, {f.get('turned', False)}, {f.get('flip', False)})"
-                             f"  # {_txt(note, 80)}")  # fmt: skip
+                lines.append(step(f["id"], f"body = std_port(body, '{f['axis']}', '{f['side']}', {u}, {v}, {size}, "
+                                  f"{f['w']}, {f['h']}, {depth}, {spec!r}, {f.get('turned', False)}, "
+                                  f"{f.get('flip', False)})  # {_txt(note, 80)}"))  # fmt: skip
                 continue
             sk = sketch_expr(f)
             note = D.label(d, f) + (f", {D.face_name(d, f['face'])}" if f.get("face") else "")
             if f.get("boss") and f.get("depth"):  # издатина (камерата на телефон): навън от стената си
-                lines.append(f"body = boss(body, '{f['axis']}', '{f['side']}', {u}, {v}, {size}, {depth}, {sk}, "
-                             f"{bool(f.get('outside'))})  # {_txt(note, 70)}")  # fmt: skip
+                lines.append(step(f["id"], f"body = boss(body, '{f['axis']}', '{f['side']}', {u}, {v}, {size}, "
+                                  f"{depth}, {sk}, {bool(f.get('outside'))})  # {_txt(note, 70)}"))  # fmt: skip
                 continue
-            lines.append(f"body = cut(body, cut_tool('{f['axis']}', '{f['side']}', {u}, {v}, {size}, {depth}, {sk}))"
-                         f"  # {_txt(note, 80)}")  # fmt: skip
+            lines.append(step(f["id"], f"body = cut(body, cut_tool('{f['axis']}', '{f['side']}', {u}, {v}, {size}, "
+                              f"{depth}, {sk}))  # {_txt(note, 80)}"))  # fmt: skip
     splits = [f for f in feats if f["t"] == "split"]
     if splits:
         lines += ["", "# --- Части (например капачка и тяло): отделни тела ---"]
@@ -693,6 +737,12 @@ def code(d: dict) -> str:
         lines += ["", "# --- Изправен: дъното на масата (Z = 0), оста нагоре ---",
                   "body = body.rotate((0, 0, 0), (0, 1, 0), -90).translate((D, 0, 0))"]
     lines += ["", "result = body", ""]
+    if owners is not None:
+        at = 1
+        for ln in lines:
+            if isinstance(ln, Step):
+                owners[at] = ln.owner
+            at += ln.count("\n") + 1
     return "\n".join(lines)
 
 
@@ -703,7 +753,7 @@ def sketch_expr(f: dict) -> str:
     if f["t"] == "slot":
         return f"lambda wp: wp.slot2D({f['len']}, {f['w']}, {f.get('angle', 0)})"
     if f.get("shape"):
-        return f"shaped({f['w']}, {f['h']}, {f['shape']}, {f.get('corners') or []})"
+        return f"shaped({f['w']}, {f['h']}, {f['shape']}, {marks_expr(f)})"
     if f.get("open"):  # канал до стената: изрязването излиза OPEN мм извън нея
         key = next(iter(f["open"]))
         w = f"{f['w']} + {2 * OPEN:g}" if key == "u" else f["w"]
@@ -714,6 +764,11 @@ def sketch_expr(f: dict) -> str:
         h = f["h"] + f" + {OPEN * sum(s[0] == 'v' for s in f['over']):g}"
         return f"rounded_rect({w}, {h}, 0.0)"
     return f"rounded_rect({f['w']}, {f['h']}, {f.get('r') or '0.0'})"
+
+
+def marks_expr(spec: dict) -> str:
+    """Ъглите на очертание по снимката и кои от тях започват дъга, като аргументи на curve и shaped."""
+    return f"{spec.get('corners') or []}" + (f", {spec['arcs']}" if spec.get("arcs") else "")
 
 
 def area_expr(f: dict, lv) -> str:
@@ -780,7 +835,7 @@ def narrow_lines(d: dict, n: dict, lv) -> list[str]:
     if n["round"] and end.get("round"):
         section = f"lambda pl: round_view(pl, {y1} - {y0}, {z1} - {z0}, {y0}, {z0})"
     elif n["round"] and end.get("curve"):
-        section = f"lambda pl: curve(pl, inside(end, {y0}, {y1}, {z0}, {z1}, W, H), {end.get('corners') or []})"
+        section = f"lambda pl: curve(pl, inside(end, {y0}, {y1}, {z0}, {z1}, W, H), {marks_expr(end)})"
     elif n["round"]:
         section = f"lambda pl: outline(pl, inside(end, {y0}, {y1}, {z0}, {z1}, W, H))"
     elif n["bottom"] == n["top"]:
@@ -815,6 +870,58 @@ def solid(text: str):
     return shape
 
 
+def failing(d: dict) -> set[str]:
+    """Елементите и изгледите, след които тялото вече не е цяло: кодът се изпълнява ред по ред, а сгрешеният се
+    прескача."""
+    import ast
+
+    owners: dict[int, str] = {}
+    text = code(d, owners)
+    ns: dict = {}
+    bad: set[str] = set()
+    for node in ast.parse(text).body:
+        owner = owners.get(node.lineno)
+        before = ns.get("body")
+        try:
+            exec(compile(ast.Module([node], []), "part.py", "exec"), ns)  # noqa: S102 (както solid)
+            body = ns.get("body")
+            if owner and body is not None and body is not before and not (ns["volume"](body) > 0 and ns["whole"](body)):
+                raise ValueError("invalid")
+        except Exception:  # noqa: BLE001 (OpenCascade)
+            if owner is None:
+                return bad
+            bad.add(owner)
+            if owner.startswith("view:"):
+                return bad
+            ns["body"] = before
+    return bad
+
+
+def mended(d: dict, bad: set[str], adjusted: list[str]) -> dict:
+    """Описанието без това, което не може да се построи (с бележка): дъгите и кривите на изглед стават прави, после
+    изгледът - правоъгълник, а отвор или джоб се пропуска. По-добре детайл без един джоб, отколкото никакъв."""
+    for i in sorted(bad):
+        if i.startswith("view:"):
+            view = i[5:]
+            spec = d["views"][view]
+            if spec.get("curve"):
+                d["views"][view] = {"pts": [[u, v, None] for u, v, _ in spec["pts"]], "free": True}
+                adjusted.append(f"Очертанието {D.VIEW_NAME[view]} е от прави вместо от криви: така се получава цяло тяло.")
+            else:
+                d = D.remove(d, i)
+                adjusted.append(f"Очертанието {D.VIEW_NAME[view]} не може да се построи с тези размери и е взето като правоъгълник.")
+            continue
+        f = next((f for f in d["features"] if f["id"] == i), None)
+        if f:
+            where = f" в {D.face_name(d, f['face'])}" if f.get("face") else ""
+            adjusted.append(f"{D.label(d, f)}{where}: не може да се построи с тези размери и е пропуснат.")
+            d = D.remove(d, i)
+    return d
+
+
+MENDS = 4  # най-много толкова поправки, после грешката
+
+
 def build(raw: dict, out: Path, adjusted: list[str] | None = None) -> dict:
     """Строи детайла в `out`: part.py, part.step, part.stl, part.glb, design.json. Връща отчета. Радиусите, които не
     се събират, първо се свиват (D.fit_radii); adjusted: бележките за вече свитите (service.build)."""
@@ -823,7 +930,16 @@ def build(raw: dict, out: Path, adjusted: list[str] | None = None) -> dict:
     d = clean(raw)
     adjusted = list(adjusted or []) + D.fit_notes(d, D.fit_radii(d))
     D.check(d)
-    text, shape = solid_with_edges(d, adjusted)
+    for k in range(MENDS + 1):
+        try:
+            text, shape = solid_with_edges(d, adjusted)
+            break
+        except D.DesignError:
+            bad = failing(d) if k < MENDS else set()
+            if not bad:
+                raise
+            log.warning("не се построи: %s", ", ".join(sorted(bad)))
+            d = mended(d, bad, adjusted)
     out.mkdir(parents=True, exist_ok=True)
     (out / "part.py").write_text(text, encoding="utf-8")
     (out / "design.json").write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -831,8 +947,9 @@ def build(raw: dict, out: Path, adjusted: list[str] | None = None) -> dict:
     cq.exporters.export(wp, str(out / "part.step"))
     bb = shape.BoundingBox()
     size = max(bb.xlen, bb.ylen, bb.zlen)
-    cq.exporters.export(wp, str(out / "part.stl"), tolerance=max(0.005, size / 4000), angularTolerance=0.08)
-    mesh = glb(out / "part.stl", out / "part.glb", shape)
+    fine = triangulate(shape, size)
+    shape.exportStl(str(out / "part.stl"), fine[0], fine[1], relative=False)
+    mesh = glb(out / "part.stl", out / "part.glb", shape, fine)
     s = D.summary(d)
     volume = float(shape.Volume())
     if any(v.get("curve") for v in d["views"].values()):  # OpenCascade смята обема на сплайн неточно (до 3%): мрежата
@@ -846,6 +963,26 @@ def build(raw: dict, out: Path, adjusted: list[str] | None = None) -> dict:
               "adjusted": adjusted}  # fmt: skip
     (out / "report.json").write_text(json.dumps(report, ensure_ascii=False), encoding="utf-8")
     return report
+
+
+MOST_FACES = 400_000  # толкова триъгълника стигат и за най-сложния детайл; повече само тежат на телефона
+
+
+def triangulate(shape, size: float) -> tuple[float, float]:
+    """(отклонението в мм, ъгълът) на мрежата: колкото може по-ситна, но не над MOST_FACES (вълнист сплайн на сложен
+    профил даваше 1,6 милиона триъгълника и паметта не стигаше)."""
+    from OCP.BRep import BRep_Tool
+    from OCP.BRepTools import BRepTools
+    from OCP.TopLoc import TopLoc_Location
+
+    for k in (1.0, 2.5, 6.0, 15.0):
+        tol, angle = max(0.005, size / 4000) * k, min(0.08 * k, 0.5)
+        BRepTools.Clean_s(shape.wrapped)
+        shape.mesh(tol, angle)
+        nets = (BRep_Tool.Triangulation_s(face.wrapped, TopLoc_Location()) for face in shape.Faces())
+        if sum(net.NbTriangles() for net in nets if net is not None) <= MOST_FACES:
+            break
+    return tol, angle
 
 
 EDGE_TRIES = (1.0, 0.75, 0.5, 0.25, 0.0)  # заоблянето на ръбовете, ако OpenCascade не може с измереното
@@ -903,7 +1040,7 @@ def failure_text(d: dict, e: Exception) -> str:
 PART_COLORS = ([200, 204, 212, 255], [242, 120, 32, 255], [40, 110, 220, 255])
 
 
-def glb(stl: Path, dest: Path, shape=None):
+def glb(stl: Path, dest: Path, shape=None, fine: tuple[float, float] | None = None):
     """GLB за прегледа в приложението, в мм: всяко тяло (капачка, тяло) в свой цвят, с нормали, при които острите
     ръбове (над 30°) са остри, а заоблените повърхности гладки. Без нормали прегледът сам решаваше как да осветява, а
     с общи нормали през ръбовете (както при сканиране) детайлът изглеждаше размазан и закръглен. Записва и
@@ -922,7 +1059,7 @@ def glb(stl: Path, dest: Path, shape=None):
     else:  # най-голямата част (тялото) е сива, по-малките (капачка) в цвят
         for sol in solids:
             bb = sol.BoundingBox()
-            vs, fs = sol.tessellate(max(0.005, max(bb.xlen, bb.ylen, bb.zlen) / 4000), 0.08)
+            vs, fs = sol.tessellate(*(fine or (max(0.005, max(bb.xlen, bb.ylen, bb.zlen) / 4000), 0.08)))
             parts.append(trimesh.Trimesh(np.array([(v.x, v.y, v.z) for v in vs]), np.array(fs), process=True))
     shown = []
     for m in parts:
