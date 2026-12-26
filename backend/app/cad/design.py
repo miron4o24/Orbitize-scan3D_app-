@@ -300,8 +300,10 @@ def feature_place(d: dict, f: dict) -> dict:
             half = value(d, size) / 2 if size else 0.0
             c = c + half if p["anchor"] == "min" else c - half
         out[key] = c
-    if f.get("polar"):  # встрани от оста на края на цилиндъра: на окръжност с диаметър pcd, под ъгъл a
-        r = value(d, f["polar"]["pcd"]) / 2
+    if f.get("polar"):  # на окръжност около (u, v), под ъгъл a: в края на цилиндъра или наредени в кръг (circle.py)
+        from . import circle
+
+        r = circle.radius(d, f["polar"])
         a = math.radians(float(f["polar"]["a"]))
         out["u"] += r * math.cos(a)
         out["v"] += r * math.sin(a)
@@ -727,7 +729,7 @@ def describe(d: dict) -> list[dict]:
     for f in d["features"]:
         where = f" в {face_name(d, f['face'])}" if f.get("face") and f["t"] != "layer" else ""
         if f.get("polar"):
-            where += " (встрани от оста)"
+            where += " (встрани от оста)" if d["kind"] == "turned" else " (от кръга)"
         through = (f["t"] in ("hole", "rect", "slot") and f.get("depth") is None and not f.get("open")
                    and not f.get("keep"))  # fmt: skip
         out.append({"id": f["id"], "view": f.get("view"), "kind": f["t"],

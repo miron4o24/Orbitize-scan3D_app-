@@ -217,13 +217,16 @@ def clean(raw: dict) -> dict:
                 g["open"] = dict(o)
             if t == "hole" and f.get("thread"):
                 g["thread"] = re.sub(r"[^A-Za-z0-9.,x×/ -]", "", str(f["thread"]))[:12]
-            if f.get("polar") is not None:  # отвор в края на цилиндъра встрани от оста (cylinder.add_end_hole)
+            if f.get("polar") is not None:  # на окръжност: в края на цилиндъра (cylinder.py) или наредени в кръг (circle.py)
                 pol = f["polar"]
-                if not (t == "hole" and raw["kind"] == "turned" and g["axis"] == "x" and isinstance(pol, dict)
-                        and pol.get("pcd") in d["dims"] and isinstance(pol.get("a"), (int, float))
-                        and not isinstance(pol.get("a"), bool) and math.isfinite(pol["a"])):  # fmt: skip
+                real = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)  # noqa: E731
+                if not (t == "hole" and (raw["kind"] != "turned" or g["axis"] == "x") and isinstance(pol, dict)
+                        and pol.get("pcd") in d["dims"] and real(pol.get("a"))
+                        and (pol.get("n") is None or real(pol["n"]) and 3 <= pol["n"] <= 99)):  # fmt: skip
                     raise D.DesignError("Непознато положение на отвор.")
                 g["polar"] = {"pcd": pol["pcd"], "a": round(float(pol["a"]) % 360, 3)}
+                if pol.get("n"):
+                    g["polar"]["n"] = int(pol["n"])
         d["features"].append(g)
     surfaces(d)
     return d
@@ -796,9 +799,10 @@ def pos_expr(f: dict, key: str, lv) -> str:
         return f"({inner} + {off:g})" if off else inner
     p = f[key]
     c = lv(p["lvl"])
-    if f.get("polar"):  # на окръжност около оста (D.feature_place)
-        trig = "cos" if key == "u" else "sin"
-        return f"({c} + {f['polar']['pcd']} / 2 * math.{trig}(math.radians({num(f['polar']['a'])})))"
+    if f.get("polar"):  # на окръжност около (u, v) (D.feature_place); n: мери се между два съседни от толкова отвора
+        trig, n = "cos" if key == "u" else "sin", f["polar"].get("n")
+        half = f"{f['polar']['pcd']} / " + (f"(2 * math.sin(math.pi / {n}))" if n else "2")
+        return f"({c} + {half} * math.{trig}(math.radians({num(f['polar']['a'])})))"
     if f["t"] in ("rect", "slot") and p["anchor"] in ("min", "max"):
         if f["t"] == "rect":
             size = f["w"] if key == "u" else f["h"]

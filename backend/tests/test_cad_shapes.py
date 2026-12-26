@@ -6,6 +6,7 @@ import numpy as np
 from shapely.geometry import Polygon
 
 from app.cad import assemble as A
+from app.cad import design as D
 from app.cad import fit
 from app.cad import photos as P
 
@@ -44,6 +45,26 @@ def test_a_notched_coin_keeps_its_notches_and_is_not_a_circle():
     assert top.get("free") and not top.get("round")
     pts = np.array([[float(a.split("~")[1]) * 22.25, float(b.split("~")[1]) * 22.25] for a, b, _ in top["pts"]])
     assert notch_count(pts) == 7
+
+
+def ring_mm(flat: float = 0.0, noise: float = 0.0, size: float = 80.0) -> np.ndarray:
+    """Кръг с шум като от снимка; flat: колко мм са отрязани от едната му страна."""
+    t = np.linspace(0, 2 * np.pi, 3000, endpoint=False)
+    r = size / 2 + noise * np.sin(17 * t) + noise / 2 * np.sin(101 * t)
+    q = np.c_[r * np.cos(t), r * np.sin(t)]
+    q[:, 0] = np.minimum(q[:, 0], size / 2 - flat)
+    return q - q.min(0)
+
+
+def test_a_true_circle_is_a_circle_and_one_with_a_flat_is_not():
+    size = np.ptp(ring_mm(noise=0.1), axis=0)
+    d = A.assemble({"top": {"outer": ring_mm(noise=0.1), "holes": [], "U": size[0], "V": size[1]}}, *size, 8.0)
+    assert d["views"]["top"].get("round") and D.check(d) is None
+    for flat in (0.5, 1.0, 3.0):
+        q = ring_mm(flat, 0.05)
+        u, v = np.ptp(q, axis=0)
+        d = A.assemble({"top": {"outer": q, "holes": [], "U": u, "V": v}}, u, v, 8.0)
+        assert not d["views"]["top"].get("round")
 
 
 def test_lines_and_arcs_need_straight_sides():

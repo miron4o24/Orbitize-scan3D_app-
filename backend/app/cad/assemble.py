@@ -92,6 +92,7 @@ def assemble(views: dict, L: float, W: float, H: float, flat: bool = False) -> d
         v = views[name]
         a, b = D.VIEW_AXES[name]
         axis = {"top": "z", "side": "y", "end": "x"}[name]
+        circle = fit.whole_round(v["outer"], v["U"], v["V"])  # по самата снимка: изравняването скрива малко плоско място
         v = v | {"outer": trace.even(v["outer"], v["U"], v["V"])}
         for h in v["holes"]:
             add_hole(d, h, axis, name, max(v["U"], v["V"]))
@@ -102,6 +103,9 @@ def assemble(views: dict, L: float, W: float, H: float, flat: bool = False) -> d
             for c in cuts:
                 add_notch(d, c, axis, name)
             v = v | {"outer": outer}
+        if circle:
+            d["views"][name] = {"pts": D.box(a, b), "round": True}
+            continue
         cs = fit.corners(v["outer"], v["U"], v["V"], raw=True)
         if cs is not None:
             cs = fit.same_radii(fit.symmetric_round(cs, v["U"], v["V"]))

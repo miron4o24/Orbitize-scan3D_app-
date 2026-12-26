@@ -16,6 +16,7 @@ from shapely.geometry import LineString, MultiLineString, Polygon
 from shapely.geometry import box as rectangle
 from shapely.ops import unary_union
 
+from . import circle
 from . import design as D
 
 FONTS = ("arial.ttf", "DejaVuSans.ttf", "LiberationSans-Regular.ttf")
@@ -458,6 +459,9 @@ def annotate(sh: Sheet, d: dict, view: str, dim_id: str, text: str, color=ACCENT
     U, V = sh.U, sh.V
     a, b = ("x", "r") if view == "profile" else D.VIEW_AXES[view]
     feature = next((f for f in d["features"] if f["id"] == show.get("feature")), None)
+    if show.get("pcd") and d["kind"] != "turned" and feature is not None and feature.get("polar"):
+        ring_of_holes(sh, d, view, feature, text, color, highlight, width, size)
+        return ""
     up = (0, -(60 + 56 * slot))
     right = (60 + 86 * slot, 0)
     if dim_id in ("L", "W", "H", "D"):
@@ -547,6 +551,22 @@ def annotate(sh: Sheet, d: dict, view: str, dim_id: str, text: str, color=ACCENT
     if feature is not None:  # заобляне или фаска
         label(sh.draw, (sh.im.width / 2, 40), f"{D.label(d, feature)}: {text}", color, size)
     return ""
+
+
+def ring_of_holes(sh: Sheet, d: dict, view: str, f: dict, text: str, color, highlight: bool, width: int, size: int) -> None:
+    """Отворите, наредени в кръг (circle.py): окръжността през центровете им и мярката - през центъра до срещуположния
+    или, при нечетен брой, до съседния."""
+    pol, (cu, cv) = f["polar"], circle.middle(d, f)
+    r, t = circle.radius(d, pol), np.linspace(0, 2 * math.pi, 73)
+    ring = [(cu + r * math.cos(x), cv + r * math.sin(x)) for x in t]
+    for k in range(0, 72, 2):
+        sh.line(ring[k], ring[k + 1], color if highlight else SOFT, 3)
+    if highlight:
+        for g, pts in features_in(d, view):
+            if (g.get("polar") or {}).get("pcd") == pol["pcd"]:
+                sh.poly(pts, fill=(255, 237, 224), outline=color, width=5)
+    p = D.feature_place(d, f)
+    sh.dimension((p["u"], p["v"]), circle.beside(d, f), (0, 0), ("" if pol.get("n") else "Ø ") + text, color, width, size)
 
 
 # --- Дълбочина: разрезът ------------------------------------------------------------------------------------------------

@@ -114,7 +114,7 @@ def line_of(seg: np.ndarray, size: float) -> dict:
     long = float(np.linalg.norm(seg[-1] - seg[0]))
     ax = int(np.argmax(np.abs(way)))
     tilt = math.degrees(math.asin(min(1.0, abs(way[1 - ax]))))
-    along = tilt < SNAP[long > LONG * size]
+    along = tilt < SNAP[int(long > LONG * size)]
     return {"kind": "line", "c": c, "d": np.eye(2)[ax] * np.sign(way[ax]) if along else way, "long": long,
             "axis": ax if along else None}  # fmt: skip
 

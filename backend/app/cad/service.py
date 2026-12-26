@@ -28,6 +28,7 @@ import numpy as np
 from shapely.geometry import Point, Polygon
 
 from . import assemble as AS
+from . import circle
 from . import cylinder as C
 from . import design as D
 from . import fit
@@ -470,6 +471,7 @@ def assemble(job: Path, values: dict, flips: dict | None = None, flat: bool = Fa
                             optional=True, show={"view": "end", "radius": True})  # fmt: skip
             d["views"]["end"] = {"pts": [["y0", "z0", rid], ["yW", "z0", rid], ["yW", "zH", rid], ["y0", "zH", rid]]}
             d["notes"].append("Заоблените страни са оценени по светлината на снимката: за точност снимайте и края.")
+    circle.circles(d)
     d["flips"] = flips
     d["flat"] = flat
     return response(job, d, lay["warnings"] + warnings)

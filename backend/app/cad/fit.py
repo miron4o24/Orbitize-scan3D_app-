@@ -39,6 +39,23 @@ def circle_fit(pts: np.ndarray) -> tuple[float, float, float, float]:
     return float(cx), float(cy), r, rms / r
 
 
+ROUND_OFF = (0.004, 0.008)  # кръгло е очертание, което се отклонява от кръга до толкова (дял от размера): почти навсякъде и най-много
+
+
+def whole_round(outer: np.ndarray, U: float, V: float) -> bool:
+    """Очертанието е кръг (елипса) в размерите на изгледа. Само ако никъде няма плоско място, вдлъбнатина или зъб: монета
+    със седем малки вдлъбнатини (1,6% от нея) не е кръг, а истински кръг от снимка се отклонява с до 0,3%."""
+    q = np.asarray(outer, float)
+    along = np.r_[0.0, np.cumsum(np.hypot(*(np.roll(q, -1, 0) - q).T))]
+    if len(q) < 24 or along[-1] <= 0:
+        return False
+    at = np.linspace(0, along[-1], 720, endpoint=False)
+    u, v = (np.interp(at, along, np.r_[q[:, i], q[:1, i]]) for i in (0, 1))
+    r = np.hypot(2 * u / U - 1, 2 * v / V - 1) / 2  # дял от размера; кутията му стига до най-издадената точка от шума
+    off = np.abs(r - np.median(r))
+    return bool(np.quantile(off, 0.95) <= ROUND_OFF[0] and off.max() <= ROUND_OFF[1] and np.median(r) > 0.5 - ROUND_OFF[1])
+
+
 def ccw(pts: np.ndarray) -> np.ndarray:
     return pts if Polygon(pts).exterior.is_ccw else pts[::-1]
 

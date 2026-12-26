@@ -18,6 +18,7 @@ from pathlib import Path
 
 import numpy as np
 
+from . import circle
 from . import design as D
 from . import lines as LN
 
@@ -166,6 +167,9 @@ def number(d: dict, i: str, sign: str = "") -> str:
     return sign + D.mm(float(dim["v"])) + ("" if dim["src"] in D.KNOWN else "*")
 
 
+ROUND_SAME = 0.3  # мм: двата общи размера на кръгъл детайл, премерени поотделно, се разминават с до толкова
+
+
 def times(n: int) -> str:
     return f"{n}×" if n > 1 else ""
 
@@ -219,6 +223,13 @@ class Items:
                     self.cross(w, *(w.comp(a)[1] * D.value(d, "D") / 2 for a in self.axes_of(w)), D.value(d, "D") / 2)
             return
         flat = self.views.get("top") or self.views["front"]
+        if (d["views"].get("top") or {}).get("round") and abs(D.value(d, "L") - D.value(d, "W")) <= ROUND_SAME:
+            self.total(self.views["front"], "x", "L", "Ø")  # кръгъл отгоре: един диаметър, а не дължина и ширина
+            self.total(self.views["front"], "z", "H", "")
+            self.done.add("W")
+            cu, cv = (flat.comp(a)[1] * D.total(d, a) / 2 for a in self.axes_of(flat))
+            self.cross(flat, cu, cv, D.value(d, "L") / 2)
+            return
         self.total(flat, "x", "L", "")
         self.total(flat, "y", "W", "")
         self.total(self.views["front"], "z", "H", "")
@@ -296,6 +307,8 @@ class Items:
         a, _ = D.plane_axes(f["axis"])
         for key, axis in zip(("u", "v"), D.plane_axes(f["axis"])):
             lvl = f[key]["lvl"]
+            if f.get("polar") and d["kind"] != "turned":
+                break  # мястото му е по окръжността (flush), а центърът ѝ е на друг елемент
             along = v.comp(axis)[0]
             mid, half = (cv, hv) if along == "u" else (cu, hu)
             if lvl in d["levels"]:
@@ -529,16 +542,17 @@ class Items:
         for (name, text), (groups, ids) in self.depths.items():
             self.views[name].leaders.append(Leader([t for g in groups[:12] for t in g], times(len(groups)) + text, tuple(ids)))
             self.done |= ids
-        for f in self.feats:  # окръжността, по която са отворите в края на цилиндъра
+        for f in self.feats:  # окръжността, по която са отворите
             if f.get("polar") and f["polar"]["pcd"] not in self.done:
                 v = self.view_of(f)
                 if v is None:
                     continue
-                r, i = D.value(d, f["polar"]["pcd"]) / 2, f["polar"]["pcd"]
-                cu, cv = (v.comp(a)[1] * D.value(d, "D") / 2 for a in self.axes_of(v))
+                r, i = circle.radius(d, f["polar"]), f["polar"]["pcd"]
+                cu, cv, *_ = self.box_of(v, {k: x for k, x in f.items() if k != "polar"})
+                text = f"Ø{D.mm(2 * r)}" + ("" if d["dims"][i]["src"] in D.KNOWN else "*")  # мерено е може би между два съседни
                 v.lines.setdefault("axis", []).append(("circle", (cu, cv), r))
                 v.leaders.append(Leader([(cu + r * math.cos(math.radians(a)), cv + r * math.sin(math.radians(a)), a, "arrow")
-                                         for a in range(5, 361, 15)], number(d, i, "Ø"), (i,)))  # fmt: skip
+                                         for a in range(5, 361, 15)], text, (i,)))  # fmt: skip
                 self.done.add(i)
 
     def edges(self):
