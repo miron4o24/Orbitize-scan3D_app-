@@ -22,6 +22,7 @@ ACROSS = 15  # толкова са точките
 BEHIND = 0.06  # толкова навътре (дял от размера) се гледа докъде стига стената на всяка височина
 CAMERA = 190  # клетки по най-големия размер, докато се намества камерата
 CELLS = 380  # и при сравняването
+SHADE = (0.25, 0.12)  # тъмното до стената на канал, което на снимката минава за детайл: дял от ширината му, от височината
 
 
 def slabs(occ: np.ndarray, T: float) -> list[tuple[np.ndarray, float, float]]:
@@ -64,6 +65,30 @@ def looks(parts: list, size: tuple, eye: tuple, grid: tuple) -> tuple[np.ndarray
 def between(mask: np.ndarray) -> np.ndarray:
     """Клетките, от двете страни на които по първата ос има от маската."""
     return np.logical_or.accumulate(mask, 0) & np.logical_or.accumulate(mask[::-1], 0)[::-1]
+
+
+def fill(ring, nu: int, nv: int) -> np.ndarray:
+    """Клетките [nu, nv], чиято среда е в многоъгълника ring (в клетки). PIL оцветява и допрените: всяка форма излизаше
+    с до клетка по-широка."""
+    p, v = np.asarray(ring, float), np.arange(nv) + 0.5
+    q = np.roll(p, -1, 0)
+    e, j = np.nonzero((p[:, 1, None] <= v) != (q[:, 1, None] <= v))
+    u = p[e, 0] + (v[j] - p[e, 1]) / (q[e, 1] - p[e, 1]) * (q[e, 0] - p[e, 0])
+    turns = np.zeros((nu + 1, nv), int)
+    np.add.at(turns, (np.clip(np.ceil(u - 0.5), 0, nu).astype(int), j), 1)
+    return np.cumsum(turns, 0)[:nu] % 2 == 1
+
+
+def shaded(made: np.ndarray, most: float) -> np.ndarray:
+    """Клетките на каналите покрай стените им (до most клетки): дъното там е в сянка и на снимката често изглежда част от
+    детайла."""
+    out = np.zeros(made.shape, bool)
+    for m, o in ((made, out), (made.T, out.T)):
+        gap, n, i = between(m) & ~m, len(m), np.arange(len(m))[:, None]
+        a = i - np.maximum.accumulate(np.where(gap, -1, i), 0)  # колко е до стената от едната страна и от другата
+        b = np.minimum.accumulate(np.where(gap, n, i)[::-1], 0)[::-1] - i
+        o |= gap & (np.minimum(a, b) <= np.minimum(SHADE[0] * (a + b - 1), most))
+    return out
 
 
 def signed(mask: np.ndarray) -> np.ndarray:
@@ -218,28 +243,25 @@ class Sight:
 
     def seen(self, cells: int = CELLS) -> np.ndarray:
         """Силуетът на самата снимка върху равнината на масата."""
-        from PIL import Image, ImageDraw
-
         grid = self.grid(cells)
-        ring = (self.ring(self.p, self.rays) - grid[:2]) / grid[2] - 0.5
-        im = Image.new("1", (grid[3], grid[4]))
-        ImageDraw.Draw(im).polygon([tuple(q) for q in ring], fill=1)
-        return np.asarray(im).T
+        return fill((self.ring(self.p, self.rays) - grid[:2]) / grid[2], grid[3], grid[4])
 
     def made(self, occ: np.ndarray, cells: int = CELLS, within: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
         """Силуетът, който трябва да се вижда при форма occ (looks)."""
         return looks(self.parts(occ, within), self.size, tuple(self.p[:3]), self.grid(cells))
 
-    def wrong(self, occ: np.ndarray, within: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
-        """(в повече, липсващо) върху равнината на масата: силуетът на occ спрямо очертанието на снимката."""
+    def wrong(self, occ: np.ndarray, within: np.ndarray | None = None, shade: bool = False) -> tuple[np.ndarray, np.ndarray]:
+        """(в повече, липсващо) върху равнината на масата: силуетът на occ спрямо очертанието на снимката. shade: сянката
+        в каналите не е липсващо."""
         seen, (made, wall) = self.seen(), self.made(occ, within=within)
-        return made & ~seen & ~wall, seen & ~made
+        less = seen & ~made
+        return made & ~seen & ~wall, less & ~shaded(made, SHADE[1] * self.size[2] / self.big * CELLS) if shade else less
 
     def miss(self, occ: np.ndarray, within: np.ndarray | None = None) -> float:
         """Колко средно е разстоянието между двата силуета (дял от размера), с камерата, при която е най-малко."""
         p = self.p.copy()
         self.fit(occ, 0, within)
-        more, less = self.wrong(occ, within)
+        more, less = self.wrong(occ, within, shade=True)
         self.p = p
         seen = self.seen()
         edge = seen & ~ndimage.binary_erosion(seen)

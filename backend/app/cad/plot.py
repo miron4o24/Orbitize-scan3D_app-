@@ -5,8 +5,10 @@ import datetime
 from pathlib import Path
 
 import numpy as np
+from shapely.geometry import Polygon
 
 from . import lines as LN
+from . import section as SE
 from . import sheet as S
 
 # Линиите по БДС EN ISO 128: (дебелина в мм, прекъсване в мм, цвят, номер на цвета и слой в DXF).
@@ -17,9 +19,13 @@ STYLE = {
     "dim": (0.18, None, "#1d4ed8", 5, "RAZMERI"),
     "thin": (0.18, None, "#15171c", 7, "TYNKI"),
     "soft": (0.13, None, "#7c8494", 8, "PREHODI"),
+    "hatch": (0.13, None, "#3d4452", 8, "SHTRIHOVKA"),
+    "plane": (0.25, (8.0, 1.5, 0.8, 1.5), "#15171c", 7, "RAZREZ"),  # равнината на разреза и дебелите ѝ краища
+    "mark": (0.8, None, "#15171c", 7, "RAZREZ_KRAI"),
     "frame": (0.7, None, "#15171c", 7, "RAMKA"),
     "text": (0.18, None, "#15171c", 7, "NADPISI"),
 }
+ANSI31 = 3.175  # мм между линиите на шарката в CAD програмите при мащаб 1
 PT = 72 / 25.4
 DPI = 200
 
@@ -46,6 +52,8 @@ def figure(page: S.Page):
         for op in ops:
             if op[1] == name and op[0] in ("line", "poly", "circle", "arc"):
                 rows.append(np.asarray(op[2]) if op[0] == "poly" else LN.points((op[0], *op[2:])))
+            if op[1] == name and op[0] == "hatch":
+                rows += [np.asarray(q) for q in SE.hatching(Polygon(op[2][0], op[2][1:]), op[3])]
         order = {"seen": 5, "frame": 6, "dim": 4}.get(name, 3)
         if rows:
             style = "solid" if dash is None else (0, tuple(x * PT for x in dash))
@@ -141,6 +149,11 @@ def dxf(page: S.Page, path: Path) -> None:
         elif kind == "fill":
             hatch = msp.add_hatch(color=STYLE[name][3], dxfattribs=attribs)
             hatch.paths.add_polyline_path([at(p) for p in op[2]], is_closed=True)
+        elif kind == "hatch":  # истинска щриховка: в CAD програмата се променя като такава
+            hatch = msp.add_hatch(color=STYLE[name][3], dxfattribs=attribs)
+            hatch.set_pattern_fill("ANSI31", scale=op[3] * k / ANSI31)
+            for i, ring in enumerate(op[2]):
+                hatch.paths.add_polyline_path([at(p) for p in ring], is_closed=True, flags=1 if i == 0 else 16)
         elif kind == "text":
             from ezdxf.enums import TextEntityAlignment as A
 

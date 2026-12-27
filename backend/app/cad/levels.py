@@ -26,12 +26,13 @@ import threading
 import warnings
 from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 from PIL import Image, ImageDraw
 from scipy import ndimage
 from shapely import affinity, contains_xy
-from shapely.geometry import Point, Polygon, box as shp_box
+from shapely.geometry import LineString, Point, Polygon, box as shp_box
 from shapely.ops import unary_union
 
 from .. import guard
@@ -1027,12 +1028,10 @@ class Model:
         a, b = D.plane_axes(axis)
         s = fine or 3
         ka, kb = s * self.n[a] / self.size[a], s * self.n[b] / self.size[b]
-        im = Image.new("L", (self.n[a] * s, self.n[b] * s), 0)
-        draw = ImageDraw.Draw(im)
+        big = np.zeros((self.n[a] * s, self.n[b] * s), bool)
         for p in polys:
-            draw.polygon([(u * ka, v * kb) for u, v in p], fill=1)
-        big = np.asarray(im, np.float32).T
-        return big > 0 if fine else big.reshape(self.n[a], 3, self.n[b], 3).mean((1, 3)) >= 0.5
+            big |= proof.fill(np.asarray(p, float)[:, :2] * (ka, kb), *big.shape)
+        return big if fine else big.reshape(self.n[a], 3, self.n[b], 3).mean((1, 3)) >= 0.5
 
     def view(self, axis: str) -> np.ndarray:
         return np.moveaxis(self.occ, "xyz".index(axis), 2)
@@ -2654,7 +2653,7 @@ class Reader:
     def exact(self) -> None:
         """Размерите и местата на джобовете, отворите и издатините - по самия им ръб на снимката: по картата са с
         точност до кубче, а ръбът се вижда до част от пиксела."""
-        d, model, done, redrawn = self.d, self.model, {}, []
+        d, done = self.d, {}
         fs = [f for f in self.new if f["t"] in ("hole", "rect", "slot") and f.get("face") in D.FACES and not f.get("polar")]
         seen = {face: self.on_photo(face) for face in {f["face"] for f in fs}}
         for f in sorted(fs, key=lambda f: bool(f.get("depth"))):  # на една ос: мястото е по ръба на външния, той е последен
@@ -2667,8 +2666,7 @@ class Reader:
             if share < ON_RIM or np.abs(a - b).max() > max(RIM_MOVED * max(m["U"], m["V"]), 1.0):
                 continue
             self.sized(f, b, done, share)
-            redrawn.append((f, poly))
-        self.redraw(redrawn)
+        self.redraw()
 
     def sized(self, f: dict, b: np.ndarray, done: dict[str, list], share: float = 1.0) -> None:
         """Размерите и мястото на елемента стават по рамката b (u0, v0, u1, v1), от която личи толкова (share). done: досега
@@ -2690,28 +2688,28 @@ class Reader:
             v = c if spec["from"] == "start" else D.total(d, spec["axis"]) - c
             d["dims"][spec["dim"]]["v"] = d["dims"][spec["dim"]]["est"] = round(max(float(v), 0.0), 2)
 
-    def redraw(self, redrawn: list[tuple[dict, Polygon]]) -> None:
-        """Формата с кубчета по новите очертания на елементите: [(елементът, очертанието му досега)]."""
-        d, model = self.d, self.model
-        for f, was in redrawn:
-            now = feature_polygon(d, f)
+    def redraw(self) -> None:
+        """Формата с кубчета по сегашните очертания на елементите. Първо те са от картата, а после центърът им отива на
+        средата на детайла, размерите стават по ръба на снимката и като на близнаците им."""
+        model, by, cells = self.model, {f["id"]: f for f in self.new}, {}
+
+        def own(f: dict) -> np.ndarray | None:
+            if f["id"] not in cells:
+                q = feature_polygon(self.d, f)
+                cells[f["id"]] = None if q is None else model.raster(f["axis"], [q.exterior.coords])
+            return cells[f["id"]]
+
+        for k, (what, a) in enumerate(model.steps):
+            f = by.get(model.whose[k]) if what == "cut" else None
+            now = None if f is None or a[0] != f["axis"] else np.ones(a[2].shape, bool) if f["t"] == "layer" else own(f)
             if now is None:
                 continue
-            old, new = (model.raster(f["axis"], [p.exterior.coords]) for p in (was, now))
-            holders = {g["id"]: g for g in self.new if f["id"] in (g.get("islands") or [])}
-            for k, (what, a) in enumerate(model.steps):
-                if what != "cut" or a[0] != f["axis"]:
-                    continue
-                if model.whose[k] == f["id"]:
-                    if old.any() and (old & a[2]).sum() > 0.5 * old.sum() and (a[2] & ~old).sum() < 0.1 * old.sum():
-                        model.steps[k] = (what, (*a[:2], new & ~(old & ~a[2]), a[3]))  # островите в джоба остават
-                elif model.whose[k] in holders and f.get("keep"):  # около издатината се реже до новия ѝ край
-                    g = holders[model.whose[k]]
-                    poly = None if g["t"] == "layer" else feature_polygon(d, g)
-                    inside = np.ones(old.shape, bool) if poly is None else model.raster(f["axis"], [poly.exterior.coords])
-                    model.steps[k] = (what, (*a[:2], (a[2] | (old & inside)) & ~new, a[3]))
-        if redrawn:
-            model.rebuilt(model.without)
+            for i in f.get("islands") or []:  # около издатината се реже до сегашния ѝ край
+                isle = own(by[i]) if i in by else None
+                now = now if isle is None else now & ~isle
+            if (now & a[2]).sum() > REDRAWN * (now | a[2]).sum():
+                model.steps[k] = (what, (*a[:2], now, a[3]))
+        model.rebuilt(model.without)
 
     def lined(self, kept: dict[str, int]) -> bool:
         """Стените на очертанията, дъната на стъпалата и върховете на издатините - по ръбовете им на снимките, които ги
@@ -2787,15 +2785,16 @@ class Reader:
         moves = {key: go for key, rows in found.items() for go in [PL.together(rows, own[key])] if go is not None and abs(go) > 0.03}
         sides = {key: moves.pop(key) for key in list(moves) if isinstance(key, tuple) and isinstance(key[1], int)}
         self.moved = {str(k): (round(v, 2), len(found[k])) for k, v in (moves | sides).items()}
-        done, redrawn = {}, []
+        done, redrawn = {}, False
         for f, poly in frames.values():
             b = np.array(poly.bounds) + [sides.get((f["id"], i), 0.0) for i in range(4)]
             if any((f["id"], i) in sides for i in range(4)) and min(b[2:] - b[:2]) > 0.5:
                 self.sized(f, b, done)
-                redrawn.append((f, poly))
-        self.redraw(redrawn)
+                redrawn = True
+        if redrawn:
+            self.redraw()
         if not moves:
-            return bool(redrawn)
+            return redrawn
         was = {view: copy.deepcopy(spec) for view, spec in d["views"].items()}
         before = {i: D.value(d, i) for i in moves if not isinstance(i, tuple)}
         for key, go in moves.items():
@@ -2946,9 +2945,58 @@ class Reader:
             by = np.array([s.walls(self.model.occ, on, list(lines.values())) for s in sights])
             seen = ~np.isnan(by)
             by = np.where(seen, by, 0).sum(0) / np.maximum(seen.sum(0), 1)
-            cs = trace.shifted(cs, {k: float(go) for k, go, ok in zip(lines, by, seen.any(0)) if ok}, U, V)
+            moves = {k: float(go) for k, go, ok in zip(lines, by, seen.any(0)) if ok}
+            cs = trace.shifted(cs, moves | self.rims(axis, cs, lines, on, sights), U, V)
         on = mask(cs)
         return PLAIN * trace.count(cs) + float(np.mean([s.miss(self.model.occ, on) for s in sights])), cs
+
+    def rims(self, axis: str, cs: list, lines: dict, on: np.ndarray, sights: list) -> dict[int, float]:
+        """Стените на каналите (срещу тях има друга стена) по горния им ръб на снимките: {стена: с колко мм е по-навън}.
+        Дъното на тесен канал е в сянка, която очертанието взима за детайл: там каналът излиза по-тесен."""
+        model, (a, b) = self.model, D.plane_axes(axis)
+        ring, far, walls = Polygon(trace.ring(cs)).buffer(0), 2 * max(model.size.values()), {}
+        for k, (p, q, n, frame) in lines.items():
+            i, mid = int(np.argmax(np.abs(n))), (p + q) / 2
+            if not frame and abs(n[i]) > 0.999 and ring.intersects(LineString([mid + 1e-3 * far * n, mid + far * n])):
+                walls[k] = (i, p, q, float(np.sign(n[i])))
+        photos = [(s, self.maps[s.name], self.photo(self.maps[s.name])) for s in sights if s.name in self.sure] if walls else []
+        if not any(e is not None for *_, e in photos):
+            return {}
+        fine = on.reshape(model.n[a], -1, model.n[b], on.shape[1] // model.n[b]).mean((1, 3)) >= 0.5
+        shape = SimpleNamespace(occ=model.occ & np.expand_dims(fine, "xyz".index(axis)), h=model.h, size=model.size)
+        looks, out = [PL.Lines(shape, m, e, s) for s, m, e in photos if e is not None], {}
+        for k, (i, p, q, way) in walls.items():
+            lo, hi = sorted((p[1 - i], q[1 - i]))
+            found = [r for x in looks if (r := x.find("xyz".index((a, b)[i]), p[i], 0.0, lo, hi, -int(way))) is not None]
+            go = PL.together(found, RIM_OFF[0] + RIM_OFF[1] * model.size[axis])
+            if go is not None:
+                out[k] = way * go
+        return out
+
+    def sharp(self, axis: str, cs: list, sights: list) -> list:
+        """Очертанието cs без заоблянията, които са сянката във вътрешен ъгъл: там двете стени имат ръб на снимката чак до
+        върха му, а при истинско заобляне в него е самият детайл."""
+        q, h, out = np.array([c[:2] for c in cs], float), self.model.h, list(cs)
+        turn = np.sign((q[:, 0] * np.roll(q[:, 1], -1) - np.roll(q[:, 0], -1) * q[:, 1]).sum())
+        photos = [(s, e, self.model.near(axis, s.sign)) for s in sights if (e := self.photo(self.maps[s.name])) is not None]
+        for k, (u, v, r, tag) in enumerate(cs):
+            a, b = WA.unit(q[k - 1] - q[k]), WA.unit(q[(k + 1) % len(q)] - q[k])
+            if r <= 0 or tag or turn * (a[0] * b[1] - a[1] * b[0]) <= 0:  # остър или външен
+                continue
+            for s, e, near in photos:
+                clear = []
+                for along, across in ((a, b), (b, a)):
+                    at = q[k] + np.linspace(*INNER, 14)[:, None] * r * along
+                    cell = np.clip(((at - 2 * h * across) / s.size[:2] * near.shape).astype(int), 0, np.array(near.shape) - 1)
+                    high = near[cell[:, 0], cell[:, 1]]
+                    spot = s.pixels(np.c_[at, high])[0]
+                    way = WA.unit(s.pixels(np.c_[at + 0.2 * along, high])[0] - spot)
+                    beside = np.stack([-way[:, 1], way[:, 0]], 1)[:, None] * (np.arange(-3, 4) * 0.7 / e.k)[None, :, None]
+                    clear.append((WA.edge(e, spot[:, None] + beside, np.repeat(way[:, None], 7, 1)) > e.least).any(1).mean())
+                if min(clear) >= CORNER:
+                    out[k] = (u, v, 0.0, tag)
+                    break
+        return out
 
     def flats(self, sights: list, U: float, V: float) -> list[np.ndarray]:
         """Очертанията на снимките без перспектива, върнати на място с височините от формата досега (proof.flat): те са
@@ -2978,7 +3026,7 @@ class Reader:
         if sights and len(ways) > 1:
             less = [[(c["u0"], c["v0"]), (c["u1"], c["v0"]), (c["u1"], c["v1"]), (c["u0"], c["v1"])] for c in cuts]
             judged = [self.judged("z", cs, sights, less) for cs in ways]
-            cs = min(judged, key=lambda j: j[0])[1]
+            cs = self.sharp("z", min(judged, key=lambda j: j[0])[1], sights)
             self.drawn("top", cs, v["U"], v["V"])
             mask = self.model.raster("z", [trace.ring(cs)])
             self.model.steps[0] = ("keep", ("z", mask & ~self.model.raster("z", less) if less else mask))
@@ -3038,7 +3086,7 @@ class Reader:
             one, some = self.judged(axis, trace.round_box(whole, U, V, only(less)), sights)
             if one < c:
                 c, cs, cuts = one, some, less
-        return cs if cuts else None
+        return self.sharp(axis, cs, sights) if cuts else None
 
     def fit_cost(self, t: dict, near: np.ndarray) -> float:
         on = t["M"] | (near > 0)
@@ -3224,6 +3272,10 @@ ALIKE = 0.004  # две очертания, средно на до толков�
 AWAY = 2500  # а нататък всеки 0,1% е колкото две прави и половина (по 42 изгледа с известна форма)
 
 
+INNER = (0.1, 0.55)  # тук (дял от радиуса) по стените до вътрешен ъгъл истинското заобляне вече е встрани от тях
+CORNER = 0.6  # и ъгълът е остър, ако толкова от точките там са ръб
+REDRAWN = 0.3  # кубчетата на елемента се рисуват наново, ако съвпадат с досегашните поне толкова (иначе са нарочно други)
+RIM_OFF = (0.3, 0.03)  # с толкова греши стена на канал, премерена по очертанието: мм; дял от дълбочината му
 PLAIN = 1e-4  # още един ъгъл на очертанието трябва да приближи силуета до снимките средно с толкова (дял от размера)
 ROUGHER = (1.0, 1.5, 2.2, 3.2)  # очертанието се опростява, все едно шумът му е толкова пъти по-голям
 FEWER = (1.0, 2.2)

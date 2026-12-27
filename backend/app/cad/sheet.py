@@ -1,14 +1,15 @@
 """Техническият чертеж на построения детайл по правилата на техническото чертане (БДС EN ISO 128 за линиите, 129-1 за
 размерите, 5455 за мащабите, 5456-2 за изгледите по европейския метод, 7200 за основния надпис): лист A3 с изгледите в
-проекционна връзка и в стандартен мащаб, скритите линии с прекъсната линия, осите, изометрия и всеки размер от
-описанието точно веднъж (A2 или A1, ако са твърде много). Размер, който не е измерен, а оценен от снимките, е със
-звездичка.
+проекционна връзка и в стандартен мащаб, скритите линии с прекъсната линия или разрез (section.py), осите, изометрия и
+всеки размер от описанието точно веднъж (A2 или A1, ако са твърде много). Размер, който не е измерен, а оценен от
+снимките, е със звездичка.
 
 Линиите са от самото тяло (lines.py), размерите - от описанието (design.py). Редът: views -> items (кой размер в кой
 изглед) -> page (най-едрият мащаб, при който всичко се събира) -> ops (линии, дъги и надписи в мм на листа), а plot.py
 ги записва като PDF, PNG и DXF. В отделен процес (service.sheet): python -m app.cad.sheet <папката на детайла>."""
 
 import json
+import logging
 import math
 import sys
 import time
@@ -17,11 +18,16 @@ from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
+from shapely.geometry import Polygon
 
 from . import circle
 from . import design as D
 from . import lines as LN
+from . import section as SE
 
+log = logging.getLogger(__name__)
+
+CUTS = 4  # толкова разреза се пробват
 SCALES = (10.0, 5.0, 2.0, 1.0, 0.5, 0.2, 0.1, 0.05, 0.02)  # БДС EN ISO 5455
 GRID = {"right": (0, 1), "front": (1, 1), "top": (1, 2), "bottom": (1, 0), "left": (2, 1), "back": (3, 1)}  # колона, ред
 CAPTION = {"front": "отпред", "top": "отгоре", "left": "отляво", "right": "отдясно", "bottom": "отдолу", "back": "отзад"}
@@ -121,6 +127,7 @@ class View:
     axes: list = field(default_factory=list)  # осите: ((u, v), (u, v)) от край до край на елемента
     at: tuple = (0.0, 0.0)  # нулата на изгледа на листа
     s: float = 1.0
+    cut: SE.Cut | None = None  # изгледът е разрез
 
     def __post_init__(self):
         self.up = LN.up(self.normal, self.right)
@@ -386,8 +393,8 @@ class Items:
         ends = (T - deep, T - top) if f.get("side", "+") == "+" else (top, deep)
         for v in self.views.values():
             c = v.comp(f["axis"])
-            if c is None:
-                continue
+            if c is None or v.cut and abs(at[v.cut.axis] - v.cut.at) > SE.CENTRED * D.total(d, v.cut.axis):
+                continue  # в разрез само срязаният отвор е с ос: другите не се виждат
             other = next(a for a in self.axes_of(v) if a != f["axis"])
             x = v.comp(other)[1] * at[other]
             lo, hi = sorted(c[1] * e for e in ends)
@@ -930,11 +937,27 @@ def wrap(notes: list[str], h: float, room: float) -> list[str]:
     return out
 
 
+def placed(d: dict, shape, way: dict, names: list[str]) -> tuple[dict[str, View], Items]:
+    """Изгледите с размерите им. Един става разрез, ако показва повече и нито един размер не остава без линията си."""
+    lines = {n: LN.project(shape, *way[n]) for n in names}
+    for cut in SE.ranked(d, {n: way[n] for n in names})[:CUTS]:
+        try:
+            views = {n: View(n, *way[n], dict(lines[n])) for n in names}
+            views[cut.view] = View(cut.view, *way[cut.view], SE.lines(shape, *way[cut.view], cut), cut=cut)
+            items = Items(d, views)
+            if SE.honest(views[cut.view]):
+                return views, items
+        except Exception:  # OpenCascade не успя да среже тялото: следващият разрез или обикновени изгледи
+            log.exception("разрезът не стана: %s", cut)
+    views = {n: View(n, *way[n], dict(lines[n])) for n in names}
+    return views, Items(d, views)
+
+
 def compose(d: dict, shape, title: str = "Детайл", sub: str = "", date: str = "") -> Page:
     """Листът за построеното тяло `shape` (в осите на описанието) по описанието d."""
     way = directions(d)
-    views = {n: View(n, *way[n], LN.project(shape, *way[n])) for n in wanted(d)}
-    items = Items(d, views)
+    views, items = placed(d, shape, way, wanted(d))
+    cut = next((v.cut for v in views.values() if v.cut), None)
     iso = LN.project(shape, *(LN.UPRIGHT_ISO if d.get("upright") else LN.ISO))
     ib = LN.bounds(iso["seen"])
     size = (ib[2] - ib[0], ib[3] - ib[1])
@@ -960,10 +983,21 @@ def compose(d: dict, shape, title: str = "Детайл", sub: str = "", date: st
         drawn = [(p[0], layer, *p[1:]) for layer in ("hidden", "seen", "axis")
                  for p in (moved(p, v.at, s) for p in v.lines.get(layer, []))]  # fmt: skip
         drawn += axis_ops(v)
+        areas = [Polygon([v.px(*p) for p in a.exterior.coords], [[v.px(*p) for p in r.coords] for r in a.interiors])
+                 for a in v.lines.get("cut", [])]  # fmt: skip
+        step = SE.spacing(areas)
+        for a in areas:
+            ops.append(("hatch", "hatch", [list(r.coords) for r in (a.exterior, *a.interiors)], step))
+            busy.lines([("line", "hatch", *q) for q in SE.hatching(a, step)])
+        if cut and n == SE.marked_on({k: way[k] for k in views}, cut):
+            mark, boxes = SE.marks(v, cut, 3.5)
+            drawn += mark
+            for b in boxes:
+                busy.box(b)
         ops += drawn
         busy.lines(drawn)
         cell = got["cells"][n]
-        text = "Изглед " + CAPTION[n]
+        text = f"Разрез {SE.LETTER}–{SE.LETTER}" if v.cut else "Изглед " + CAPTION[n]
         box = (cell[0] + 1, cell[3] - 4, cell[0] + 1 + width(text, 2.0), cell[3] - 1)
         ops.append(("text", "soft", (cell[0] + 1, cell[3] - 3.6), text, 2.0, "left", 0, box))
         busy.box(box)

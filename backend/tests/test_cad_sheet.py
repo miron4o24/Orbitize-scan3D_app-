@@ -156,6 +156,72 @@ def test_pdf_png_and_dxf_open(sheet):
     assert {100.0, 70.0, 25.0, 8.0, 6.0} <= sizes
 
 
+def test_the_drawing_has_a_hatched_section_through_the_middle(sheet):
+    """Изгледът отпред е разрез през втулката и глухия отвор в нея: срязаното е точно колкото в описанието, прекъснати
+    линии няма, а отгоре е означено къде минава равнината."""
+    from shapely.geometry import Polygon
+
+    page, d, out = sheet
+    texts = [t for t, _ in page.texts]
+    assert "Разрез А–А" in texts and "Изглед отпред" not in texts and "Изглед отгоре" in texts
+    cut = [Polygon(op[2][0], op[2][1:]) for op in page.ops if op[0] == "hatch"]
+    assert sum(p.area for p in cut) / page.scale**2 == pytest.approx(R.section(d, "y", W / 2).area, rel=5e-3)
+    assert sum(op[1] == "mark" for op in page.ops) == 2 and sum(op[0] == "text" and op[3] == "А" for op in page.ops) == 2
+    import ezdxf
+
+    assert len(ezdxf.readfile(out / "drawing.dxf").modelspace().query('HATCH[layer=="SHTRIHOVKA"]')) == len(cut)
+
+
+def test_where_the_section_goes():
+    from app.cad import section as SE
+    from app.cad import sheet as S
+
+    d = flanged()
+    ways = {n: S.directions(d)[n] for n in ("front", "top", "left")}
+    best = SE.ranked(d, ways)[0]
+    assert best == SE.Cut("front", "y", W / 2, 1)  # главният отвор, а не дупките за винтове
+    assert SE.marked_on(ways, best) == "top"
+    holes = [f for f in d["features"] if f["t"] == "hole" and not f.get("keep")]
+    solid = d | {"features": [f for f in d["features"] if not any(f is h for h in holes)]}
+    assert SE.ranked(solid, ways) == []  # няма нищо скрито: обикновени изгледи
+    # Глух отвор на предната стена се вижда само отпред: разрез става другият изглед.
+    face = holes[1] | {"id": "hole99", "axis": "y", "side": "-", "face": "front", "view": "side", "v": {"lvl": "zc", "anchor": "center"}}
+    assert {c.view for c in SE.ranked(d | {"features": [*d["features"], face]}, ways)} == {"left"}
+
+
+def test_a_size_never_points_at_something_the_section_took_away():
+    """Шийка отляво и отвор отгоре вдясно: разрезът отляво би махнал шийката, чийто диаметър се пише точно там."""
+    import cadquery as cq
+
+    from app.cad import section as SE
+    from app.cad import sheet as S
+
+    d = flanged()
+    body = cq.Workplane("XY").box(60, 40, 30, centered=False).cut(cq.Workplane("XY").center(40, 20).circle(8).extrude(30))
+    ways = S.directions(d)
+    neck = body.union(cq.Workplane("YZ", origin=(-20, 20, 15)).circle(9).extrude(20))
+    for solid, axis, cut, fine in ((neck, "x", SE.Cut("left", "x", 40.0, 1), False), (neck, "x", SE.Cut("left", "x", -10.0, 1), True),
+                                   (body, "y", SE.Cut("front", "y", 20.0, 1), True)):  # fmt: skip
+        v = S.View(cut.view, *ways[cut.view], SE.lines(solid.val(), *ways[cut.view], cut), cut=cut)
+        side = v.comp("y" if axis == "x" else "x")[1]
+        if axis == "x":
+            v.leaders.append(S.Leader([(side * 20 + 9, 15.0, 0, "arrow")], "Ø18"))
+        else:
+            v.linear.append(S.Linear("u", [S.Span(32.0, 48.0, [0], [0])], "16"))
+        assert SE.honest(v) is fine, cut
+
+
+def test_the_hatching_stays_inside():
+    from shapely.geometry import LineString, box
+
+    from app.cad import section as SE
+
+    area = box(0, 0, 40, 20).difference(box(10, 5, 20, 20))
+    rows = [LineString(q) for q in SE.hatching(area, 2.0)]
+    assert all(area.buffer(1e-6).contains(q) for q in rows)
+    assert sum(q.length for q in rows) == pytest.approx(area.area / 2.0, rel=0.03)  # през 2 мм
+
+
 def test_crowded_hidden_lines_are_thinned():
     from app.cad import lines as LN
 

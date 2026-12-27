@@ -163,9 +163,9 @@ def groups(r) -> list[list[dict]]:
     return out
 
 
-def clearer(r, fs: list[dict]) -> list[tuple]:
+def clearer(r, fs: list[dict]) -> bool:
     """Близнак, чийто ръб не личи там, където е прочетен (стената на отвора е с цвета на детайла), взема размерите на
-    най-ясния и мястото, на което личат. Връща [(елементът, очертанието му досега)] на преместените."""
+    най-ясния и мястото, на което личат. True: някой се е преместил."""
     from shapely import affinity
 
     from . import levels as LV
@@ -173,8 +173,8 @@ def clearer(r, fs: list[dict]) -> list[tuple]:
     m = next((m for m in r.maps.values() if m["face"] == fs[0]["face"]), None)
     polys = [LV.feature_polygon(r.d, f) for f in fs]
     if m is None or fs[0].get("keep") or any(f.get("shape") for f in fs) or any(p is None for p in polys):
-        return []
-    seen, out = [r.rim_seen(m, p) for p in polys], []
+        return False
+    seen, moved = [r.rim_seen(m, p) for p in polys], False
     best = polys[int(np.argmax(seen))]
     a, b = best.bounds[2] - best.bounds[0], best.bounds[3] - best.bounds[1]
     size = {"t": "rect", "w": a, "h": b, "r": 0.499 * min(a, b) if fs[0]["t"] == "slot" else D.value(r.d, fs[0]["r"]) if fs[0].get("r") else 0.0}
@@ -186,25 +186,24 @@ def clearer(r, fs: list[dict]) -> list[tuple]:
         s = r.square_at(m, there.union(poly).envelope, size)
         if s is not None:
             r.sized(f, np.array([s["u"] - a / 2, s["v"] - b / 2, s["u"] + a / 2, s["v"] + b / 2]), {})
-            out.append((f, poly))
-    return out
+            moved = True
+    return moved
 
 
 def equal(r) -> bool:
     """Размерите на близнаците стават общи. True: нещо се е променило."""
     from . import levels as LV
 
-    d, changed = r.d, []
+    d, changed = r.d, False
     for fs in groups(r):
-        was = [(f, LV.feature_polygon(d, f)) for f in fs]
         if fs[0]["t"] != "hole":
-            changed += clearer(r, fs)
+            changed |= clearer(r, fs)
         for key in ("d", "w", "h", "len", "r"):
             ids = {f.get(key) for f in fs}
             if len(ids) < 2 or not ids <= set(d["dims"]) or ids & set(D.OVERALL) or any(f.get("shape") for f in fs):
                 continue
             LV.same_dim(d, fs, key, [(i, D.value(d, i)) for i in ids], float(np.median([D.value(d, f[key]) for f in fs])))
-            changed += [p for p in was if not any(p[0] is q[0] for q in changed)]
+            changed = True
         dims = {f["depth"]: D.value(d, f["depth"]) for f in fs if f.get("depth")}
         if len(dims) < 2:
             continue
@@ -218,8 +217,7 @@ def equal(r) -> bool:
             r.deeper(i, axis, side, v, deep)
         for f in fs:
             f["depth"] = first
-        r.model.rebuilt(r.model.without)
-        changed += [p for p in was if not any(p[0] is q[0] for q in changed)]
+        changed = True
     if changed:
-        r.redraw(changed)
-    return bool(changed)
+        r.redraw()
+    return changed
