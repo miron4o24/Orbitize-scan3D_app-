@@ -1,5 +1,7 @@
 """AI дълбочината от много кадри наведнъж (app/multiview.py): насочената камера и пътят обратно до пикселите."""
 
+import json
+
 import numpy as np
 import pytest
 from PIL import Image
@@ -129,3 +131,21 @@ def test_short_memory_means_fewer_frames_together_before_the_old_model(tmp_path,
     room[0], before[:] = 1, []
     assert D.together([photo] * 3, [mask] * 3, *cams) is None
     assert before == [0, 0, 0] and alive == [0] and "Depth Anything V2" in capsys.readouterr().out  # 17, 9, 5
+
+
+def test_the_weights_are_read_one_by_one_from_the_file(tmp_path):
+    """Файлът safetensors, прочетен без пакета: дължина на описанието, описанието, после числата."""
+    real = {"model.a": np.arange(6, dtype=np.float32).reshape(2, 3), "model.b": np.float32([7.5]).reshape(()),
+            "model.c": np.arange(4, dtype=np.float16)}  # fmt: skip
+    head, body = {"__metadata__": {"format": "pt"}}, b""
+    for name, a in real.items():
+        head[name] = {"dtype": {"f4": "F32", "f2": "F16"}[a.dtype.str[1:]], "shape": list(a.shape),
+                      "data_offsets": [len(body), len(body) + a.nbytes]}  # fmt: skip
+        body += a.tobytes()
+    text = json.dumps(head).encode()
+    path = tmp_path / "model.safetensors"
+    path.write_bytes(len(text).to_bytes(8, "little") + text + body)
+    got = dict(MV.weights(path))
+    assert got.keys() == real.keys()
+    for name, a in real.items():
+        assert got[name].dtype == a.dtype and got[name].shape == a.shape and np.array_equal(got[name], a)

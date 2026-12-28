@@ -91,18 +91,39 @@ def relative(R: np.ndarray, C: np.ndarray) -> np.ndarray:
     return E
 
 
+def weights(path: Path):
+    """Теглата от файл safetensors едно по едно: (име, масив). Без самия пакет: той отваря целия файл наведнъж, а
+    Windows го брои към паметта на процеса и големият модел не се побираше."""
+    kinds = {"F32": np.float32, "F16": np.float16, "I64": np.int64}
+    with open(path, "rb") as f:
+        start = int.from_bytes(f.read(8), "little")
+        head = json.loads(f.read(start))
+        for name, a in head.items():
+            if name == "__metadata__":
+                continue
+            f.seek(8 + start + a["data_offsets"][0])
+            yield name, np.fromfile(f, kinds[a["dtype"]], int(np.prod(a["shape"]))).reshape(a["shape"])
+
+
 def network():
     """Мрежата направо, без api.py на Depth Anything 3 (той иска open3d, pycolmap, xformers и още 20 пакета)."""
     sys.path.insert(0, str(CODE))
     sys.path.append(str(DIR / "libs"))  # addict
+    import torch
     from depth_anything_3.cfg import create_object
     from omegaconf import OmegaConf
-    from safetensors.torch import load_file
 
     net = create_object(OmegaConf.create(json.loads(CONFIG.read_text())["config"]))
-    lost = net.load_state_dict({k.removeprefix("model."): w for k, w in load_file(WEIGHTS).items()}, strict=False)
+    into, read, wrong = net.state_dict(), set(), []
+    for name, w in weights(WEIGHTS):
+        name = name.removeprefix("model.")
+        if name in into and tuple(into[name].shape) == w.shape:
+            into[name].copy_(torch.from_numpy(w))
+            read.add(name)
+        else:
+            wrong.append(name)
     # Само изходите за лъчи на междинните нива липсват в теглата; те не се ползват.
-    wrong = [k for k in lost.missing_keys if "output_conv2_aux" not in k] + list(lost.unexpected_keys)
+    wrong += [k for k in into if k not in read and "output_conv2_aux" not in k]
     if wrong:
         raise ValueError(f"Depth Anything 3 weights do not fit the code: {wrong[:3]}")
     net.head.forward = partial(net.head.forward, chunk_size=HEAD)

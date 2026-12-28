@@ -98,3 +98,13 @@ def test_ai_model_out_of_memory_is_retried_with_one_model_not_one_frame(tmp_path
 
     monkeypatch.setattr(ai, "from_video", broken)
     assert ai.all_frames(tmp_path, work, tmp_path, 48, True, lambda s: None, lambda s, a: None, None) is None
+
+
+@pytest.mark.parametrize("error, memory", [
+    (MemoryError(), True),
+    (RuntimeError("[ONNXRuntimeError] : 1 : FAIL : bad allocation"), True),
+    (OSError("The paging file is too small for this operation to complete. (os error 1455)"), True),
+    (OSError("[Errno 2] No such file or directory"), False),
+])  # fmt: skip
+def test_which_errors_mean_that_the_memory_ran_out(error, memory):
+    assert PAR.out_of_memory(error) == memory

@@ -28,10 +28,11 @@ def each(work: Callable, items: Iterable, workers: int = CPUS) -> list:
 
 
 def out_of_memory(e: BaseException) -> bool:
-    """Грешката е от недостиг на памет (ONNX Runtime на Windows: "bad allocation")."""
+    """Грешката е от недостиг на памет (ONNX Runtime на Windows: "bad allocation"; Windows при отваряне на голям файл:
+    грешка 1455, "paging file is too small")."""
     text = str(e).lower()
     return isinstance(e, MemoryError) or any(w in text for w in ("bad allocation", "bad_alloc", "out of memory",
-                                                                   "failed to allocate", "not enough memory"))
+                                                                   "failed to allocate", "not enough memory", "paging file"))
 
 
 def each_model(make: Callable, work: Callable, items: Iterable) -> list:
