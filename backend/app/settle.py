@@ -82,7 +82,7 @@ class Frame:
 
     def done(self) -> "Frame":
         """Нататък трябва само bent."""
-        self.good = self.soft = self.z = self.normal = None
+        self.good = self.soft = self.z = self.normal = self.u = self.v = None
         return self
 
     def world(self, u: np.ndarray, v: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
