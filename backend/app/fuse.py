@@ -28,6 +28,7 @@ import pymeshlab
 import trimesh
 from PIL import Image, ImageDraw
 from scipy import ndimage, sparse
+from scipy.sparse import csgraph
 from scipy.sparse import linalg as splinalg
 from scipy.spatial import cKDTree
 from skimage import measure
@@ -35,10 +36,12 @@ from skimage import measure
 if __package__:
     from . import depth as D
     from . import parallel as PAR
+    from . import settle as SE
 else:  # изпълнение като скрипт: импортира пакета по пътя му
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
     from app import depth as D
     from app import parallel as PAR
+    from app import settle as SE
 
 # От размера на предмета: клетката на мрежата. 0,25% (400 клетки по него) пази детайла на отпечатък от 10 см до около
 # 0,5 мм след размазването по-долу; по-финото само добавяше шум при дрелка.
@@ -229,6 +232,8 @@ FACING_MIN = 0.15
 # толкова близо до повърхността (медиана 0,23% от размера). По-голямото заглаждане на корекцията (FIELD 0,03-0,05)
 # също успокояваше дръжката, но изкривяваше тялото (точките на 0,36-0,47%): не е направено.
 OUTLIER = 0.3
+SETTLE = True  # дълбочините първо се наместват една спрямо друга (app/settle.py); без това кадрите на трактор се съгласяват
+# само за 41% от повърхността му (с него: 60%) и покривът му ставаше пирамида от обвивката
 PASSES = 2  # проходи за гласуване, всеки пропуска несъгласуваното с предишния (1: нищо не се пропуска)
 BLOCK = 500_000  # клетки, върху които една нишка работи наведнъж (вижте vote_block)
 
@@ -804,7 +809,7 @@ def snap_turned(mesh: trimesh.Trimesh, shape) -> trimesh.Trimesh:
     dent = np.zeros(len(P), bool)
     if len(rest) and moved.any():
         inside = np.linalg.norm(P[:, :2] - shape[1], axis=1) < np.linalg.norm(at[:, :2] - shape[1], axis=1)
-        _, label = sparse.csgraph.connected_components(link[rest][:, rest], directed=False)
+        _, label = csgraph.connected_components(link[rest][:, rest], directed=False)
         for k in np.flatnonzero(np.bincount(label, weights=area[rest]) <= SNAP_PATCH * area.sum()):
             patch = rest[label == k]
             around = np.setdiff1d(link[patch].indices, patch)
@@ -965,7 +970,7 @@ def snap_shapes(mesh: trimesh.Trimesh, pool: np.ndarray, rng=None) -> tuple[trim
     # толкова, а каквото стърчи повече - копче, дръжка - остава).
     rest = np.flatnonzero(~moved)
     if len(rest):
-        _, label = sparse.csgraph.connected_components(link[rest][:, rest], directed=False)
+        _, label = csgraph.connected_components(link[rest][:, rest], directed=False)
         for k in np.flatnonzero(np.bincount(label, weights=area[rest]) <= SNAP_PATCH * total):
             patch = rest[label == k]
             around = np.setdiff1d(link[patch].indices, patch)
@@ -1043,7 +1048,7 @@ def hull_distance(hull: trimesh.Trimesh, lo: np.ndarray, shape, step: float, rea
     if not inside.any():
         raise SystemExit("the visual hull encloses nothing")
     away, within = PAR.each(lambda a: near(a, reach), [inside, ~inside])
-    return (away - within) * step
+    return (away - within) * np.float32(step)  # с float64 всяка мрежа (а те са три) става двойно по-голяма
 
 
 def floor_sheet(solid: np.ndarray, top: int, radius: float) -> np.ndarray | None:
@@ -1065,6 +1070,24 @@ def floor_sheet(solid: np.ndarray, top: int, radius: float) -> np.ndarray | None
     sheet = sub & ~opened & (ndimage.distance_transform_edt(~opened) > r + 1)
     sheet[:, :, top:] = False
     return sheet if sheet.any() else None
+
+
+def largest_piece(verts: np.ndarray, faces: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Най-голямото свързано парче на мрежата. trimesh split прави отделна мрежа от всяка троха и точно тук паметта
+    свършваше, след като сливането вече беше готово (кутия с 1,5 милиона стени)."""
+    n = len(verts)
+    ends = np.r_[faces[:, :2], faces[:, 1:]].astype(np.int32)
+    links = sparse.coo_matrix((np.ones(len(ends), np.int8), (ends[:, 0], ends[:, 1])), shape=(n, n))
+    del ends
+    of = csgraph.connected_components(links, directed=False)[1]
+    keep = of == np.argmax(np.bincount(of[faces[:, 0]]))
+    new = np.cumsum(keep, dtype=np.int32) - 1
+    return verts[keep], new[faces[keep[faces[:, 0]]]]
+
+
+def signed_volume(verts: np.ndarray, faces: np.ndarray) -> float:
+    a, b, c = (verts[faces[:, k]] - verts[0] for k in range(3))
+    return float(np.einsum("ij,ij->i", a, np.cross(b, c)).sum() / 6)
 
 
 def vote_block(frames: list, world: np.ndarray, cells: np.ndarray, tsdf: np.ndarray, weight: np.ndarray,
@@ -1131,7 +1154,7 @@ def fuse(dense: Path, inputs: Path, crops_file: Path, out: Path) -> None:
 
     reach = int(np.ceil(max(OUTSIDE * size / step, TRUNC))) + 1  # по-нататък не се пита
     sdf = hull_distance(hull, lo, tuple(shape), step, reach).ravel()
-    tsdf = np.clip(sdf / trunc, -1, 1)
+    tsdf = np.clip(sdf / np.float32(trunc), -1, 1)
     rim_cells = np.flatnonzero(np.abs(sdf) <= trunc) if HULL_RIM > 0 else None
     held = None
     active = np.flatnonzero(sdf <= OUTSIDE * size).astype(np.int32)
@@ -1197,6 +1220,10 @@ def fuse(dense: Path, inputs: Path, crops_file: Path, out: Path) -> None:
     note(f"{used} of {len(names)} frames have depth to fuse")
     if used < 3:
         raise SystemExit(f"only {used} frames' depth could be used")
+    if SETTLE:
+        bends = SE.settled([f[:3] for f in frames], size, say=note)
+        frames = [(f[0], f[1], bend(f[2]), f[3], bend(f[4]), *(None if a is None else bend(a) for a in f[5:7]))
+                  for bend, f in zip(bends, frames)]  # fmt: skip
     if frames[0][5] is not None:
         # Измерената дълбочина гласува сама (RAW_OFF) само където съседните кадри я потвърждават.
         first = [(f[0], f[1], np.where(f[5] > 0, f[5], f[2])) for f in frames]
@@ -1282,9 +1309,13 @@ def fuse(dense: Path, inputs: Path, crops_file: Path, out: Path) -> None:
     del empty_tsdf, prev
     note(f"{used} of {len(names)} frames fused")
 
-    vol = tsdf.reshape(tuple(shape))
-    wv = np.minimum(weight, 50).reshape(tuple(shape))
-    vol = ndimage.gaussian_filter(vol * wv, BLUR) / np.maximum(ndimage.gaussian_filter(wv, BLUR), 1e-6)
+    del frames, active, todo  # заглаждането и мрежата също искат памет
+    vol, wv = tsdf.reshape(tuple(shape)), np.minimum(weight, 50, out=weight).reshape(tuple(shape))
+    vol *= wv
+    ndimage.gaussian_filter(vol, BLUR, output=vol)
+    ndimage.gaussian_filter(wv, BLUR, output=wv)
+    vol /= np.maximum(wv, 1e-6, out=wv)
+    del tsdf, weight, wv
     if np.isfinite(ground_z):  # нищо под масата: плоско затворено дъно
         zs = lo[2] + np.arange(shape[2]) * step
         vol[:, :, zs < ground_z] = 1.0
@@ -1294,16 +1325,16 @@ def fuse(dense: Path, inputs: Path, crops_file: Path, out: Path) -> None:
             vol[:, :, : sheet.shape[2]][sheet] = 1.0
             note(f"thin sheet on the table cut off: {sheet.sum() * step**3 / size**3:.2%} of the size cubed")
     vol[[0, -1]] = vol[:, [0, -1]] = vol[:, :, [0, -1]] = 1.0  # затворено при границата на мрежата
-    del tsdf, weight, wv, frames, active, todo  # опростяването на мрежата също иска памет
     verts, faces, _, _ = measure.marching_cubes(vol, 0.0)
     del vol
-    mesh = trimesh.Trimesh(verts * step + lo, faces)
-    mesh = max(mesh.split(only_watertight=False), key=lambda m: len(m.faces))
-    if mesh.volume < 0:
-        mesh.invert()
-    note(f"surface: {len(mesh.faces)} triangles")
+    verts, faces = largest_piece(verts, faces)
+    verts = verts.astype(np.float64) * step + lo
+    if signed_volume(verts, faces) < 0:
+        faces = faces[:, ::-1]
+    note(f"surface: {len(faces)} triangles")
     ms = pymeshlab.MeshSet()
-    ms.add_mesh(pymeshlab.Mesh(mesh.vertices, mesh.faces))
+    ms.add_mesh(pymeshlab.Mesh(verts, np.ascontiguousarray(faces)))
+    del verts, faces
     ms.apply_coord_taubin_smoothing(stepsmoothnum=5)  # стъпалата на мрежата
     if ms.current_mesh().face_number() > FACES:
         ms.meshing_decimation_quadric_edge_collapse(targetfacenum=FACES, preservenormal=True, preservetopology=True)

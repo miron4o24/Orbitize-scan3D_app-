@@ -398,3 +398,15 @@ def test_when_the_fusion_runs_out_of_memory_it_is_done_again_on_a_coarser_grid(t
     assert (mesh is None) == (broken == 2)
     assert [a for a, _ in tried] == pytest.approx(voxels)
     assert [b for _, b in tried] == pytest.approx([v**-3 for v in voxels])
+
+
+def test_only_the_largest_piece_of_the_surface_stays():
+    ball, crumb = trimesh.creation.icosphere(subdivisions=3), trimesh.creation.box()
+    crumb.apply_translation([5, 0, 0])
+    both = trimesh.util.concatenate([crumb, ball, crumb.copy().apply_translation([0, 5, 0])])
+    verts, faces = F.largest_piece(np.asarray(both.vertices), np.asarray(both.faces))
+    assert len(verts) == len(ball.vertices) and len(faces) == len(ball.faces)
+    left = trimesh.Trimesh(verts, faces, process=False)
+    assert left.is_watertight and abs(left.volume - ball.volume) < 1e-9
+    assert F.signed_volume(verts, faces) == pytest.approx(ball.volume)
+    assert F.signed_volume(verts, faces[:, ::-1]) == pytest.approx(-ball.volume)
