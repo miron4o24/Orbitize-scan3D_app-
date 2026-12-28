@@ -21,6 +21,7 @@ else:
     from app import parallel as PAR
 
 POINTS = 2000  # точки от кадър
+SIDE = 640  # пиксели: сравняват се умалени дълбочини; 50 големи кадъра в цял размер искаха 2 GB и сливането спираше
 PAIRS = 12  # съседни кадри, с които се сравнява всеки
 WIDEST = 65.0  # градуса между погледите им, най-много
 GATES = (0.04, 0.02, 0.012)  # от размера, по проходи: по-далечните двойки точки не са едно и също място
@@ -38,42 +39,55 @@ class Frame:
 
     def __init__(self, pose, box, depth: np.ndarray, size: float, rng):
         self.R, self.C, self.K = np.asarray(pose[0], float), np.asarray(pose[1], float), np.asarray(pose[2], float)
+        size = float(size)
         self.box, self.size, self.x = box, size, np.zeros(N)
-        u, v = np.meshgrid(np.arange(depth.shape[1]) + box[0], np.arange(depth.shape[0]) + box[1])
-        self.rx = ((u - self.K[0, 2]) / self.K[0, 0]).astype(np.float32)
-        self.ry = ((v - self.K[1, 2]) / self.K[1, 1]).astype(np.float32)
+        # Лъчът на пиксел: rx е само от колоната му, ry само от реда.
+        self.rx = ((np.arange(depth.shape[1]) + box[0] - self.K[0, 2]) / self.K[0, 0]).astype(np.float32)[None]
+        self.ry = ((np.arange(depth.shape[0]) + box[1] - self.K[1, 2]) / self.K[1, 1]).astype(np.float32)[:, None]
         on = depth > 0
         self.far = float(np.median(depth[on]))
-        self.at = float(np.median(self.rx[on])), float(np.median(self.ry[on]))
+        v, u = np.nonzero(on)
+        self.at = float(np.median(self.rx[0, u])), float(np.median(self.ry[v, 0]))
         self.wide = size / self.far / 2
         soft = np.maximum(ndimage.uniform_filter(on.astype(np.float32), 5), 1e-6)
-        self.soft = np.where(on, ndimage.uniform_filter(np.where(on, depth, 0).astype(np.float32), 5) / soft, 0)
+        soft = np.where(on, ndimage.uniform_filter(np.where(on, depth, 0).astype(np.float32), 5) / soft, 0)
         jump = ndimage.maximum_filter(np.where(on, depth, 0), 5) - ndimage.minimum_filter(np.where(on, depth, 1e9), 5)
-        self.good = ndimage.binary_erosion(on, iterations=4) & (jump < 0.03 * size)
+        good = ndimage.binary_erosion(on, iterations=4) & (jump < 0.03 * size)
+        self.step = k = max(1, int(np.ceil(max(depth.shape) / SIDE)))  # оттук нататък: всеки k-ти пиксел
+        self.good, self.soft = good[::k, ::k].copy(), soft[::k, ::k].astype(np.float32)
         v, u = np.nonzero(self.good)
         pick = rng.permutation(len(u))[:POINTS]
         self.u, self.v = u[pick], v[pick]
         self.settle()
 
-    def bent(self, depth: np.ndarray) -> np.ndarray:
-        """Поправената дълбочина (0 остава 0). Без умножение на матрици: вика се и от нишки (вижте parallel.py)."""
-        a, b = (self.rx - self.at[0]) / self.wide, (self.ry - self.at[1]) / self.wide
-        inv = 1 / np.maximum(depth, 1e-9) + self.size / self.far**2 * (self.x[0] + self.x[1] * a + self.x[2] * b)
+    def bent(self, depth: np.ndarray, step: int = 1) -> np.ndarray:
+        """Поправената дълбочина (0 остава 0); step: през колко пиксела е. Без умножение на матрици: вика се и от нишки
+        (вижте parallel.py)."""
+        c, p, q = (float(x) * self.size / self.far**2 for x in self.x)
+        by_column = c + p * (self.rx[:, ::step] - self.at[0]) / self.wide
+        by_row = q * (self.ry[::step] - self.at[1]) / self.wide
+        inv = 1 / np.maximum(depth, np.float32(1e-9)) + (by_column + by_row)
         return np.where(depth > 0, 1 / np.maximum(inv, 1e-9), 0).astype(np.float32)
 
     def settle(self) -> None:
         """Дълбочината и нормалите след сегашната поправка."""
-        self.z = np.where(self.good, self.bent(self.soft), 0)
-        P = np.stack([self.rx * self.z, self.ry * self.z, self.z], -1)
+        k = self.step
+        self.z = np.where(self.good, self.bent(self.soft, k), 0)
+        P = np.stack([self.rx[:, ::k] * self.z, self.ry[::k] * self.z, self.z], -1)
         du, dv = np.zeros_like(P), np.zeros_like(P)
         du[:, 2:-2], dv[2:-2] = P[:, 4:] - P[:, :-4], P[4:] - P[:-4]
         n = np.cross(dv, du)
         n /= np.maximum(np.linalg.norm(n, axis=-1, keepdims=True), 1e-12)
         self.normal = np.where((n * P).sum(-1, keepdims=True) > 0, -n, n)
 
+    def done(self) -> "Frame":
+        """Нататък трябва само bent."""
+        self.good = self.soft = self.z = self.normal = None
+        return self
+
     def world(self, u: np.ndarray, v: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """Точките на тези пиксели, нормалите им и как се местят от трите числа (точки x 3 x N)."""
-        z, rx, ry = (a[v, u].astype(float) for a in (self.z, self.rx, self.ry))
+        """Точките на тези пиксели (от умалената дълбочина), нормалите им и как се местят от трите числа (точки x 3 x N)."""
+        z, rx, ry = self.z[v, u].astype(float), self.rx[0, u * self.step].astype(float), self.ry[v * self.step, 0].astype(float)
         ray = np.stack([rx, ry, np.ones(len(u))], 1)
         by = np.stack([np.ones(len(u)), (rx - self.at[0]) / self.wide, (ry - self.at[1]) / self.wide], 1)
         J = (ray @ self.R)[:, :, None] * (-(z**2) * self.size / self.far**2)[:, None, None] * by[:, None, :]
@@ -86,8 +100,8 @@ def meeting(a: Frame, b: Frame, gate: float):
     P, n, Ja = a.world(a.u, a.v)
     x = (P - b.C) @ b.R.T
     front = np.where(x[:, 2] > 1e-6, x[:, 2], np.inf)
-    u = np.rint(x[:, 0] / front * b.K[0, 0] + b.K[0, 2] - b.box[0]).astype(int)
-    v = np.rint(x[:, 1] / front * b.K[1, 1] + b.K[1, 2] - b.box[1]).astype(int)
+    u = np.rint((x[:, 0] / front * b.K[0, 0] + b.K[0, 2] - b.box[0]) / b.step).astype(int)
+    v = np.rint((x[:, 1] / front * b.K[1, 1] + b.K[1, 2] - b.box[1]) / b.step).astype(int)
     ok = np.isfinite(front) & (u >= 0) & (v >= 0) & (u < b.z.shape[1]) & (v < b.z.shape[0])
     ok[ok] &= b.z[v[ok], u[ok]] > 0
     Q, m, Jb = b.world(u[ok], v[ok])
@@ -138,4 +152,4 @@ def settled(frames: list, size: float, shift: float = SHIFT, say=lambda text: No
         first = last if first is None else first
     if first is not None:
         say(f"frames' depths settled together: surfaces seen by two frames {first:.2%} apart before, {last:.2%} after")
-    return [(lambda d: d) if f is None else f.bent for f in F]
+    return [(lambda d: d) if f is None else f.done().bent for f in F]

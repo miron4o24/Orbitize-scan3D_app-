@@ -1223,11 +1223,15 @@ def fuse(dense: Path, inputs: Path, crops_file: Path, out: Path) -> None:
     note(f"{used} of {len(names)} frames have depth to fuse")
     if used < 3:
         raise SystemExit(f"only {used} frames' depth could be used")
-    if SETTLE:
-        bends = SE.settled([f[:3] for f in frames], size, say=note)
-        frames = [(f[0], f[1], bend(f[2]), f[3], bend(f[4]), *(None if a is None else bend(a) for a in f[5:7]))
-                  for bend, f in zip(bends, frames)]  # fmt: skip
-    facings = RE.directions(frames) if RELIEF else None
+    facings = None
+    try:  # подобрения: без тях моделът пак става, затова недостиг на памет в тях не спира сливането
+        if SETTLE:
+            for i, bend in enumerate(SE.settled([f[:3] for f in frames], size, say=note)):  # на място: без второ копие
+                f = frames[i]
+                frames[i] = (f[0], f[1], bend(f[2]), f[3], bend(f[4]), *(None if a is None else bend(a) for a in f[5:7]))
+        facings = RE.directions(frames) if RELIEF else None
+    except MemoryError as e:
+        note(f"not enough memory to settle the frames' depths or to see the relief, going on without it ({e})")
     if frames[0][5] is not None:
         # Измерената дълбочина гласува сама (RAW_OFF) само където съседните кадри я потвърждават.
         first = [(f[0], f[1], np.where(f[5] > 0, f[5], f[2])) for f in frames]
@@ -1355,8 +1359,11 @@ def fuse(dense: Path, inputs: Path, crops_file: Path, out: Path) -> None:
                 note(f"smooth: {smooth:.0%} of the surface{'' if smooth > DENT_SMOOTH[0] else ', dents are left as they are'}")
                 if facings and shiny == 0 and smooth > DENT_SMOOTH[0]:
                     much = min((smooth - DENT_SMOOTH[0]) / (DENT_SMOOTH[1] - DENT_SMOOTH[0]), 1.0)
-                    mesh = RE.bent(mesh, *RE.targets(mesh, facings, to_up), much)
-                    note("shallow relief put back from the directions seen in the frames")
+                    try:
+                        mesh = RE.bent(mesh, *RE.targets(mesh, facings, to_up), much)
+                        note("shallow relief put back from the directions seen in the frames")
+                    except MemoryError as e:
+                        note(f"not enough memory for the shallow relief, going on without it ({e})")
         if held is not None and SNAP_TOL > 0:
             at = np.clip(np.round((mesh.vertices - lo) / step).astype(int), 0, shape - 1)
             pool = ndimage.binary_dilation(held.reshape(tuple(shape)))[at[:, 0], at[:, 1], at[:, 2]]

@@ -49,18 +49,23 @@ jobs:
           - name: видео и форма
             tests: >-
               tests/test_depth.py tests/test_fuse.py tests/test_mesh.py tests/test_motion.py tests/test_multiview.py
-              tests/test_projection.py tests/test_silhouette.py tests/test_texture.py tests/test_video.py
+              tests/test_projection.py tests/test_relief.py tests/test_settle.py tests/test_silhouette.py
+              tests/test_texture.py tests/test_video.py
           - name: инженерен, четене
             tests: tests/test_cad_levels.py tests/test_cad_proof.py tests/test_cad_trace.py
           - name: инженерен, строене
             tests: tests/test_cad_build.py tests/test_cad_api.py
+          - name: инженерен, останалото
+            tests: >-
+              tests --ignore-glob=tests/test_[!c]*.py --ignore-glob=tests/test_c[!a]*.py --ignore=tests/test_cad_levels.py
+              --ignore=tests/test_cad_proof.py --ignore=tests/test_cad_trace.py --ignore=tests/test_cad_build.py
+              --ignore=tests/test_cad_api.py
           - name: всичко останало
             tests: >-
-              tests --ignore=tests/test_depth.py --ignore=tests/test_fuse.py --ignore=tests/test_mesh.py
-              --ignore=tests/test_motion.py --ignore=tests/test_multiview.py --ignore=tests/test_projection.py
+              tests --ignore-glob=tests/test_cad_*.py --ignore=tests/test_depth.py --ignore=tests/test_fuse.py
+              --ignore=tests/test_mesh.py --ignore=tests/test_motion.py --ignore=tests/test_multiview.py
+              --ignore=tests/test_projection.py --ignore=tests/test_relief.py --ignore=tests/test_settle.py
               --ignore=tests/test_silhouette.py --ignore=tests/test_texture.py --ignore=tests/test_video.py
-              --ignore=tests/test_cad_levels.py --ignore=tests/test_cad_proof.py --ignore=tests/test_cad_trace.py
-              --ignore=tests/test_cad_build.py --ignore=tests/test_cad_api.py
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7

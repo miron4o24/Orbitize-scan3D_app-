@@ -43,6 +43,24 @@ def test_depths_that_disagree_are_brought_to_the_same_surface():
     assert len(said) == 1 and "settled" in said[0]
 
 
+def test_big_frames_are_compared_smaller_and_leave_nothing_behind(monkeypatch):
+    """50 изрязвания от 1100 x 1100 пиксела искаха 2 GB и сливането спираше: сравняват се умалени, поправката е върху целите."""
+    monkeypatch.setattr(SE, "SIDE", 60)
+    exact = [bump(a) for a in range(0, 360, 20)]
+    rng = np.random.default_rng(1)
+    wrong = [(pose, box, np.where(d > 0, d + rng.normal(0, 0.02), 0).astype(np.float32)) for pose, box, d in exact]
+    bends = SE.settled(wrong, SIZE)
+    new = [b(w[2]) for b, w in zip(bends, wrong)]
+    assert all(n.shape == SHAPE and n.dtype == np.float32 for n in new)
+
+    def error(depths):
+        return np.mean([np.median(np.abs(d - e[2])[e[2] > 0]) for d, e in zip(depths, exact)])
+
+    assert error(new) < 0.65 * error([w[2] for w in wrong])
+    kept = sum(a.nbytes for b in bends for a in vars(b.__self__).values() if isinstance(a, np.ndarray))
+    assert kept < 0.05 * sum(w[2].nbytes for w in wrong)
+
+
 def test_depths_that_agree_already_stay_where_they_are():
     exact = [bump(a) for a in range(0, 360, 20)]
     for bend, (_, _, d) in zip(SE.settled(exact, SIZE), exact):

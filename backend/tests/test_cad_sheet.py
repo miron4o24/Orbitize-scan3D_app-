@@ -185,7 +185,8 @@ def test_where_the_section_goes():
     solid = d | {"features": [f for f in d["features"] if not any(f is h for h in holes)]}
     assert SE.ranked(solid, ways) == []  # няма нищо скрито: обикновени изгледи
     # Глух отвор на предната стена се вижда само отпред: разрез става другият изглед.
-    face = holes[1] | {"id": "hole99", "axis": "y", "side": "-", "face": "front", "view": "side", "v": {"lvl": "zc", "anchor": "center"}}
+    blind = next(f for f in holes if f.get("depth"))
+    face = blind | {"id": "hole99", "axis": "y", "side": "-", "face": "front", "view": "side", "v": {"lvl": "zc", "anchor": "center"}}
     assert {c.view for c in SE.ranked(d | {"features": [*d["features"], face]}, ways)} == {"left"}
 
 
