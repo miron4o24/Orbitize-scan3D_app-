@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <!-- Theme before anything is drawn: dark unless this browser chose light (assets/app.js). -->
-  <script src="assets/theme.js?v=35"></script>
+  <script src="assets/theme.js?v=36"></script>
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Orbitize · 3D модел в реален размер</title>
   <meta name="description" content="Реален предмет → 3D модел в реален размер, готов за 3D печат: AI модел от видео и CAD модел 1:1 от няколко снимки и мерки. Само с телефон.">
@@ -11,12 +11,12 @@
   <meta property="og:title" content="Orbitize · Обиколи. Измери. Отпечатай.">
   <meta property="og:description" content="Реален предмет → 3D модел в реален размер, готов за 3D печат. Само с телефон.">
   <meta property="og:url" content="https://orbitize.bg046.com/">
-  <meta property="og:image" content="https://orbitize.bg046.com/assets/og.png?v=35">
-  <link rel="icon" href="assets/icon.svg?v=35" type="image/svg+xml">
-  <link rel="apple-touch-icon" href="assets/icon-180.png?v=35">
+  <meta property="og:image" content="https://orbitize.bg046.com/assets/og.png?v=36">
+  <link rel="icon" href="assets/icon.svg?v=36" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="assets/icon-180.png?v=36">
   <link rel="manifest" href="site.webmanifest">
   <meta name="theme-color" content="#080b10">
-  <link rel="stylesheet" href="assets/style.css?v=35">
+  <link rel="stylesheet" href="assets/style.css?v=36">
 </head>
 <body class="home">
 <main>
@@ -59,10 +59,10 @@
             <h3>Обиколете предмета с телефона.</h3>
             <p class="muted">Около минута видео, ниско и после отвисоко. Сървърът за около 12 минути изгражда текстуриран, затворен 3D модел, готов за печат.</p>
             <ol class="pipe">
-              <li><b>Кадри</b><span>50 от 120 кандидата, най-резките</span></li>
+              <li><b>Кадри</b><span>50-те най-резки от целия запис</span></li>
               <li><b>Камери</b><span>COLMAP · Structure from Motion</span></li>
-              <li><b>Сегментация</b><span>IS-Net + MobileSAM: само предметът</span></li>
-              <li><b>Дълбочина</b><span>OpenMVS + Depth Anything V2</span></li>
+              <li><b>Сегментация</b><span>IS-Net + SAM 3: само предметът</span></li>
+              <li><b>Дълбочина</b><span>OpenMVS + Depth Anything 3</span></li>
               <li><b>TSDF сливане</b><span>воксели → затворена мрежа</span></li>
               <li><b>Текстура</b><span>OpenMVS TextureMesh от снимките</span></li>
             </ol>
@@ -101,7 +101,7 @@
         <div class="feature reveal"><span class="ico" data-icon="download"></span><h3>Файлове</h3><p class="muted">3MF и STL за всеки слайсър, OBJ и GLB с цветовете, STEP и чертеж за CAD.</p></div>
         <div class="feature reveal"><span class="ico" data-icon="target"></span><h3>Тест за здравина</h3><p class="muted">Къде моделът ще се счупи под тежест: метод на крайните елементи. В приложението.</p></div>
         <div class="feature reveal"><span class="ico" data-icon="globe"></span><h3>Общност</h3><p class="muted">Публикувайте модели, харесвайте, изтегляйте и отпечатвайте чужди.</p></div>
-        <div class="feature reveal"><span class="ico" data-icon="check"></span><h3>Локално и сигурно</h3><p class="muted">Всичко се обработва на нашия сървър: без платени API ключове и външни AI услуги.</p></div>
+        <div class="feature reveal"><span class="ico" data-icon="check"></span><h3>Лично по подразбиране</h3><p class="muted">Моделите се пазят на нашия сървър и никой друг потребител не ги вижда, докато не ги споделите. Кои безплатни AI услуги помагат, пише в <a href="privacy.html">политиката за поверителност</a>.</p></div>
       </div>
     </div>
   </section>
@@ -132,8 +132,8 @@
     </div>
   </section>
 </main>
-<script src="assets/config.js?v=35"></script>
-<script src="assets/app.js?v=35"></script>
-<script src="assets/pages/index.js?v=35"></script>
+<script src="assets/config.js?v=36"></script>
+<script src="assets/app.js?v=36"></script>
+<script src="assets/pages/index.js?v=36"></script>
 </body>
 </html>

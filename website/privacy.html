@@ -3,19 +3,19 @@
 <head>
   <meta charset="utf-8">
   <!-- Theme before anything is drawn: dark unless this browser chose light (assets/app.js). -->
-  <script src="assets/theme.js?v=35"></script>
+  <script src="assets/theme.js?v=36"></script>
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Политика за поверителност · Orbitize</title>
-  <link rel="icon" href="assets/icon.svg?v=35" type="image/svg+xml">
-  <link rel="apple-touch-icon" href="assets/icon-180.png?v=35">
+  <link rel="icon" href="assets/icon.svg?v=36" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="assets/icon-180.png?v=36">
   <link rel="manifest" href="site.webmanifest">
   <meta name="theme-color" content="#080b10">
-  <link rel="stylesheet" href="assets/style.css?v=35">
+  <link rel="stylesheet" href="assets/style.css?v=36">
 </head>
 <body>
 <main class="wrap narrow legal">
   <h1>Политика за поверителност</h1>
-  <p class="muted">Последна промяна: 25 ноември 2026 г.</p>
+  <p class="muted">Последна промяна: 28 декември 2026 г.</p>
 
   <p>Тази политика обяснява какво пази <span data-app-name></span> (приложението за Android и този уебсайт) за вас,
     защо и как можете да го изтриете. Пазим само това, което е нужно, за да работи приложението. Не показваме реклами,
@@ -65,12 +65,20 @@
   <ul>
     <li><b>Вход с Google</b>, само ако изберете „Вход с Google“. Google ни предава идентификатора на профила ви, имейл, име и снимка.
       Вижте <a href="https://policies.google.com/privacy?hl=bg" rel="noopener" target="_blank">Политиката за поверителност на Google</a>.</li>
-    <li><b>Нашият сървър.</b> Сканиранията се обработват и пазят на нашия сървър, без външни AI услуги. Достъпът до него минава
+    <li><b>Нашият сървър.</b> Сканиранията се пазят на нашия сървър и почти цялата обработка е там. Достъпът до него минава
       през защитената мрежова услуга на Tailscale, която препраща криптираната връзка до нашия сървър.</li>
+    <li><b>Roboflow</b> (AI моделът SAM 3) намира точното очертание на предмета. Получава кадри от видеото или снимките ви,
+      изрязани около предмета, с малко от фона до него. Ако услугата не отговори, очертанието се прави на нашия сървър.
+      Вижте <a href="https://roboflow.com/privacy" rel="noopener" target="_blank">политиката на Roboflow</a>.</li>
+    <li><b>Hugging Face</b> (AI моделите Direct3D-V3 и TRELLIS), само за 3D модел от една снимка. Получава снимката с махнат
+      фон, а ако предметът не бъде намерен на нея – цялата снимка. Вижте
+      <a href="https://huggingface.co/privacy" rel="noopener" target="_blank">политиката на Hugging Face</a>.</li>
+    <li>Към Roboflow и Hugging Face не изпращаме името, имейла ви или други данни от профила. Внимавайте какво друго се вижда
+      около предмета, когато снимате.</li>
     <li><b>Gmail</b> изпраща писмото с кода за потвърждение, когато създадете профил с имейл и парола: Google вижда
       вашия имейл адрес и кода. Шрифтовете и 3D визуализаторът на този уебсайт са на нашия сървър.</li>
   </ul>
-  <p>Не предоставяме данните ви на никого другиго, освен ако законът не го изисква.</p>
+  <p>Освен на изброените услуги не предоставяме данните ви на никого, освен ако законът не го изисква.</p>
 
   <h2>На вашето устройство</h2>
   <p>Уебсайтът пази кода ви за вход и няколко настройки (например принтера и размера, които сте избрали) в локалното
@@ -102,8 +110,8 @@
   <h2>Контакт</h2>
   <p id="contact">Въпроси или искания за данните ви? Свържете се с нас чрез приложението.</p>
 </main>
-<script src="assets/config.js?v=35"></script>
-<script src="assets/app.js?v=35"></script>
-<script src="assets/pages/privacy.js?v=35"></script>
+<script src="assets/config.js?v=36"></script>
+<script src="assets/app.js?v=36"></script>
+<script src="assets/pages/privacy.js?v=36"></script>
 </body>
 </html>
