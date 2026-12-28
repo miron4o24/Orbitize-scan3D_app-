@@ -35,6 +35,7 @@ from . import motion as MO
 from . import parallel as PAR
 from . import refine as RF
 from . import segment as S
+from . import stand as ST
 from . import texture as TX
 from . import video as V
 
@@ -180,6 +181,9 @@ TIP_TEXT = {
     # при всички добри сканирания под 0,15%. Отблясъкът се мести с камерата и разваля и формата, и цветовете.
     "glare": "По предмета имаше силни отблясъци. Изключете светлината на телефона и не го осветявайте отблизо: "
              "по-добре равна светлина в стаята или до прозорец.",
+    # app/stand.py: очертанията излизат през долния ръб в повечето кадри и MobileSAM отделя предмета от това под него.
+    "stand": "Предметът стои върху нещо, което не се вижда цяло във видеото, затова е направен само предметът отгоре. "
+             "Ако искате и поставката, снимайте от по-далече, така че да се вижда цялата.",
 }
 PLAIN_BELOW = 0.6  # най-голямата част на SIFT е под толкова от кадрите
 GLARE_ABOVE = 0.8  # медианният процент от предмета с канал >= 250 в кадрите над толкова
@@ -878,6 +882,26 @@ def match_pairs(names: list[str], near: int = PAIR_NEAR, every: int = PAIR_EVERY
     return [(names[i], names[j]) for i, j in sorted(pairs)]
 
 
+def off_its_stand(job: Path, work: Path, photos: Path, file: Path, masks: dict[str, np.ndarray], sh) -> dict[str, np.ndarray]:
+    """Маските само на предмета, когато той стои върху поставка, която излиза от кадъра (app/stand.py); иначе същите.
+    Новите се записват и във `file` на търсача."""
+    if not ST.runs_off(masks) or not (RF.ENCODER.exists() and RF.DECODER.exists()):
+        return masks
+    alone = work / "stand_masks.npz"
+    try:
+        sh("finding the object", [sys.executable, ST.__file__, photos, file, alone])
+        if not alone.exists():
+            return masks
+        with np.load(alone) as npz:
+            masks = {name: npz[name] for name in npz.files}
+    except (Failed, OSError, ValueError, KeyError) as e:  # старите очертания остават, както преди тази стъпка
+        note(job, f"object on a stand: failed ({e}); keeping the first masks")
+        return masks
+    shutil.copy(alone, file)
+    tip(job, "stand")
+    return masks
+
+
 def solve_cameras(job: Path, work: Path, photos: Path, n_photos: int, sh: Callable[[str, list], None],
                   paired: bool = False, mask_every: int = 1, features: int | None = None):  # fmt: skip
     """Откъде е заснет всеки кадър (COLMAP) и предметът във всеки кадър (AI маски, app/segment.py). paired: съпоставя
@@ -948,6 +972,7 @@ def solve_cameras(job: Path, work: Path, photos: Path, n_photos: int, sh: Callab
     sh("finding the object", [sys.executable, S.__file__, masked, photo_masks])
     with np.load(photo_masks) as npz:
         all_masks = {name: npz[name] for name in npz.files}
+    all_masks = off_its_stand(job, work, masked, photo_masks, all_masks, sh)
     try:
         glare = glare_share(photos, all_masks)
         if glare is not None and glare > GLARE_ABOVE:

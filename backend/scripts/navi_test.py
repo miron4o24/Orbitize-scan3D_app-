@@ -8,6 +8,7 @@ python navi_test.py <папка на набора> <папка за пробат
 
 import json
 import math
+import os
 import re
 import shutil
 import subprocess
@@ -135,8 +136,11 @@ def one(data: Path, home: Path, which: str) -> None:
     fused, texture, finish = P.fused_surface, P.photo_texture, P.finish
 
     def seen(work, dense, views, cloud, *more):
-        mesh = fused(work, dense, views, cloud, *more)
         kept["views"] = views
+        (work / "dmaps").mkdir(exist_ok=True)  # приложението ги трие, а оценката на видимата част ги иска
+        for p in dense.glob("depth*.dmap"):
+            os.link(p, work / "dmaps" / p.name)
+        mesh = fused(work, dense, views, cloud, *more)
         if mesh is not None:
             kept["fused"] = trimesh.Trimesh(mesh.vertices @ cloud.to_up, mesh.faces, process=False)
         return mesh
