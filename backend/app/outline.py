@@ -45,6 +45,12 @@ AGREE_LEVELS = (0.95, 0.9, 0.85, 0.8, 0.75)
 # им обем (дял от формата), по колко на дял и каква част от новото очертание трябва да е предмет на снимките.
 THIN_LEVELS = (0.9, 0.8, 0.7, 0.6, 0.5, 0.4)
 THIN_OUT = 0.012
+# И на по колко пъти повече. При 80% съгласие антената на кола играчка (в 86% от кадрите) се слива с рехава обвивка около
+# цялата кола и отпадаше заедно с нея (28% от двете бяха предмет). По-далече от колата обвивката свършва, а антената не.
+THIN_FURTHER = (1, 3, 6)
+# Толкова стига за намереното по-далече: антената е широка 4 пиксела и само размитият ѝ ръб е една трета от нея (66% от
+# новите пиксели бяха предмет), а при рехавата обвивка и другите излишни части са до 35%. Над 50% формата става по-вярна.
+THIN_FAR_TRUE = 0.55
 THIN_CELLS = 0.0002
 THIN_MOST = 12
 THIN_TRUE = 0.75
@@ -167,20 +173,30 @@ def thin_parts(frac: np.ndarray, inside: np.ndarray, axes, step: float, to_up: n
         near[wide] = ndimage.binary_dilation(where[wide], iterations=k) & cells[wide]
         return near
 
+    def down(where: np.ndarray, box: tuple, k: int, cells: np.ndarray) -> np.ndarray:
+        """Частта where с това от cells, до което се стига от нея за k стъпки само през cells."""
+        wide = tuple(slice(max(0, b.start - k), b.stop + k) for b in box)
+        whole = np.zeros_like(out)
+        whole[wide] = ndimage.binary_dilation(where[wide], np.ones((3, 3, 3)), iterations=k, mask=cells[wide])
+        return whole
+
     for level in THIN_LEVELS:
-        more = (frac >= level) & ~out
-        beyond, found = ndimage.label(more & (ndimage.distance_transform_edt(~out) > reach), np.ones((3, 3, 3)))
-        if not found:
-            continue
-        sizes, boxes = np.bincount(beyond.ravel()), ndimage.find_objects(beyond)
-        for k in np.argsort(-sizes[1:])[:THIN_MOST] + 1:
-            if sizes[k] < small:
+        away = ndimage.distance_transform_edt(~out)
+        for times in THIN_FURTHER:
+            more = (frac >= level) & ~out
+            beyond, found = ndimage.label(more & (away > times * reach), np.ones((3, 3, 3)))
+            if not found:
                 break
-            part = around(beyond == k, boxes[k - 1], reach + 1, more)  # и връзката с формата
-            good, every = new(part, 1)
-            if every and good >= THIN_TRUE * every:
-                out |= part
-                parts.append(part)
+            sizes, boxes = np.bincount(beyond.ravel()), ndimage.find_objects(beyond)
+            for k in np.argsort(-sizes[1:])[:THIN_MOST] + 1:
+                if sizes[k] < small:
+                    break
+                link = around if times == 1 else down  # и връзката с формата
+                part = link(beyond == k, boxes[k - 1], times * reach + 1, more)
+                good, every = new(part, 1)
+                if every and good >= (THIN_TRUE if times == 1 else THIN_FAR_TRUE) * every:
+                    out |= part
+                    parts.append(part)
     for part in parts:
         box = ndimage.find_objects(part.astype(np.uint8))[0]
         for level in THIN_LEVELS:
@@ -202,7 +218,7 @@ def few(occ: np.ndarray) -> np.ndarray:
 def surface(occ: np.ndarray, axes, step: float) -> trimesh.Trimesh | None:
     """Затворената повърхност около вътрешните воксели (координати на облака), заглаждана с воксел: от собствените им
     вътре/вън, а не от дяловете им, така че тънка част (ръка, шия) да запази пълната си ширина."""
-    return M.hull_mesh(occ.astype(np.float32), axes, step, 0.5)
+    return M.hull_mesh(occ.astype(np.float32), axes, step, 0.5, joined=True)
 
 
 def on_table(job: Path, cloud: M.Cloud, ground_z: float) -> M.Cloud:

@@ -83,6 +83,38 @@ def test_a_thin_horn_lost_by_small_camera_errors_is_put_back():
     assert not (more & ~strict & away).any()
 
 
+def test_a_thin_part_joined_to_a_loose_shell_is_put_back_without_it(monkeypatch):
+    # Антена на кола играчка: при дяла, при който се появява, тя е едно цяло с рехава обвивка около цялата кола.
+    pts = body(horn=True)
+    views, masks = filmed(pts, off=0.0)
+    frac, axes, step = M.hull_volume(views, masks, S.MASK_SCALE, cloud_of(pts), cells=128)
+    grid = np.stack(np.meshgrid(*axes, indexing="ij"), -1)
+    strict = (frac >= 0.95) & ((((grid - [0, 0, 0.7]) / [1.05, 0.6, 0.65]) ** 2).sum(-1) <= 1)
+    horn = (frac >= 0.95) & ~strict & (grid[..., 2] > 1.0) & (grid[..., 0] > 0.6)
+    shell = ndimage.binary_dilation(strict, iterations=5) & ~strict & (grid[..., 2] > 0.1)
+    loose = np.where(strict, 1.0, np.where(horn, 0.86, np.where(shell, 0.84, 0.0)))
+    along = HORN[0] + np.linspace(0.3, 0.9, 40)[:, None] * (HORN[1] - HORN[0])
+
+    more, parts = OL.thin_parts(loose, strict, axes, step, np.eye(3), views, masks, S.MASK_SCALE)
+    assert parts == 1 and inside_at(more, axes, step, along).mean() > 0.9
+    assert (more & shell).sum() < 0.1 * shell.sum()  # само около мястото, на което е хванат
+    monkeypatch.setattr(OL, "THIN_FURTHER", (1,))
+    more, _ = OL.thin_parts(loose, strict, axes, step, np.eye(3), views, masks, S.MASK_SCALE)
+    assert inside_at(more, axes, step, along).mean() < 0.5  # както беше преди
+
+
+def test_smoothing_does_not_cut_a_thin_part_off():
+    # Антена, по-тънка при основата: заглаждането я късаше там и от повърхността оставаше само тялото.
+    occ = np.zeros((50, 50, 70), bool)
+    occ[5:45, 5:45, 5:30] = True
+    occ[24:28, 24:28, 33:62] = True
+    occ[25:27, 25:26, 30:33] = True
+    axes = [np.arange(n) + 0.5 for n in occ.shape]
+    assert OL.surface(occ, axes, 1.0).bounds[1, 2] > 60
+    occ[25:27, 25:26, 30:33] = False  # отделно парче и преди заглаждането: не е част от предмета
+    assert OL.surface(occ, axes, 1.0).bounds[1, 2] < 32
+
+
 def test_a_shape_without_thin_parts_stays_as_it_is():
     pts = body(horn=False)
     views, masks = filmed(pts, off=0.007)

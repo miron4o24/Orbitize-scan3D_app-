@@ -422,11 +422,33 @@ def free_space_limit(views: Views, points: np.ndarray, normals: np.ndarray, prob
     return np.where(seen >= 2, np.clip(share, 0, 1), 1.0)
 
 
-def hull_mesh(frac: np.ndarray, axes: list[np.ndarray], step: float, agree: float = HULL_AGREE):
+def rejoined(solid: np.ndarray, smooth: np.ndarray, level: float) -> np.ndarray:
+    """Заглаждането smooth на solid, без да къса тънкото. Антената на кола играчка е няколко клетки дебела; при основата
+    ѝ заглаждането слизаше под level, тя оставаше отделно парче и се губеше цялата. Клетките, които свързват две
+    парчета и само заглаждането ги е махнало, се връщат."""
+    pieces, n = ndimage.label(smooth > level)
+    if n < 2:
+        return smooth
+    all_round = np.ones((3, 3, 3))
+    gone, _ = ndimage.label(solid & (smooth <= level), all_round)
+    out = smooth.copy()
+    for k, box in enumerate(ndimage.find_objects(gone), 1):
+        wide = tuple(slice(max(0, b.start - 2), b.stop + 2) for b in box)
+        bridge = gone[wide] == k
+        near = ndimage.binary_dilation(bridge, all_round)
+        if len(np.unique(pieces[wide][near & (pieces[wide] > 0)])) > 1:
+            out[wide][near & solid[wide]] = 1.0  # и съседните ѝ, за да не остане тънка колкото косъм
+    return out
+
+
+def hull_mesh(
+    frac: np.ndarray, axes: list[np.ndarray], step: float, agree: float = HULL_AGREE, joined: bool = False
+):
     """Затворената повърхност, където дяловете пресичат `agree` (най-голямата част, нормали навън), None, ако няма
-    такава."""
+    такава. joined: тънкото, което заглаждането би откъснало, остава свързано (вижте rejoined)."""
     # Нулева граница, за да се затвори повърхността при ръбовете на кутията; дъното се затваря при масата.
-    vol = np.pad(ndimage.gaussian_filter(frac, 1.0), 1)
+    smooth = ndimage.gaussian_filter(frac, 1.0)
+    vol = np.pad(rejoined(frac >= agree, smooth, agree) if joined else smooth, 1)
     if vol.max() <= agree:
         return None
     verts, faces, _, _ = measure.marching_cubes(vol, agree)
