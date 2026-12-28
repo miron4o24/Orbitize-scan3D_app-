@@ -160,6 +160,8 @@ FLAP = 0.0125  # от размера: по-тънките от двойно то
 HULL_POINTS = 1_000_000  # точки вътре в обвивката, нарисувани във всеки кадър за проверка на маската му (вижте hull_view)
 BLUR = 1.5  # клетки: осредненият обем се заглажда преди извличане на повърхността (без това: трохи и ръбове)
 FACES = 200_000
+CRACK_NARROW = 2.0  # клетки: пукнатина е до два пъти толкова широка (1% от размера) ...
+CRACK_DEEP = 2.5  # ... и поне толкова дълбока под повърхността наоколо; 0: не се търсят (вижте fill_cracks)
 # Заглаждане, което пази ръбовете (вижте smooth_keeping_edges): стена се усреднява със съседите си само доколкото
 # нормалите им са близки (SMOOTH_TURN, разлика на единичните нормали: 0,35 е около 20 градуса), така че ситните
 # вълни по гладка повърхност изчезват, а ръб или стъпало остават остри. 0 прохода: изключено.
@@ -1047,6 +1049,23 @@ def near(mask: np.ndarray, reach: int) -> np.ndarray:
     return np.sqrt(np.minimum(d, far), dtype=np.float32)
 
 
+def fill_cracks(vol: np.ndarray, narrow: float, deep: float) -> int:
+    """Запълва на място пукнатините в обема (отрицателно = вътре): празнини, по-тесни от 2 * narrow клетки и влизащи на
+    над deep клетки под повърхността наоколо. Няколко разминаващи се кадъра прорязват такива по гладка стена (прозорец
+    и двигател на трактор); истински жлеб е плитък спрямо ширината си, а процеп между две части е по-широк. Връща
+    колко клетки са запълнени."""
+    reach = int(np.ceil(narrow))
+    within = near(near(vol < 0, reach) > narrow, int(np.ceil(narrow + deep)) + 1) - np.float32(narrow)  # под затворената повърхност
+    gap = (vol >= 0) & (within > 0)
+    core = gap & (within > deep)
+    if not core.any():
+        return 0
+    reach = int(np.ceil(narrow + deep))
+    gap &= near(core, reach) <= reach  # от дъното на пукнатината до ръба ѝ
+    vol[gap] = -np.minimum(within[gap] / TRUNC, 1)
+    return int(gap.sum())
+
+
 def hull_distance(hull: trimesh.Trimesh, lo: np.ndarray, shape, step: float, reach: int) -> np.ndarray:
     """Разстояние със знак (световни единици) от клетките на мрежата до обвивката: отрицателно вътре; до reach клетки."""
     inside = enclosed(hull, lo, shape, step)
@@ -1349,6 +1368,12 @@ def fuse(dense: Path, inputs: Path, crops_file: Path, out: Path) -> None:
             vol[:, :, : sheet.shape[2]][sheet] = 1.0
             note(f"thin sheet on the table cut off: {sheet.sum() * step**3 / size**3:.2%} of the size cubed")
     vol[[0, -1]] = vol[:, [0, -1]] = vol[:, :, [0, -1]] = 1.0  # затворено при границата на мрежата
+    if CRACK_DEEP > 0:
+        try:
+            filled = fill_cracks(vol, CRACK_NARROW, CRACK_DEEP)
+            note(f"cracks filled: {filled * step**3 / size**3:.4%} of the size cubed")
+        except MemoryError as e:
+            note(f"not enough memory to look for cracks, going on without it ({e})")
     verts, faces, _, _ = measure.marching_cubes(vol, 0.0)
     del vol
     verts, faces = largest_piece(verts, faces)

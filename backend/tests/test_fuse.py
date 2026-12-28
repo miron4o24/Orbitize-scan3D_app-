@@ -410,3 +410,28 @@ def test_only_the_largest_piece_of_the_surface_stays():
     assert left.is_watertight and abs(left.volume - ball.volume) < 1e-9
     assert F.signed_volume(verts, faces) == pytest.approx(ball.volume)
     assert F.signed_volume(verts, faces[:, ::-1]) == pytest.approx(-ball.volume)
+
+
+def test_a_thin_deep_crack_is_filled_but_a_groove_and_a_gap_stay():
+    """Кутия с пукнатина (2 клетки широка, 12 дълбока), плитък жлеб (4 широк, 2 дълбок) и процеп (10 широк)."""
+    solid = np.zeros((60, 40, 40), bool)
+    solid[5:55, 5:35, 5:35] = True
+    solid[14:16, 5:35, 23:] = False
+    solid[24:28, 5:35, 33:] = False
+    solid[38:48, 5:35, 20:] = False
+    vol = np.where(solid, -1.0, 1.0).astype(np.float32)
+    assert F.fill_cracks(vol, F.CRACK_NARROW, F.CRACK_DEEP) > 0
+    got = vol < 0
+    assert got[14:16, 8:32, 23:33].all()
+    assert not got[24:28, 8:32, 34].any() and not got[40:46, 8:32, 24:].any()
+    assert (got | ~solid).all()  # нищо не е изрязано
+    outside = np.ones_like(solid)
+    outside[5:55, 5:35, 5:35] = False
+    assert not got[outside].any()
+
+
+def test_a_shape_without_cracks_is_left_as_it_is():
+    g = np.stack(np.meshgrid(*[np.arange(48) - 23.5] * 3, indexing="ij"))
+    vol = np.clip((np.linalg.norm(g, axis=0) - 15) / F.TRUNC, -1, 1).astype(np.float32)
+    was = vol.copy()
+    assert F.fill_cracks(vol, F.CRACK_NARROW, F.CRACK_DEEP) == 0 and np.array_equal(vol, was)
