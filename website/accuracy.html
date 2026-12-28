@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="bg">
+<head>
+  <meta charset="utf-8">
+  <!-- Theme before anything is drawn: dark unless this browser chose light (assets/app.js). -->
+  <script src="assets/theme.js?v=37"></script>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Колко точно е · Orbitize</title>
+  <link rel="icon" href="assets/icon.svg?v=37" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="assets/icon-180.png?v=37">
+  <link rel="manifest" href="site.webmanifest">
+  <meta name="theme-color" content="#080b10">
+  <link rel="stylesheet" href="assets/style.css?v=37">
+</head>
+<body>
+<main class="wrap narrow legal">
+  <h1>Колко точно е</h1>
+  <p class="muted">Измерено на 28 декември 2026 г.</p>
+
+  <p>Точността не я казваме на око. Моделите се сравняват автоматично с точната форма на предмета. Тук са и резултатите,
+    които не ни харесват.</p>
+
+  <h2>AI модел от видео</h2>
+  <p>12 истински предмета, снимани с телефон, от набора <a href="https://navidataset.github.io" rel="noopener" target="_blank">NAVI</a> на Google.
+    За всеки има и точна форма от висококачествено 3D сканиране. Нашият сървър получава само видеото.</p>
+
+  <h3>Предмети, които програмата вижда за първи път</h3>
+  <p>По тях нищо не е настройвано преди първото измерване, затова тези числа са най-честните. След него е поправено само
+    едно: антената на колата, която липсваше. Средно моделът е на <b>0,31 %</b> от размера на предмета:
+    0,6 мм при предмет от 20 см.</p>
+  <div class="table-scroll">
+  <table>
+    <tr><th>Предмет</th><th>Обичайна грешка</th><th>При 20 см</th><th>Повърхност с грешка до 0,5 %</th></tr>
+    <tr><td>Фигурка на бик</td><td>0,20 %</td><td>0,4 мм</td><td>85 %</td></tr>
+    <tr><td>Кола играчка с антена</td><td>0,28 %</td><td>0,6 мм</td><td>71 %</td></tr>
+    <tr><td>Камион за боклук</td><td>0,34 %</td><td>0,7 мм</td><td>64 %</td></tr>
+    <tr><td>Гумено пате</td><td>0,41 %</td><td>0,8 мм</td><td>57 %</td></tr>
+  </table>
+  </div>
+
+  <h3>Предмети, по които програмата е подобрявана</h3>
+  <div class="table-scroll">
+  <table>
+    <tr><th>Предмет</th><th>Обичайна грешка</th><th>При 20 см</th><th>Повърхност с грешка до 0,5 %</th></tr>
+    <tr><td>Фигурка на динозавър</td><td>0,15 %</td><td>0,3 мм</td><td>90 %</td></tr>
+    <tr><td>Цветя, преспапие</td><td>0,16 %</td><td>0,3 мм</td><td>90 %</td></tr>
+    <tr><td>Училищен автобус</td><td>0,16 %</td><td>0,3 мм</td><td>95 %</td></tr>
+    <tr><td>Фигурка на лъв</td><td>0,18 %</td><td>0,4 мм</td><td>90 %</td></tr>
+    <tr><td>Фигурка на носорог</td><td>0,24 %</td><td>0,5 мм</td><td>79 %</td></tr>
+    <tr><td>Пожарна кола</td><td>0,27 %</td><td>0,5 мм</td><td>75 %</td></tr>
+    <tr><td>Кутия с цветни вратички</td><td>0,27 %</td><td>0,5 мм</td><td>73 %</td></tr>
+    <tr><td>Трактор</td><td>0,33 %</td><td>0,7 мм</td><td>68 %</td></tr>
+  </table>
+  </div>
+  <p>Обичайната грешка е медианата: половината повърхност е по-близо до точната форма, половината е по-далече. Брои се само
+    повърхността, която се вижда в поне три кадъра: дъното не се вижда и не се брои.</p>
+
+  <h2>Къде видеото още греши</h2>
+  <ul>
+    <li>Черни гуми и тъмни части: почти нямат шарка и излизат на бучки.</li>
+    <li>Гладки едноцветни предмети, като гуменото пате: формата е вярна, но долният ръб е грапав.</li>
+    <li>Тесни процепи и кухини, например кабината на камион, излизат запълнени.</li>
+    <li>Предмет върху поставка, която излиза от кадъра: носорог върху саксия стана с 52 % повърхност до 0,5 % и груб шев по гърба.</li>
+    <li>Дъното: предметът стои върху него и то не се вижда, затова е равно.</li>
+  </ul>
+
+  <h2>Инженерен режим</h2>
+  <p>10 детайла с известна форма, нарисувани на компютър като шест снимки от телефон. Измерени са само дължината, ширината и
+    височината, а всичко друго е прочетено от снимките. Числото показва каква част от обема съвпада: средно <b>96,8 %</b>,
+    а с мерките, които приложението предлага да се вземат с шублер, <b>98,7 %</b>.</p>
+  <div class="table-scroll">
+  <table>
+    <tr><th>Детайл</th><th>Само от снимките</th><th>С мерки от шублер</th></tr>
+    <tr><td>Моторна скоба</td><td>98,8 %</td><td>99,6 %</td></tr>
+    <tr><td>Лагерно тяло</td><td>98,7 %</td><td>99,2 %</td></tr>
+    <tr><td>Охладителен радиатор</td><td>98,6 %</td><td>99,8 %</td></tr>
+    <tr><td>Плоча с втулки</td><td>98,3 %</td><td>99,9 %</td></tr>
+    <tr><td>Вилка</td><td>98,0 %</td><td>100,0 %</td></tr>
+    <tr><td>Блок с джобове</td><td>97,4 %</td><td>99,6 %</td></tr>
+    <tr><td>Фланец с главина</td><td>97,2 %</td><td>97,4 %</td></tr>
+    <tr><td>Капак</td><td>96,7 %</td><td>98,8 %</td></tr>
+    <tr><td>Зъбно колело с главина</td><td>93,9 %</td><td>96,0 %</td></tr>
+    <tr><td>Кутия за електроника</td><td>90,6 %</td><td>96,3 %</td></tr>
+  </table>
+  </div>
+
+  <h3>Истински детайли</h3>
+  <p>Четири електрически части от набора <a href="http://cmp.felk.cvut.cz/t-less/" rel="noopener" target="_blank">T-LESS</a>, снимани с истинска
+    камера. Те са по-трудни: сенки, заоблени стени и дребни жлебове.</p>
+  <div class="table-scroll">
+  <table>
+    <tr><th>Детайл</th><th>Съвпадащ обем</th></tr>
+    <tr><td>Детайл 29</td><td>94,9 %</td></tr>
+    <tr><td>Детайл 27</td><td>94,6 %</td></tr>
+    <tr><td>Детайл 25</td><td>91,6 %</td></tr>
+    <tr><td>Детайл 09</td><td>72,0 %</td></tr>
+  </table>
+  </div>
+
+  <h2>Проверете ни</h2>
+  <p>Кодът е отворен. Видеото се проверява с <code>backend/scripts/navi_test.py</code>, а инженерният режим с
+    <code>backend/scripts/cad_bench.py</code>, в <a href="https://github.com/miron4o24/Orbitize-scan3D_app-" rel="noopener" target="_blank">хранилището на проекта</a>.</p>
+  <p class="small muted">NAVI: V. Jampani и др., „NAVI: Category-Agnostic Image Collections with High-Quality 3D Shape and Pose Annotations“, NeurIPS 2023,
+    <a href="https://arxiv.org/abs/2306.09109" rel="noopener" target="_blank">arXiv 2306.09109</a>, лиценз Apache 2.0.</p>
+</main>
+<script src="assets/config.js?v=37"></script>
+<script src="assets/app.js?v=37"></script>
+<script src="assets/pages/accuracy.js?v=37"></script>
+</body>
+</html>

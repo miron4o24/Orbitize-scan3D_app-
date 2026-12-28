@@ -23,6 +23,7 @@ from PIL import Image, ImageOps
 from scipy.spatial import cKDTree
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import seen_score as SS  # noqa: E402
 import video_test as VT  # noqa: E402  (слага и backend в пътя)
 
 from app import ai as AI  # noqa: E402
@@ -207,6 +208,7 @@ def rate(job: Path, truth: tuple | None = None, exact: trimesh.Trimesh | None = 
                f"turn {s['turn']:.2f} deg | extra {extra(mesh, M, truth):.1%} | {len(mesh.faces)} faces")  # fmt: skip
         rows.append((label, trimesh.Trimesh(VT.moved(M, mesh.vertices), mesh.faces, process=False)))
         np.savez(job / f"align_{label}.npz", M=M)
+    SS.rate(job)
     VT.sheet(rows, job / "sheet.png")
     strip(job, sorted(p.name for p in (job / "photos").glob("*.jpg")))
 

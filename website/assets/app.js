@@ -361,6 +361,7 @@
         el("nav", { "aria-label": "Долно меню" },
           el("a", { href: "index.html#modes" }, "Как работи"),
           el("a", { href: "index.html#faq" }, "Въпроси"),
+          el("a", { href: "accuracy.html" }, "Колко точно е"),
           el("a", { href: C.apkUrl }, "Приложение за Android"),
           el("a", { href: "privacy.html" }, "Поверителност"),
           el("a", { href: "terms.html" }, "Условия")),
