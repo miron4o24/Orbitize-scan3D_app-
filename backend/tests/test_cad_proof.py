@@ -121,6 +121,45 @@ def test_only_the_wall_of_a_canal_may_be_dark():
     assert not proof.looks(proof.slabs(step, 30.0), size, eye, grid)[1].any()
 
 
+@pytest.mark.parametrize("ring", [
+    [(3, 2), (13, 2), (13, 9), (3, 9)],
+    [(2.3, 1.6), (17.8, 4.1), (11.2, 18.7)],
+    [(1, 1), (18, 1), (18, 6), (7, 6), (7, 17), (1, 17)],
+])  # fmt: skip
+@pytest.mark.parametrize("turn", [1, -1])
+def test_a_shape_is_filled_by_the_middles_of_the_cells(ring, turn):
+    """Правоъгълник от 10 на 7 клетки става точно 70 клетки, а не с по една повече във всяка посока."""
+    from shapely import contains_xy
+    from shapely.geometry import Polygon
+
+    u, v = np.meshgrid(np.arange(20) + 0.5, np.arange(20) + 0.5, indexing="ij")
+    got = proof.fill(ring[::turn], 20, 20)
+    assert (got == contains_xy(Polygon(ring), u, v)).all()
+    assert abs(got.sum() - Polygon(ring).area) < 6
+    if len(ring) == 4:
+        assert got.sum() == 70
+
+
+def test_a_shape_outside_the_grid_fills_what_is_inside():
+    assert proof.fill([(-5, -5), (25, -5), (25, 25), (-5, 25)], 20, 20).all()
+    assert proof.fill([(-9, 5), (4, 5), (4, 8), (-9, 8)], 20, 20).sum() == 4 * 3
+    assert not proof.fill([(30, 2), (40, 2), (40, 9), (30, 9)], 20, 20).any()
+
+
+def test_only_the_floor_next_to_the_walls_is_shaded():
+    """Канал, широк 20 клетки: до четвърт от него от двете страни, но не повече от most; материалът никога."""
+    made = np.ones((60, 40), bool)
+    made[20:40] = False
+    for most, wide in ((50, 5), (3, 3)):
+        dark = proof.shaded(made, most)
+        assert np.flatnonzero(dark[:, 20]).tolist() == [*range(20, 20 + wide), *range(40 - wide, 40)]
+        assert not (dark & made).any()
+        assert (proof.shaded(made.T, most) == dark.T).all()
+    step = np.ones((60, 40), bool)
+    step[30:] = False  # отворено навън: няма втора стена
+    assert not proof.shaded(step, 50).any()
+
+
 def test_an_outline_wall_at_the_floor_of_a_step_has_its_size():
     from app.cad import assemble as AS
 
