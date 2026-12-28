@@ -12,8 +12,8 @@ export type Quality = 'quick' | 'detailed';
 export const PRO_INFO: Record<ProMethod, { label: string; time: string; minutes: number }> = {
   express: { label: 'Експресно', time: '~5 мин', minutes: 5 },
   edit: { label: 'Табелка с име', time: '~1–3 мин', minutes: 2 },
-  single: { label: 'ИИ модел', time: '~12 мин', minutes: 12 },
-  sam3: { label: 'ИИ модел', time: '~12 мин', minutes: 12 }, // старият тестов трети режим: вече същото като single
+  single: { label: 'ИИ модел', time: '~18 мин', minutes: 18 },
+  sam3: { label: 'ИИ модел', time: '~18 мин', minutes: 18 }, // старият тестов трети режим: вече същото като single
   photo: { label: 'ИИ от снимка', time: '~3 мин', minutes: 3 }, // TRELLIS ~1 мин, TripoSR на сървъра ~3 мин
 };
 

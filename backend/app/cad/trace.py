@@ -13,7 +13,7 @@ import numpy as np
 import shapely
 from shapely.geometry import LineString, Polygon
 
-from . import fit
+from . import fit, repeat
 
 NODES = 240  # очертанието може да се чупи на толкова равни места и във върховете си (до CORNER от него)
 CORNER = 0.0012
@@ -230,6 +230,9 @@ def even(outer: np.ndarray, U: float, V: float) -> np.ndarray:
     from scipy import ndimage as nd
     from skimage import measure
 
+    gear = repeat.teeth(outer, U, V)
+    if gear is not None:  # зъбите рядко са симетрични спрямо осите на снимката: средното с огледалото ги размазва
+        return np.array(gear[0])
     k = EVEN_CELLS / max(U, V)
     n, m = max(3, round(U * k)), max(3, round(V * k))
     im = Image.new("1", (n, m))

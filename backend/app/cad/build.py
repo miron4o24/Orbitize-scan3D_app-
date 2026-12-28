@@ -108,6 +108,8 @@ def clean(raw: dict) -> dict:
                 raise D.DesignError("Непознат ъгъл на очертание.")
             d["views"][view] |= {"curve": True, "free": True, "corners": sorted(set(corners)),
                                  "arcs": clean_arcs(spec.get("arcs"), corners)}  # fmt: skip
+            if type(spec.get("teeth")) is int and 4 * spec["teeth"] == len(pts):
+                d["views"][view]["teeth"] = spec["teeth"]
     for f in (raw.get("features") or [])[:60]:
         t = f.get("t") if isinstance(f, dict) else None
         if t not in FEATURE_KEYS or not D.DIM_ID.match(str(f.get("id", ""))):

@@ -712,6 +712,8 @@ def describe(d: dict) -> list[dict]:
         plain = len(pts) == 4 and all(p[0][1:] in "0LWH" and p[1][1:] in "0LWH" for p in pts)
         if spec.get("round"):
             text = "кръг" if abs(total(d, VIEW_AXES[view][0]) - total(d, VIEW_AXES[view][1])) < 1e-6 else "елипса"
+        elif spec.get("teeth"):
+            text = f"зъбно колело с {spec['teeth']} зъба"
         elif spec.get("curve"):
             sharp = len(spec.get("corners") or [])
             text = ("прави и дъги по снимката" if spec.get("arcs") or sharp == len(pts) else "гладка форма по снимката"

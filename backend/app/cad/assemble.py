@@ -9,7 +9,7 @@ from shapely.geometry import Polygon
 from . import design as D
 from . import fit
 from . import ports as PT
-from . import trace
+from . import repeat, trace
 
 TURNED_SYM = 0.93  # очертание, огледално на себе си поне толкова (IoU), е от струг
 TURNED_DIAM = 0.08  # W и H в рамките на 8%: кръгло сечение
@@ -105,6 +105,9 @@ def assemble(views: dict, L: float, W: float, H: float, flat: bool = False) -> d
             v = v | {"outer": outer}
         if circle:
             d["views"][name] = {"pts": D.box(a, b), "round": True}
+            continue
+        if gear := toothed_view(d, v["outer"], a, b, v["U"], v["V"]):
+            d["views"][name] = gear
             continue
         cs = fit.corners(v["outer"], v["U"], v["V"], raw=True)
         if cs is not None:
@@ -286,6 +289,8 @@ FINE_RADIUS = 0.012  # радиус под толкова от размера е
 def fine_view(d: dict, cs: list, a: str, b: str, U: float, V: float, name: str, radius_dims: list,
               planes: list[tuple[str, float, str]] = ()) -> dict:
     """fine_levels, но нивата не бива да пресекат очертанието: тогава без вече известните стени, накрая и без нива."""
+    if gear := toothed_view(d, [c[:2] for c in cs], a, b, U, V):
+        return gear
     for near, most in ((planes, ASK_MOST), ((), ASK_MOST), ((), 0)):
         spec = fine_levels(d, cs, a, b, U, V, name, radius_dims, near, most)
         at = [(D.coord(d, p[0]), D.coord(d, p[1])) for p in spec["pts"]]
@@ -447,6 +452,16 @@ def radius_dim(d: dict, known: list, r: float, view: str, outward: bool = True) 
                   optional=True, show={"view": view, "radius": True})  # fmt: skip
     known.append((r, i, outward))
     return i
+
+
+def toothed_view(d: dict, outer, a: str, b: str, U: float, V: float) -> dict | None:
+    """Зъбно колело (repeat.teeth): само прави от ъгъл до ъгъл, които следват общите размери. Стъпалата между зъбите не
+    се питат и не се наместват поотделно: така се местеха само няколко от тях."""
+    pts, sharp = repeat.teeth(np.asarray(outer, float), U, V) or ([], False)
+    if not sharp:
+        return None
+    rows = [[D.frac_level(a, u, U), D.frac_level(b, w, V), None] for u, w in pts]
+    return {"pts": rows, "free": True, "curve": True, "corners": list(range(len(rows))), "arcs": [], "teeth": len(rows) // 4}
 
 
 def free_view(d: dict, v: dict, a: str, b: str, view: str) -> dict:
