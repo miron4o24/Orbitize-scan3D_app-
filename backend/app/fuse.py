@@ -36,11 +36,13 @@ from skimage import measure
 if __package__:
     from . import depth as D
     from . import parallel as PAR
+    from . import relief as RE
     from . import settle as SE
 else:  # изпълнение като скрипт: импортира пакета по пътя му
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
     from app import depth as D
     from app import parallel as PAR
+    from app import relief as RE
     from app import settle as SE
 
 # От размера на предмета: клетката на мрежата. 0,25% (400 клетки по него) пази детайла на отпечатък от 10 см до около
@@ -234,6 +236,7 @@ FACING_MIN = 0.15
 OUTLIER = 0.3
 SETTLE = True  # дълбочините първо се наместват една спрямо друга (app/settle.py); без това кадрите на трактор се съгласяват
 # само за 41% от повърхността му (с него: 60%) и покривът му ставаше пирамида от обвивката
+RELIEF = True  # плиткият релеф на гладък предмет се връща от посоките в кадрите (app/relief.py)
 PASSES = 2  # проходи за гласуване, всеки пропуска несъгласуваното с предишния (1: нищо не се пропуска)
 BLOCK = 500_000  # клетки, върху които една нишка работи наведнъж (вижте vote_block)
 
@@ -1224,6 +1227,7 @@ def fuse(dense: Path, inputs: Path, crops_file: Path, out: Path) -> None:
         bends = SE.settled([f[:3] for f in frames], size, say=note)
         frames = [(f[0], f[1], bend(f[2]), f[3], bend(f[4]), *(None if a is None else bend(a) for a in f[5:7]))
                   for bend, f in zip(bends, frames)]  # fmt: skip
+    facings = RE.directions(frames) if RELIEF else None
     if frames[0][5] is not None:
         # Измерената дълбочина гласува сама (RAW_OFF) само където съседните кадри я потвърждават.
         first = [(f[0], f[1], np.where(f[5] > 0, f[5], f[2])) for f in frames]
@@ -1349,6 +1353,10 @@ def fuse(dense: Path, inputs: Path, crops_file: Path, out: Path) -> None:
             if DENT_WAVE > 0:
                 mesh, smooth = calm_dents(mesh)
                 note(f"smooth: {smooth:.0%} of the surface{'' if smooth > DENT_SMOOTH[0] else ', dents are left as they are'}")
+                if facings and shiny == 0 and smooth > DENT_SMOOTH[0]:
+                    much = min((smooth - DENT_SMOOTH[0]) / (DENT_SMOOTH[1] - DENT_SMOOTH[0]), 1.0)
+                    mesh = RE.bent(mesh, *RE.targets(mesh, facings, to_up), much)
+                    note("shallow relief put back from the directions seen in the frames")
         if held is not None and SNAP_TOL > 0:
             at = np.clip(np.round((mesh.vertices - lo) / step).astype(int), 0, shape - 1)
             pool = ndimage.binary_dilation(held.reshape(tuple(shape)))[at[:, 0], at[:, 1], at[:, 2]]
