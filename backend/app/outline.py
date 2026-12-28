@@ -320,7 +320,8 @@ def measured(job: Path, work: Path, dense: Path, views: M.Views, masks: list, cl
     fused = None
     if dense_cloud:
         P.carved_hull(work, dense, views, masks, cloud, sh, found)  # AI дълбочината (app/depth.py) за сливането
-        fused = P.fused_surface(work, dense, views, cloud, outline, sh, voxel, flap, passes or P.F.PASSES)
+        fused = P.fused_surface(work, dense, views, cloud, outline, sh, voxel, flap, passes or P.F.PASSES,
+                                masks)
         for p in dense.glob("*.dmap"):
             p.unlink(missing_ok=True)
     if fused is None:

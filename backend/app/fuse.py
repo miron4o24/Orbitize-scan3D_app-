@@ -37,12 +37,14 @@ if __package__:
     from . import depth as D
     from . import parallel as PAR
     from . import relief as RE
+    from . import rims as RI
     from . import settle as SE
 else:  # изпълнение като скрипт: импортира пакета по пътя му
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
     from app import depth as D
     from app import parallel as PAR
     from app import relief as RE
+    from app import rims as RI
     from app import settle as SE
 
 # От размера на предмета: клетката на мрежата. 0,25% (400 клетки по него) пази детайла на отпечатък от 10 см до около
@@ -1136,6 +1138,20 @@ def vote_block(frames: list, world: np.ndarray, cells: np.ndarray, tsdf: np.ndar
     return dropped
 
 
+def along_outlines(mesh: trimesh.Trimesh, z, to_up: np.ndarray, ground_z: float) -> trimesh.Trimesh:
+    """Ръбовете на модела, наместени по очертанията в кадрите (app/rims.py); при грешка моделът остава какъвто е."""
+    try:
+        views = [(R, C, K, z[f"rim_mask_{i}"]) for i, (R, C, K) in enumerate(zip(z["rim_R"], z["rim_C"], z["rim_K"]))]
+        mesh, info = RI.fitted(mesh, views, to_up, ground_z)
+        if "after" in info:
+            note(f"edges along the outlines of {info['frames']} frames: silhouettes agree {info['before']:.2%} -> "
+                 f"{info['after']:.2%}, moved {info['moved']:.2%} of the size on average, {info['most']:.2%} at most"
+                 + ("" if info["used"] else "; not better, left as it was"))  # fmt: skip
+    except Exception as e:  # noqa: BLE001 (и без това моделът е добър)
+        note(f"edges along the outlines: failed ({e!r}), going on without it")
+    return mesh
+
+
 def fuse(dense: Path, inputs: Path, crops_file: Path, out: Path) -> None:
     z = np.load(inputs)
     names = [str(n) for n in z["names"]]
@@ -1364,6 +1380,8 @@ def fuse(dense: Path, inputs: Path, crops_file: Path, out: Path) -> None:
                         note("shallow relief put back from the directions seen in the frames")
                     except MemoryError as e:
                         note(f"not enough memory for the shallow relief, going on without it ({e})")
+        if "rim_K" in z.files:
+            mesh = along_outlines(mesh, z, to_up, ground_z)
         if held is not None and SNAP_TOL > 0:
             at = np.clip(np.round((mesh.vertices - lo) / step).astype(int), 0, shape - 1)
             pool = ndimage.binary_dilation(held.reshape(tuple(shape)))[at[:, 0], at[:, 1], at[:, 2]]

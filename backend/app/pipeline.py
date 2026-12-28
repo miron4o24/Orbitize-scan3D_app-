@@ -632,20 +632,38 @@ def sharpened_masks(work: Path, dense: Path, views: M.Views, masks: list, cloud:
 COARSER = 1.4  # толкова по-едра е мрежата на сливането при втория опит (под половината от паметта)
 
 
+def rim_inputs(images: Path, views: M.Views, masks: list) -> dict:
+    """Камерите и очертанията за app/rims.py, с K за пикселите на самата маска."""
+    Ks = []
+    for name, (fx, fy, cx, cy), m in zip(views.names, views.K, masks):
+        with Image.open(images / name) as im:
+            sx, sy = m.shape[1] / im.size[0], m.shape[0] / im.size[1]
+        Ks.append([[fx * sx, 0, cx * sx], [0, fy * sy, cy * sy], [0, 0, 1]])
+    return {"rim_K": np.array(Ks), "rim_R": views.R, "rim_C": views.centers,
+            **{f"rim_mask_{i}": m for i, m in enumerate(masks)}}  # fmt: skip
+
+
 def fused_surface(work: Path, dense: Path, views: M.Views, cloud: M.Cloud, hull: trimesh.Trimesh | None, sh,
-                  voxel: float = F.VOXEL, flap: float | None = None, passes: int = F.PASSES):  # fmt: skip
+                  voxel: float = F.VOXEL, flap: float | None = None, passes: int = F.PASSES,
+                  masks: list | None = None):  # fmt: skip
     """Повърхността, слята от картите на дълбочината на кадрите (app/fuse.py), или None: няма обвивка или изрязвания с
     AI дълбочина, стъпката се е провалила или гъстите точки не са съгласни с нея (тогава Поасон върху гъстите
-    точки)."""
+    точки). masks: очертанията на предмета в кадрите, по които се наместват ръбовете (app/rims.py)."""
     crops = work / CROPS
     if hull is None or not crops.exists():
         return None
     inputs, out = work / "fuse_inputs.npz", work / "fused.ply"
+    try:
+        rims = rim_inputs(dense / "images", views, masks) if masks is not None else {}
+    except OSError as e:  # тогава ръбовете остават от дълбочината
+        rims = {}
+        note(work.parent, f"edges along the outlines: skipped ({e})")
     mesh = None
     for grow in (1.0, COARSER):  # втори опит с по-малко памет: без сливането остава само гладката форма от очертанията
         np.savez(inputs, names=np.array(views.names), to_up=cloud.to_up, voxel=voxel * grow, passes=passes,
                  flap=F.FLAP if flap is None else flap, most=F.MAX_VOXELS / grow**3,
-                 ground_z=np.nan if cloud.ground_z is None else cloud.ground_z, hull_v=hull.vertices, hull_f=hull.faces)  # fmt: skip
+                 ground_z=np.nan if cloud.ground_z is None else cloud.ground_z, hull_v=hull.vertices, hull_f=hull.faces,
+                 **rims)  # fmt: skip
         try:
             sh("fusing depth", [sys.executable, F.__file__, dense, inputs, crops, out])
             info = json.loads(out.with_suffix(".json").read_text())
@@ -803,7 +821,7 @@ def run(
     # гъстите точки отрязваше предната част на черната дръжка на дрелка (малко шумни точки там), а сливането се държи
     # близо до обвивката си.
     outline = M.hull_mesh(*found) if found is not None else None
-    mesh = fused_surface(work, dense, views, cloud, outline, sh, EXPRESS_VOXEL if express else F.VOXEL)
+    mesh = fused_surface(work, dense, views, cloud, outline, sh, EXPRESS_VOXEL if express else F.VOXEL, masks=masks)
     for p in dense.glob("*.dmap"):  # по 40 MB
         p.unlink(missing_ok=True)
     if mesh is None:
