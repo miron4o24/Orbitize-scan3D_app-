@@ -467,16 +467,17 @@ def surfaces(inside: np.ndarray) -> int:
 def test_frames_of_one_side_that_disagree_make_one_surface_not_two():
     seen = [(a, 8 * (k % 2)) for k, a in enumerate(range(-20, 21, 5))]  # половината виждат стената 8 клетки по-назад
     assert surfaces(voted(seen, 6, 6)) == 2  # тясната ивица: люспа, празно и пак повърхност
-    one = voted(seen, 15, 2)
+    one = voted(seen, 12, F.BEHIND)
     assert surfaces(one) == 1
     assert 25 <= np.flatnonzero(one)[0] <= 33  # между двете
 
 
 def test_a_plate_seen_from_both_sides_stays_thin():
     seen = [(a, 0) for a in range(-20, 21, 10)] + [(a, 4) for a in range(160, 201, 10)]  # дебела 4 клетки
-    assert voted(seen, 15, 15).sum() > 15  # всеки кадър гласува дълбоко: плочката надебелява
-    assert voted(seen, 6, 6).sum() == 8  # и с тясната ивица, до два пъти
-    thin = np.flatnonzero(voted(seen, 15, 2))
+    narrow = voted(seen, 6, 6)
+    assert voted(seen, 12, 12).sum() > narrow.sum() + 8  # всеки кадър гласува дълбоко: плочката надебелява
+    assert np.array_equal(voted(seen, 12, F.BEHIND), narrow)  # от коя страна е празно я пази, както с тясната ивица
+    thin = np.flatnonzero(voted(seen, 12, 2))
     assert 3 <= len(thin) <= 5 and 24 <= thin[0] and thin[-1] <= 30
 
 
