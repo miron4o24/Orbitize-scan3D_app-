@@ -30,7 +30,7 @@ export function Outlines({
   error: string | null;
   onNext: (changed: boolean) => void;
   onBack: () => void;
-  onRetake: (photo: CadPhoto) => void;
+  onRetake?: (photo: CadPhoto) => void; // без него: готовият пример, няма какво да се снима
 }) {
   const s = useStyles();
   const c = useColors();
@@ -48,10 +48,13 @@ export function Outlines({
           setStamps((st) => ({ ...st, [open]: Date.now() }));
         }}
         onDone={() => setOpen(null)}
-        onRetake={() => {
-          setOpen(null);
-          onRetake(open);
-        }}
+        onRetake={
+          onRetake &&
+          (() => {
+            setOpen(null);
+            onRetake(open);
+          })
+        }
       />
     );
 
@@ -87,7 +90,7 @@ export function Outlines({
 
 type Mode = 'add' | 'remove';
 
-function Fix({ jobId, photo, onChanged, onDone, onRetake }: { jobId: string; photo: CadPhoto; onChanged: () => void; onDone: () => void; onRetake: () => void }) {
+function Fix({ jobId, photo, onChanged, onDone, onRetake }: { jobId: string; photo: CadPhoto; onChanged: () => void; onDone: () => void; onRetake?: () => void }) {
   const s = useStyles();
   const c = useColors();
   const [mode, setMode] = useState<Mode>('add');
@@ -166,7 +169,7 @@ function Fix({ jobId, photo, onChanged, onDone, onRetake }: { jobId: string; pho
       {error && <ErrorText>{error}</ErrorText>}
       <Button title="Готово" variant="brand" icon="checkmark" disabled={busy} onPress={onDone} />
       {points.length > 0 && <Button title="Обратно към автоматичното" variant="secondary" icon="refresh" disabled={busy} onPress={() => send([])} />}
-      <Button title="Снимай тази страна отново" variant="ghost" icon="camera-outline" disabled={busy} onPress={onRetake} />
+      {onRetake && <Button title="Снимай тази страна отново" variant="ghost" icon="camera-outline" disabled={busy} onPress={onRetake} />}
     </Screen>
   );
 }

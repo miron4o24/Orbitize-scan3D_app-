@@ -53,6 +53,7 @@ ADD --checksum=sha256:8976b90a87ba50a6a72217a5ff994f7d25ce16f2229fcc1ed259e1294c
 WORKDIR /srv
 COPY app ./app
 COPY tests ./tests
+COPY examples ./examples
 ENV DATA_DIR=/data QT_QPA_PLATFORM=offscreen
 VOLUME /data
 EXPOSE 8000

@@ -30,6 +30,7 @@
   let sizes = {}, oi = 0;
   let asked = [], answers = {}, qi = 0;
   let finished = false;
+  let example = null; // готовият пример (сървър examples/bracket): снимките и общите мерки идват от сървъра
 
   const order = () => (flat ? ["top", "bottom"] : SHOTS.map((x) => x.photo));
   const mmText = (v) => String(Math.round(v * 100) / 100).replace(".", ",");
@@ -110,7 +111,7 @@
     ["CAD файловете", "STEP за SolidWorks, Fusion, FreeCAD, Onshape; кодът на модела; STL; чертеж."],
   ];
 
-  function intro() {
+  function intro(error) {
     const pick = (isFlat) => () => { flat = isFlat; drawPhotos(); };
     show(
       head("Инженерен режим", "Детайл 1:1 от снимки и мерки", "Снимките казват каква е формата, вашите мерки казват колко е голяма. Моделът е само от вашите числа."),
@@ -120,10 +121,32 @@
         el("div", { class: "eng-choose" },
           choice("cube", "Обемен предмет", "Снимки от всички страни (до 6): кутия, флашка, капачка, вал", pick(false), true),
           choice("note", "Плосък детайл", "Само отгоре и отдолу: кука, пластина, шайба, уплътнение. Една дебелина навсякъде", pick(true)),
+          choice("sparkle", "Пробвай с готов пример", "Без детайл и без снимане: скоба за мотор с шест готови снимки. Нарисувана е на компютър", tryExample),
+          errorBox(error),
           el("p", { class: "small muted" }, "Нужни са ви снимки на предмета и нещо, с което да мерите: линийка или шублер."))));
   }
   function choice(ic, title, sub, onclick, primary) {
     return el("button", { type: "button", class: `eng-choice ${primary ? "primary" : ""}`, onclick }, icon(ic), el("span", {}, el("b", {}, title), el("small", {}, sub)));
+  }
+
+  // Готовият пример: снимките вече са на сървъра, остава само да се прочетат. После всичко е като с истински детайл.
+  async function tryExample() {
+    waiting("Чета снимките…", "Намирам детайла на всяка снимка от примера. До половин минута.");
+    try {
+      example = await api("/jobs/example", { method: "POST" });
+      jobId = example.job.id;
+      flat = false;
+      plan = await api(`/jobs/${jobId}/cad/read`, { method: "POST", json: { flat } });
+      oi = 0;
+      outlines();
+    } catch (err) { leaveExample(err.message); }
+  }
+  function leaveExample(error) {
+    if (jobId) api(`/jobs/${jobId}`, { method: "DELETE" }).catch(() => {});
+    jobId = creating = example = plan = state = null;
+    sizes = {}; answers = {}; asked = [];
+    outlineChanged = false;
+    intro(typeof error === "string" ? error : null);
   }
 
   // --- 1. Снимки ---------------------------------------------------------------------------------------------------
@@ -188,7 +211,8 @@
     next.onclick = () => (outlineChanged ? reread() : overall());
     show(head("Инженерен CAD · проверка", "Очертанията", "Оранжевата линия трябва да следва точно предмета на всяка снимка. Ако хваща ръката, телефона или сянката, или изпуска част, натиснете снимката."),
       grid, errorBox(error),
-      el("div", { class: "row-actions" }, next, el("button", { class: "btn btn-ghost", onclick: drawPhotos }, "Назад към снимките")));
+      el("div", { class: "row-actions" }, next, example ? el("button", { class: "btn btn-ghost", onclick: leaveExample }, "Изход от примера")
+        : el("button", { class: "btn btn-ghost", onclick: drawPhotos }, "Назад към снимките")));
   }
 
   // Докосване върху предмета го изрязва наново (MobileSAM на сървъра); "Не е предметът" маха това, което не трябва.
@@ -236,7 +260,7 @@
       seg, wrap, msg,
       el("div", { class: "row-actions" },
         el("button", { class: "btn btn-primary amber-btn", onclick: () => outlines() }, icon("check"), "Готово"), reset,
-        el("button", { class: "btn btn-ghost", onclick: drawPhotos }, "Снимай тази страна отново")));
+        example ? null : el("button", { class: "btn btn-ghost", onclick: drawPhotos }, "Снимай тази страна отново")));
     setMode("add");
     load();
   }
@@ -265,7 +289,7 @@
     measureScreen({
       kicker: `Общите размери · ${oi + 1} от ${plan.overall.length}`, q: { ...q, kind: q.id === "D" ? "diameter" : "length" },
       hint: guess ? `${q.hint || ""} По снимката: около ${mmText(guess)} мм.` : q.hint, image: `/jobs/${jobId}/cad/question/${q.id}.png?s=${plan.stamp}`,
-      value: sizes[q.id], zero: false, index: oi, count: plan.overall.length,
+      value: sizes[q.id] ?? example?.sizes[q.id], zero: false, index: oi, count: plan.overall.length,
       error: error || (oi === 0 && plan.warnings.length ? plan.warnings.join(" ") : null),
       onBack: () => (oi > 0 ? (oi--, overall()) : outlines()),
       onAnswer: async (v) => {
@@ -303,7 +327,8 @@
     const invalid = el("div");
     const next = el("button", { class: "btn btn-primary amber-btn btn-lg", type: "submit" }, last ? icon("cube") : null, last ? "Построй модела" : "Напред");
     const form = el("form", { class: "mm-form" }, el("div", { class: "mm-line" }, input, el("span", { class: "mono muted" }, "мм")),
-      q.est != null ? el("p", { class: "small muted" }, `От снимката ≈ ${mmText(q.est)} мм (само ориентир)`) : null, invalid, errorBox(error),
+      q.est != null ? el("p", { class: "small muted" }, `От снимката ≈ ${mmText(q.est)} мм (само ориентир)`) : null,
+      example ? el("p", { class: "small muted" }, "Това е пример и мярката вече е попълнена. С ваш детайл тук пишете числото от шублера.") : null, invalid, errorBox(error),
       el("div", { class: "row-actions" }, next,
         q.est != null ? el("button", { class: "btn btn-secondary", type: "button", onclick: () => onAnswer(null) }, `Не мога да го измеря (остава ${mmText(q.est)} мм)`) : null,
         onBuild && !last ? el("button", { class: "btn btn-secondary", type: "button", onclick: onBuild }, icon("cube"), "Стига толкова, построй") : null,
@@ -413,7 +438,7 @@
       el("p", { class: "small muted" }, "Оранжевото е това, което ще се построи. Отвор, който го няма (отблясък от светкавицата), натиснете, за да го махнете."),
       el("div", { class: "eng-views" }, views),
       errorBox(error),
-      el("div", { class: "row-actions" }, next, el("button", { class: "btn btn-ghost", onclick: drawPhotos }, icon("back"), "Снимай отново")));
+      el("div", { class: "row-actions" }, next, example ? null : el("button", { class: "btn btn-ghost", onclick: drawPhotos }, icon("back"), "Снимай отново")));
   }
 
   function addForm(turned, close) {
@@ -472,7 +497,7 @@
     const index = extra ? qi - main : qi, count = extra ? asked.length - main : main;
     measureScreen({
       kicker: `${extra ? "По желание" : "Инженерен CAD"} · мярка ${index + 1} от ${count}`, q, hint: q.hint, image: `/jobs/${jobId}/cad/question/${q.id}.png?s=${state.stamp}`,
-      value: answers[q.id], zero: true, index, count, error, last: qi === asked.length - 1,
+      value: answers[q.id] ?? (example ? q.est : null), zero: true, index, count, error, last: qi === asked.length - 1,
       onBuild: extra ? () => build(answers) : null,
       onBack: () => (qi === main ? more() : qi > 0 ? (qi--, measureOne()) : review()),
       onAnswer: (v) => {
@@ -492,7 +517,7 @@
       const job = await api(`/jobs/${jobId}/cad/build`, { method: "POST", json: { design: measured.design } });
       finished = true;
       const size = ((job.report && job.report.cad && job.report.cad.size_mm) || []).map(mmText).join(" × ");
-      await api(`/me/scans/${jobId}`, { method: "PATCH", json: { title: `CAD детайл ${size} мм`.trim() } }).catch(() => {});
+      await api(`/me/scans/${jobId}`, { method: "PATCH", json: { title: `${example ? `Пример: ${example.name}` : "CAD детайл"} ${size} мм`.trim() } }).catch(() => {});
       location.href = `scan.html?id=${encodeURIComponent(jobId)}`;
     } catch (err) {
       if (asked.length > chiefs()) more(err.message);

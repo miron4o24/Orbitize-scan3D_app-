@@ -296,3 +296,33 @@ def test_flat_part_from_top_and_bottom_only(client):
     rounded = client.post(f"/jobs/{job}/cad/build", json={"design": round_["design"]}).json()["report"]["cad"]
     assert rounded["size_mm"] == pytest.approx([60.0, 30.0, 3.0], abs=0.01)
     assert rounded["volume_mm3"] < built["volume_mm3"] - math.pi * 9 * 3 - 50  # с отвора и заоблените ръбове
+
+
+def test_the_ready_example_is_a_job_with_all_its_photos_and_goes_through_the_same_steps(client):
+    from app import jobs, main
+
+    got = client.post("/jobs/example").json()
+    job = got["job"]["id"]
+    assert got["sizes"] == {"L": 60, "W": 50, "H": 50} and got["name"] and "компютър" in got["about"]
+    names = {p.name for p in (jobs.job_dir(job) / "photos").iterdir()}
+    assert names == {f"{v}.jpg" for v in ("top", "front", "back", "right", "left", "bottom")}
+    assert client.get(f"/jobs/{job}").json()["state"] == "uploading"
+    plan = client.post(f"/jobs/{job}/cad/read", json={}).json()
+    assert {q["id"] for q in plan["overall"]} == {"L", "W", "H"}
+    assert client.post("/jobs/example").json()["job"]["id"] != job  # всеки опит е нова задача
+    assert client.delete(f"/jobs/{job}").status_code == 200 and not jobs.job_dir(job).exists()
+    assert (main.EXAMPLES / "bracket" / "top.jpg").exists()  # трие се копието, не примерът
+
+
+def test_without_the_example_files_the_server_says_so_and_leaves_no_job(client, tmp_path, monkeypatch):
+    from app import jobs, main
+
+    monkeypatch.setattr(main, "EXAMPLES", tmp_path / "none")
+    before = jobs.count()
+    r = client.post("/jobs/example")
+    assert r.status_code == 503 and "Примерът" in r.json()["detail"]
+    assert jobs.count() == before
+
+
+def test_the_example_needs_a_profile_like_any_other_job(client):
+    assert client.post("/jobs/example", headers={"Authorization": "Bearer x"}).status_code == 401

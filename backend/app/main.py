@@ -11,6 +11,7 @@ import threading
 import time
 import zipfile
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Annotated, Literal
 
 import trimesh
@@ -145,6 +146,33 @@ def create_job(p: Principal = Depends(principal)):
             shutil.rmtree(jobs.job_dir(job_id), ignore_errors=True)
             raise
     return jobs.public(job_id)
+
+
+# Готовите примери за инженерния режим: папка със снимки (top.jpg, front.jpg...) и example.json с името и общите мерки.
+EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
+
+
+@app.post("/jobs/example")
+def create_example(p: Principal = Depends(principal)):
+    """Нова задача с вече качени снимки на пробен детайл: инженерният режим се пробва без детайл и без снимане."""
+    home = EXAMPLES / "bracket"
+    try:
+        about = json.loads((home / "example.json").read_text(encoding="utf-8"))
+        photos = sorted(home.glob("*.jpg"))
+    except (OSError, ValueError):
+        photos = []
+    if not photos:
+        raise HTTPException(503, "Примерът не е на сървъра.")
+    job = create_job(p)
+    try:
+        for photo in photos:
+            shutil.copyfile(photo, jobs.job_dir(job["id"]) / "photos" / photo.name)
+        jobs.write(job["id"], example=home.name)
+    except OSError as e:
+        A.delete_job_files(job["id"], worker)
+        A.forget_scan(job["id"])
+        raise HTTPException(503, "Примерът не можа да се подготви. Опитайте пак.") from e
+    return {"job": job, "name": about["name"], "about": about["about"], "sizes": about["sizes"]}
 
 
 @app.get("/jobs", dependencies=[Depends(admin_only)])
@@ -721,7 +749,7 @@ def cad_check_photo(job_id: str, photo: str, p: Principal = Depends(principal)):
 @app.delete("/jobs/{job_id}")
 def delete_job(job_id: str, p: Principal = Depends(principal)):
     s = existing(job_id, p)
-    if s.get("state") != "done" and owner(p):  # изоставен детайл на собственика: снимките остават за проверка
+    if s.get("state") != "done" and not s.get("example") and owner(p):  # изоставен детайл на собственика: снимките остават за проверка
         CAD.keep_abandoned(jobs.job_dir(job_id))
     A.delete_job_files(job_id, worker)
     A.forget_scan(job_id)

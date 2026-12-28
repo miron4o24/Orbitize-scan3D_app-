@@ -31,6 +31,7 @@ export function Measure({
   kicker = 'Инженерен CAD · мярка',
   zero = true,
   final = false,
+  example = false,
   answer,
   busy,
   error,
@@ -44,6 +45,7 @@ export function Measure({
   kicker?: string;
   zero?: boolean; // 0 е позволено (не за общите размери)
   final?: boolean; // след нея се строи
+  example?: boolean; // готовият пример: няма какво да се мери, полето идва попълнено
   index: number;
   count: number;
   answer: number | null | undefined; // undefined: още не е отговорено; null: пропуснато
@@ -59,9 +61,9 @@ export function Measure({
   const field = useRef<TextInputInstance>(null);
   // Екранът се създава наново за всяка мярка (key в engineer.tsx), затова полето започва с отговора ѝ.
   useEffect(() => {
-    const t = setTimeout(() => field.current?.focus(), 250);
+    const t = setTimeout(() => !example && field.current?.focus(), 250);
     return () => clearTimeout(t);
-  }, []);
+  }, [example]);
 
   function next() {
     const v = mmOf(text, zero);
@@ -99,6 +101,7 @@ export function Measure({
         <Text style={s.unit}>мм</Text>
       </View>
       {question.est != null && <Small>{`От снимката ≈ ${mmText(question.est)} мм (само ориентир)`}</Small>}
+      {example && <Small>Това е пример и мярката вече е попълнена. С ваш детайл тук пишете числото от шублера.</Small>}
       {invalid && (
         <ErrorText>
           {zero

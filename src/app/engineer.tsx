@@ -16,6 +16,7 @@ import {
   cadAssemble,
   cadBuild,
   cadEdit,
+  cadExample,
   cadPrepare,
   cadRead,
   cancelJob,
@@ -23,6 +24,7 @@ import {
   errorText,
   retrying,
   uploadPhoto,
+  type CadExample,
   type CadOp,
   type CadOverall,
   type CadOverallId,
@@ -72,6 +74,7 @@ export default function Engineer() {
   const [photos, setPhotos] = useState<Partial<Record<CadPhoto, File>>>({});
   const [uploading, setUploading] = useState(0);
   const [jobId, setJobId] = useState<string | null>(editing?.jobId ?? null);
+  const [example, setExample] = useState<CadExample | null>(null); // готовият пример вместо собствени снимки
   const [plan, setPlan] = useState<CadPlan | null>(null);
   const [oi, setOi] = useState(0);
   const [sizes, setSizes] = useState<Partial<Record<CadOverallId, number>>>({});
@@ -156,6 +159,39 @@ export default function Engineer() {
     }
   }
 
+  // Готовият пример: снимките вече са на сървъра, остава само да се прочетат. После всичко е като с истински детайл.
+  async function tryExample() {
+    setError(null);
+    setBusy(true);
+    try {
+      const got = await cadExample();
+      jobRef.current = got.job.id;
+      setJobId(got.job.id);
+      setExample(got);
+      setPhase('reading');
+      setPlan(await cadRead(got.job.id));
+      setOi(0);
+      setPhase('outlines');
+    } catch (e) {
+      leaveExample();
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function leaveExample() {
+    if (jobRef.current) cancelJob(jobRef.current).catch(() => {});
+    jobRef.current = null;
+    setJobId(null);
+    setExample(null);
+    setPlan(null);
+    setState(null);
+    setSizes({});
+    setAnswers({});
+    setPhase('intro');
+  }
+
   // След поправени очертания: снимките се четат наново (общите размери и линиите върху тях зависят от тях).
   async function reread() {
     if (!jobId) return;
@@ -168,8 +204,9 @@ export default function Engineer() {
       setOi(0);
       setPhase('overall');
     } catch (e) {
+      if (example) leaveExample();
+      else setPhase('photos');
       setError(errorText(e));
-      setPhase('photos');
     }
   }
 
@@ -257,7 +294,7 @@ export default function Engineer() {
         report,
         longestMm: report.real_mm ?? undefined,
         cad: measured.design,
-        title: `CAD детайл ${size ?? ''} мм`.trim(),
+        title: `${example ? `Пример: ${example.name}` : 'CAD детайл'} ${size ?? ''} мм`.trim(),
       });
       router.replace({ pathname: '/viewer/[id]', params: { id: scan.id } });
     } catch (e) {
@@ -406,8 +443,8 @@ export default function Engineer() {
           photos={plan.photos}
           error={error}
           onNext={(changed) => (changed ? reread() : setPhase('overall'))}
-          onBack={() => setPhase('photos')}
-          onRetake={retake}
+          onBack={example ? leaveExample : () => setPhase('photos')}
+          onRetake={example ? undefined : retake}
         />
       </SafeAreaView>
     );
@@ -433,7 +470,8 @@ export default function Engineer() {
           }}
           index={oi}
           count={plan.overall.length}
-          answer={sizes[q.id]}
+          example={!!example}
+          answer={sizes[q.id] ?? example?.sizes[q.id]}
           busy={busy}
           error={error ?? (oi === 0 && plan.warnings.length ? plan.warnings.join(' ') : null)}
           onAnswer={answerOverall}
@@ -454,7 +492,7 @@ export default function Engineer() {
           onOp={apply}
           onNext={startMeasuring}
           onRetake={
-            editing
+            editing || example
               ? undefined
               : () => {
                   setError(null);
@@ -477,7 +515,8 @@ export default function Engineer() {
           index={qi < main ? qi : qi - main}
           count={qi < main ? main : asked.length - main}
           final={qi === asked.length - 1}
-          answer={answers[asked[qi].id]}
+          example={!!example}
+          answer={answers[asked[qi].id] ?? (example ? asked[qi].est : undefined)}
           busy={busy}
           error={error}
           onAnswer={answer}
@@ -582,6 +621,16 @@ export default function Engineer() {
                 setPhase('shoot');
               }}
             />
+            <Button
+              title="Пробвай с готов пример"
+              sub="Без детайл и без снимане: скоба за мотор с шест готови снимки. Нарисувана е на компютър"
+              variant="secondary"
+              size="lg"
+              icon="sparkles-outline"
+              loading={busy}
+              onPress={tryExample}
+            />
+            {error && <ErrorText>{error}</ErrorText>}
           </>
         )}
         <Button title="Назад" variant="ghost" onPress={() => router.back()} />

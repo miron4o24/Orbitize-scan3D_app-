@@ -622,6 +622,9 @@ const cadCall = <T>(method: string, path: string, body?: unknown) => retrying(()
 
 export const cadPrepare = (jobId: string) => call<{ ready: CadPhoto[] }>('POST', `/jobs/${jobId}/cad/prepare`);
 // flat: плосък детайл (кука, пластина) само със снимки отгоре и отдолу: една дебелина навсякъде.
+// Готовият пример: нова задача с вече качени снимки на пробен детайл и общите му мерки (сървър examples/bracket).
+export type CadExample = { job: Job; name: string; about: string; sizes: Partial<Record<CadOverallId, number>> };
+export const cadExample = () => cadCall<CadExample>('POST', '/jobs/example', {});
 export const cadRead = (jobId: string, flat = false) => cadCall<CadPlan>('POST', `/jobs/${jobId}/cad/read`, { flat });
 export const cadAssemble = (jobId: string, sizes: Partial<Record<CadOverallId, number>>, flat = false) =>
   cadCall<CadState>('POST', `/jobs/${jobId}/cad/read`, { ...sizes, flat });
