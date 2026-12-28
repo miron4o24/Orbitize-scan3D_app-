@@ -398,6 +398,8 @@ def test_when_the_fusion_runs_out_of_memory_it_is_done_again_on_a_coarser_grid(t
     assert (mesh is None) == (broken == 2)
     assert [a for a, _ in tried] == pytest.approx(voxels)
     assert [b for _, b in tried] == pytest.approx([v**-3 for v in voxels])
+    assert M.finishing(ball) == M.LIGHT  # само слетият не се заглажда втори път, и след копиране
+    assert mesh is None or M.finishing(mesh.copy()) == 0
 
 
 def test_only_the_largest_piece_of_the_surface_stays():

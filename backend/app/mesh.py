@@ -708,6 +708,12 @@ def smooth(mesh: trimesh.Trimesh, passes: int) -> trimesh.Trimesh:
     return out
 
 
+def finishing(mesh: trimesh.Trimesh) -> int:
+    """Колко пъти да се заглади готовият модел: слетият (app/fuse.py) вече е загладен там, където трябва, и още един
+    проход само трие детайл (лъв, видимата повърхност: 0,214% -> 0,224% от размера и 16,9 -> 17,8 градуса)."""
+    return 0 if mesh.metadata.get("fused") else LIGHT
+
+
 def make_printable(mesh: trimesh.Trimesh, floor: float, flat_base: bool, longest_mm: float = 100.0,
                    smoothing: int = LIGHT) -> trimesh.Trimesh:  # fmt: skip
     """smoothing: проходи на smooth(); 0 за проектиран модел (CAD от app/ai.py), чиито стени вече са плоски."""

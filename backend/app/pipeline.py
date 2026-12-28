@@ -682,6 +682,7 @@ def fused_surface(work: Path, dense: Path, views: M.Views, cloud: M.Cloud, hull:
     note(work.parent, f"depth fusion: {info['frames']} of {info['total']} frames, dense points {off:.2%} of the size "
          "off its surface: " + ("using it" if use else "not used"))  # fmt: skip
     mesh.metadata["shapes"] = info.get("shapes", [])
+    mesh.metadata["fused"] = True  # вече е загладен (M.finishing)
     return mesh if use else None
 
 
@@ -830,7 +831,7 @@ def run(
     set_state("cleaning")
     mesh = M.clip_to_outline(mesh, views, masks, S.MASK_SCALE, cloud)
     M.paint(mesh, views, [dense / "images" / n for n in views.names], cloud.to_up)
-    out = M.make_printable(mesh, M.floor_z(cloud), flat_base)
+    out = M.make_printable(mesh, M.floor_z(cloud), flat_base, smoothing=M.finishing(mesh))
     photo_texture(job, work, photos, best, out, cloud, sh, all_masks)
     # Приложението предлага заснемане отблизо, когато предметът е заемал малка част от кадрите (по-малко детайли).
     return finish(job, out) | {"photos_used": placed, "photos_total": n_photos, "object_width": round(width, 3)}
