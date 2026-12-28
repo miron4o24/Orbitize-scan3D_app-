@@ -168,11 +168,11 @@ def arc_camera(angle: float):
     return R, C, np.array([[300.0, 0, 50], [0, 300.0, 50], [0, 0, 1]])
 
 
-def wall_depth(R, C, K) -> np.ndarray:
-    """Дълбочината на стената z = 2 (световни координати) във всеки пиксел на камерата."""
+def wall_depth(R, C, K, wall: float = 2.0) -> np.ndarray:
+    """Дълбочината на стената z = wall (световни координати) във всеки пиксел на камерата."""
     v, u = np.mgrid[:100, :100]
     ray = np.stack([(u - K[0, 2]) / K[0, 0], (v - K[1, 2]) / K[1, 1], np.ones((100, 100))], -1) @ R
-    return ((2 - C[2]) / ray[..., 2]).astype(np.float32)
+    return ((wall - C[2]) / ray[..., 2]).astype(np.float32)
 
 
 def test_a_web_the_neighbouring_frames_see_through_is_found():
@@ -422,7 +422,7 @@ def test_a_thin_deep_crack_is_filled_but_a_groove_and_a_gap_stay():
     solid[24:28, 5:35, 33:] = False
     solid[38:48, 5:35, 20:] = False
     vol = np.where(solid, -1.0, 1.0).astype(np.float32)
-    assert F.fill_cracks(vol, F.CRACK_NARROW, F.CRACK_DEEP) > 0
+    assert F.fill_cracks(vol, F.CRACK_NARROW, F.CRACK_DEEP, 12) > 0
     got = vol < 0
     assert got[14:16, 8:32, 23:33].all()
     assert not got[24:28, 8:32, 34].any() and not got[40:46, 8:32, 24:].any()
@@ -434,6 +434,59 @@ def test_a_thin_deep_crack_is_filled_but_a_groove_and_a_gap_stay():
 
 def test_a_shape_without_cracks_is_left_as_it_is():
     g = np.stack(np.meshgrid(*[np.arange(48) - 23.5] * 3, indexing="ij"))
-    vol = np.clip((np.linalg.norm(g, axis=0) - 15) / F.TRUNC, -1, 1).astype(np.float32)
+    vol = np.clip((np.linalg.norm(g, axis=0) - 15) / 12, -1, 1).astype(np.float32)
     was = vol.copy()
-    assert F.fill_cracks(vol, F.CRACK_NARROW, F.CRACK_DEEP) == 0 and np.array_equal(vol, was)
+    assert F.fill_cracks(vol, F.CRACK_NARROW, F.CRACK_DEEP, 12) == 0 and np.array_equal(vol, was)
+
+
+CELL = 0.01
+
+
+def voted(seen: list[tuple[float, float]], trunc: int, back: int) -> np.ndarray:
+    """Клетките по права през стената z = 2 след гласовете на кадри (ъгъл на камерата, на коя клетка зад z = 2 вижда
+    стената): True вътре в предмета. Правата тръгва 25 клетки пред стената и стига 25 зад нея."""
+    frames = []
+    for angle, behind in seen:
+        R, C, K = arc_camera(angle)
+        d = wall_depth(R, C, K, 2 + behind * CELL)
+        cam = (R.astype(np.float32), C.astype(np.float32), K)
+        frames.append((cam, (0, 0, 100, 100), d, np.ones_like(d), np.zeros_like(d), np.ones(d.shape, bool)))
+    line = np.zeros((51, 3), np.float32)
+    line[:, 2] = 2 + CELL * (np.arange(51) - 25 + 0.25)
+    tsdf, weight = np.ones(51, np.float32), np.full(51, 1e-3, np.float32)
+    empty = F.seen_empty_from(frames, line) if back < trunc else None
+    F.vote_block(frames, line, np.arange(51), tsdf, weight, None, trunc * CELL, None, back * CELL, empty)
+    return tsdf < 0
+
+
+def surfaces(inside: np.ndarray) -> int:
+    """Колко пъти правата влиза в предмета."""
+    return int((np.diff(inside.astype(int)) > 0).sum())
+
+
+def test_frames_of_one_side_that_disagree_make_one_surface_not_two():
+    seen = [(a, 8 * (k % 2)) for k, a in enumerate(range(-20, 21, 5))]  # половината виждат стената 8 клетки по-назад
+    assert surfaces(voted(seen, 6, 6)) == 2  # тясната ивица: люспа, празно и пак повърхност
+    one = voted(seen, 15, 2)
+    assert surfaces(one) == 1
+    assert 25 <= np.flatnonzero(one)[0] <= 33  # между двете
+
+
+def test_a_plate_seen_from_both_sides_stays_thin():
+    seen = [(a, 0) for a in range(-20, 21, 10)] + [(a, 4) for a in range(160, 201, 10)]  # дебела 4 клетки
+    assert voted(seen, 15, 15).sum() > 15  # всеки кадър гласува дълбоко: плочката надебелява
+    assert voted(seen, 6, 6).sum() == 8  # и с тясната ивица, до два пъти
+    thin = np.flatnonzero(voted(seen, 15, 2))
+    assert 3 <= len(thin) <= 5 and 24 <= thin[0] and thin[-1] <= 30
+
+
+def test_the_side_from_which_a_place_is_empty():
+    seen = [(a, 0) for a in range(-20, 21, 10)]
+    frames = []
+    for angle, _ in seen:
+        R, C, K = arc_camera(angle)
+        d = wall_depth(R, C, K)
+        frames.append(((R, C, K), (0, 0, 100, 100), d, np.ones_like(d), np.zeros_like(d)))
+    way = F.seen_empty_from(frames, np.array([[0, 0, 1.9], [0, 0, 2.1]], np.float32))
+    assert way[0] @ [0, 0, -1] > 0.99  # пред стената: към камерите
+    assert not way[1].any()  # зад нея никой не вижда

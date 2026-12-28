@@ -51,7 +51,19 @@ else:  # изпълнение като скрипт: импортира паке
 # 0,5 мм след размазването по-долу; по-финото само добавяше шум при дрелка.
 VOXEL = 0.0025
 MAX_VOXELS = 60_000_000  # около 3,5 GB при пика; по-големите мрежи получават по-груби клетки
-TRUNC = 6  # клетки: разстоянието със знак се пресича на това разстояние от повърхността (шумът на дълбочината е няколко клетки)
+# От размера на предмета: разстоянието със знак се пресича на това разстояние от повърхността (но поне TRUNC_CELLS
+# клетки). Кадрите на истинско видео поставят една и съща стена до 2% по-напред или по-назад; с по-тясна ивица (1,5% до
+# 2026-12-28) двете групи не се срещаха и ставаха две повърхности: люспа върху стъклото на трактор, ями по двигателя му.
+# Срещу точни форми (Google NAVI, само видимото, 1,5% -> 3%): трактор 0,369% -> 0,326%, автобус 0,189% -> 0,163%.
+TRUNC = 0.03
+TRUNC_CELLS = 6
+# Толкова клетки зад повърхността си кадърът гласува винаги. По-навътре - само ако клетката не е празна за
+# кадри от другата страна: иначе широката ивица минава през тънките части и ги надебелява или изяжда (меч и козирка на
+# фигурка: 12% от тънкото изчезваше, сега 3%). От неговата страна: посоката му и средната посока към кадрите, за които
+# клетката е празна, са на косинус поне SAME_SIDE. SIDE_CELLS: клетките на мрежата за тези посоки, в клетки на обема.
+BEHIND = 2
+SAME_SIDE = 0.5
+SIDE_CELLS = 3
 MIN_CONF = 0.5  # увереността на OpenMVS, под която измерена дълбочина не се брои (медианата при дрелка: 0,8)
 FIELD = 0.01  # от дългата страна на изрязването: колко гладка е корекцията на AI дълбочината (при дрелка: 10 пиксела)
 # Корекцията далеч от измерени пиксели (гладка кожа на фигурка: измерени са само ръбовете на очите, веждите и върхът
@@ -1049,11 +1061,11 @@ def near(mask: np.ndarray, reach: int) -> np.ndarray:
     return np.sqrt(np.minimum(d, far), dtype=np.float32)
 
 
-def fill_cracks(vol: np.ndarray, narrow: float, deep: float) -> int:
+def fill_cracks(vol: np.ndarray, narrow: float, deep: float, band: float) -> int:
     """Запълва на място пукнатините в обема (отрицателно = вътре): празнини, по-тесни от 2 * narrow клетки и влизащи на
-    над deep клетки под повърхността наоколо. Няколко разминаващи се кадъра прорязват такива по гладка стена (прозорец
-    и двигател на трактор); истински жлеб е плитък спрямо ширината си, а процеп между две части е по-широк. Връща
-    колко клетки са запълнени."""
+    над deep клетки под повърхността наоколо (band: на толкова клетки от нея обемът стига -1). Няколко разминаващи се
+    кадъра прорязват такива по гладка стена; истински жлеб е плитък спрямо ширината си, а процеп между две части е
+    по-широк. Връща колко клетки са запълнени."""
     reach = int(np.ceil(narrow))
     within = near(near(vol < 0, reach) > narrow, int(np.ceil(narrow + deep)) + 1) - np.float32(narrow)  # под затворената повърхност
     gap = (vol >= 0) & (within > 0)
@@ -1062,7 +1074,7 @@ def fill_cracks(vol: np.ndarray, narrow: float, deep: float) -> int:
         return 0
     reach = int(np.ceil(narrow + deep))
     gap &= near(core, reach) <= reach  # от дъното на пукнатината до ръба ѝ
-    vol[gap] = -np.minimum(within[gap] / TRUNC, 1)
+    vol[gap] = -np.minimum(within[gap] / np.float32(band), 1)
     return int(gap.sum())
 
 
@@ -1114,29 +1126,57 @@ def signed_volume(verts: np.ndarray, faces: np.ndarray) -> float:
     return float(np.einsum("ij,ij->i", a, np.cross(b, c)).sum() / 6)
 
 
+def landed(frame: tuple, world: np.ndarray) -> tuple[np.ndarray, ...]:
+    """Кои от точките world падат в изрязването на кадъра: (номерата им, дълбочината им, колона, ред в изрязването)."""
+    (R, C, K), (x0, y0, x1, y1), *_ = frame
+    x = PAR.turned(world - C, R)
+    zc = x[:, 2]
+    ok = zc > 1e-9
+    u = np.full(len(x), -1, np.int64)
+    v = np.full(len(x), -1, np.int64)
+    u[ok] = np.round(K[0, 0] * x[ok, 0] / zc[ok] + K[0, 2]).astype(np.int64) - x0
+    v[ok] = np.round(K[1, 1] * x[ok, 1] / zc[ok] + K[1, 2]).astype(np.int64) - y0
+    ok &= (u >= 0) & (v >= 0) & (u < x1 - x0) & (v < y1 - y0)
+    return np.flatnonzero(ok), zc[ok], u[ok], v[ok]
+
+
+def seen_empty_from(frames: list, world: np.ndarray) -> np.ndarray:
+    """За всяка точка: средната посока (единична) към камерите, които виждат нещо по-далечно зад нея, т.е. за които
+    тя е празна; нула, ако няма такива."""
+    total = np.zeros((len(world), 3), np.float32)
+    for frame in frames:
+        idx, zc, u, v = landed(frame, world)
+        depth, free = frame[2][v, u], frame[4][v, u]
+        idx = idx[np.where(depth > 0, depth, free) > zc]
+        way = frame[0][1] - world[idx]
+        total[idx] += way / np.maximum(np.sqrt((way**2).sum(1, keepdims=True)), 1e-12)
+    long = np.sqrt((total**2).sum(1, keepdims=True))
+    return np.where(long > 0, total / np.maximum(long, 1e-12), 0).astype(np.float32)
+
+
 def vote_block(frames: list, world: np.ndarray, cells: np.ndarray, tsdf: np.ndarray, weight: np.ndarray,
-               prev: np.ndarray | None, trunc: float, told: np.ndarray | None = None) -> int:  # fmt: skip
+               prev: np.ndarray | None, trunc: float, told: np.ndarray | None = None,
+               back: float | None = None, empty: np.ndarray | None = None) -> int:  # fmt: skip
     """Гласовете на всеки кадър за един блок от клетките на обема (world: центровете им; cells: местата им в tsdf и
     weight; два блока нямат обща клетка, затова вървят едновременно, а средното не зависи от реда на гласовете). С
-    `prev` (предишния проход) гласовете за повърхност далеч от него отпадат. Връща колко."""
-    dropped = 0
-    for (R, C, K), box, depth, wmap, fmap, *rest in frames:
-        x0, y0, x1, y1 = box
-        x = PAR.turned(world - C, R)
-        zc = x[:, 2]
-        ok = zc > 1e-9
-        u = np.full(len(x), -1, np.int64)
-        v = np.full(len(x), -1, np.int64)
-        u[ok] = np.round(K[0, 0] * x[ok, 0] / zc[ok] + K[0, 2]).astype(np.int64) - x0
-        v[ok] = np.round(K[1, 1] * x[ok, 1] / zc[ok] + K[1, 2]).astype(np.int64) - y0
-        ok &= (u >= 0) & (v >= 0) & (u < x1 - x0) & (v < y1 - y0)
-        idx, zc, u, v = np.flatnonzero(ok), zc[ok], u[ok], v[ok]
+    `prev` (предишния проход) гласовете за повърхност далеч от него отпадат. На повече от back зад повърхността си
+    кадърът гласува само за клетки, които са празни единствено за кадри от неговата страна (empty: seen_empty_from за
+    всяка клетка; вижте BEHIND). Връща колко гласа са отпаднали."""
+    dropped, back = 0, trunc if back is None or empty is None else back
+    for frame in frames:
+        (_, C, _), _, depth, wmap, fmap, *rest = frame
+        idx, zc, u, v = landed(frame, world)
         surface = depth[v, u] > 0
         dep = np.where(surface, depth[v, u], fmap[v, u])
         sd = dep - zc
         # Пикселите на предмета гласуват близо до повърхността си и за празно пространство отпред; другите пиксели
         # само за второто.
         ok = (dep > 0) & (sd >= np.where(surface, -trunc, trunc))
+        if back < trunc:
+            deep = np.flatnonzero(ok & (sd < -back))
+            way, other = C - world[idx[deep]], empty[idx[deep]]
+            along = (way * other).sum(1) >= SAME_SIDE * np.sqrt((way**2).sum(1))
+            ok[deep] = along | ~other.any(1)
         idx, sd, surface, w = idx[ok], sd[ok], surface[ok], wmap[v[ok], u[ok]]
         sure = rest[0][v[ok], u[ok]] if rest and told is not None else None
         val = np.minimum(1.0, sd / trunc).astype(np.float32)
@@ -1179,7 +1219,7 @@ def fuse(dense: Path, inputs: Path, crops_file: Path, out: Path) -> None:
     hull = trimesh.Trimesh(z["hull_v"], z["hull_f"], process=False)
     size = float(hull.extents.max())
     step = (float(z["voxel"]) if "voxel" in z.files else VOXEL) * size  # експресни сканирания: по-груби клетки
-    pad = max(OUTSIDE * size, TRUNC * step) + 3 * step
+    pad = max(OUTSIDE, TRUNC) * size + max(TRUNC_CELLS, 3) * step
     lo = hull.bounds[0] - pad
     shape = np.ceil((hull.bounds[1] + pad - lo) / step).astype(int) + 1
     most = float(z["most"]) if "most" in z.files else MAX_VOXELS
@@ -1187,10 +1227,10 @@ def fuse(dense: Path, inputs: Path, crops_file: Path, out: Path) -> None:
         grow = (np.prod(shape) / most) ** (1 / 3)
         step *= grow
         shape = np.ceil(shape / grow).astype(int) + 1
-    trunc = TRUNC * step
+    trunc, back = max(TRUNC * size, TRUNC_CELLS * step), BEHIND * step
     note(f"grid {shape[0]}x{shape[1]}x{shape[2]}, cell {step / size:.2%} of the size")
 
-    reach = int(np.ceil(max(OUTSIDE * size / step, TRUNC))) + 1  # по-нататък не се пита
+    reach = int(np.ceil(max(OUTSIDE * size, trunc) / step)) + 1  # по-нататък не се пита
     sdf = hull_distance(hull, lo, tuple(shape), step, reach).ravel()
     tsdf = np.clip(sdf / np.float32(trunc), -1, 1)
     rim_cells = np.flatnonzero(np.abs(sdf) <= trunc) if HULL_RIM > 0 else None
@@ -1311,10 +1351,28 @@ def fuse(dense: Path, inputs: Path, crops_file: Path, out: Path) -> None:
         rim_cells = None
     told = np.zeros((2, len(tsdf)), np.uint8) if rim_cells is not None else None  # за вярване, всички
 
+    wide = np.ceil(shape / SIDE_CELLS).astype(int)  # по-едра мрежа: посоките се менят бавно, а паметта е 27 пъти по-малко
+    empty = None
+    if back < trunc:
+        big = np.arange(np.prod(wide))
+
+        def middles(idx: np.ndarray) -> np.ndarray:
+            at = np.stack([a.astype(np.float32) for a in np.unravel_index(idx, tuple(wide))], 1)
+            at = at * np.float32(SIDE_CELLS) + np.float32((SIDE_CELLS - 1) / 2)
+            return PAR.turned(at * np.float32(step) + lo.astype(np.float32), to_up.T.astype(np.float32))
+
+        empty = np.concatenate(PAR.each(lambda s: seen_empty_from(frames, middles(big[s : s + BLOCK])),
+                                        range(0, len(big), BLOCK)))  # fmt: skip
+
     def vote(tsdf: np.ndarray, weight: np.ndarray, prev: np.ndarray | None) -> int:
-        starts = range(0, len(active), BLOCK)
-        return sum(PAR.each(lambda s: vote_block(frames, centres(active[s : s + BLOCK]), active[s : s + BLOCK], tsdf, weight,
-                                                 prev, trunc, told), starts))  # fmt: skip
+        def some(s: int) -> int:
+            at = active[s : s + BLOCK]
+            sides = None
+            if empty is not None:
+                sides = empty[np.ravel_multi_index([a // SIDE_CELLS for a in np.unravel_index(at, tuple(shape))], tuple(wide))]
+            return vote_block(frames, centres(at), at, tsdf, weight, prev, trunc, told, back, sides)
+
+        return sum(PAR.each(some, range(0, len(active), BLOCK)))
 
     passes = (int(z["passes"]) if "passes" in z.files else PASSES) if OUTLIER > 0 else 1
     empty_tsdf, prev = tsdf, None
@@ -1370,7 +1428,7 @@ def fuse(dense: Path, inputs: Path, crops_file: Path, out: Path) -> None:
     vol[[0, -1]] = vol[:, [0, -1]] = vol[:, :, [0, -1]] = 1.0  # затворено при границата на мрежата
     if CRACK_DEEP > 0:
         try:
-            filled = fill_cracks(vol, CRACK_NARROW, CRACK_DEEP)
+            filled = fill_cracks(vol, CRACK_NARROW, CRACK_DEEP, trunc / step)
             note(f"cracks filled: {filled * step**3 / size**3:.4%} of the size cubed")
         except MemoryError as e:
             note(f"not enough memory to look for cracks, going on without it ({e})")
