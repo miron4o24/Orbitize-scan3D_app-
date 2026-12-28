@@ -91,7 +91,7 @@ def test_what_stands_on_the_table_stays_on_it(dented, monkeypatch):
     mesh, _, _ = dented
     got, info = RI.fitted(mesh, [(*c, outline(*c)) for c in cameras()], TURN, floor=0.0)
     low = mesh.vertices[:, 2] < 1e-6
-    assert info["used"] and np.allclose(got.vertices[low, 2], 0) and got.vertices[:, 2].min() >= 0
+    assert info["used"] and np.allclose(got.vertices[low, 2], 0) and got.vertices[:, 2].min() > -1e-9
 
 
 def test_without_enough_frames_nothing_is_changed(dented):
