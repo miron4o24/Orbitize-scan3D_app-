@@ -516,6 +516,7 @@ export default function Engineer() {
           count={qi < main ? main : asked.length - main}
           final={qi === asked.length - 1}
           example={!!example}
+          hole={!!state?.design.features.some((f) => f.t === 'hole' && !f.keep && f.d === asked[qi].id)}
           answer={answers[asked[qi].id] ?? (example ? asked[qi].est : undefined)}
           busy={busy}
           error={error}

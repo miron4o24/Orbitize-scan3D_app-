@@ -6,6 +6,7 @@ import { elevation, isUsableAim, viewDir, type Vec3 } from './coverage.ts';
 import { OrbitTracker } from './orbit.ts';
 import { judge, measure } from './quality.ts';
 import { coverage, lightPercent, nextSectors, sharpness, ViewCounter } from './scanHud.ts';
+import { screwHint } from './screws.ts';
 import { clampZoom, pinch, unproject } from './zoom.ts';
 
 const W = 128;
@@ -185,4 +186,12 @@ test('zoom: a tap maps back to the photo point, pinch keeps the point under the 
   // Снимката винаги покрива рамката: не може да се избута извън нея, нито да се смали под 1.
   assert.deepEqual(clampZoom({ s: 2, x: 999, y: -999 }, w, h), { s: 2, x: 200, y: -150 });
   assert.equal(clampZoom({ s: 0.3, x: 10, y: 10 }, w, h).s, 1);
+});
+
+test('a hole says which screw it is for', () => {
+  assert.equal(screwHint(3.4), 'винт M3 минава свободно');
+  assert.equal(screwHint(3.3), 'винт M3 минава свободно; подходящ е за нарязване на резба M4');
+  assert.equal(screwHint(5), 'подходящ е за нарязване на резба M6');
+  assert.equal(screwHint(6.6), 'винт M6 минава свободно');
+  for (const mm of [undefined, 1, 7.6, 25]) assert.equal(screwHint(mm), null);
 });

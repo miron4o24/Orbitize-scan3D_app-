@@ -4,6 +4,7 @@ import { Text, View, type TextInputInstance } from 'react-native';
 
 import { Button, ErrorText, Field, Header, Screen, Small } from '@/components/ui';
 import { authHeaders, cadQuestionUrl, type CadQuestion } from '@/lib/api';
+import { screwHint } from '@/lib/screws';
 import { font, makeStyles, radius, space } from '@/theme';
 
 // Една мярка на екран: картинката от сървъра е снимката на човека с оранжева линия точно там, където да се мери
@@ -32,6 +33,7 @@ export function Measure({
   zero = true,
   final = false,
   example = false,
+  hole = false,
   answer,
   busy,
   error,
@@ -46,6 +48,7 @@ export function Measure({
   zero?: boolean; // 0 е позволено (не за общите размери)
   final?: boolean; // след нея се строи
   example?: boolean; // готовият пример: няма какво да се мери, полето идва попълнено
+  hole?: boolean; // диаметър на отвор: показва се за какъв винт е
   index: number;
   count: number;
   answer: number | null | undefined; // undefined: още не е отговорено; null: пропуснато
@@ -64,6 +67,8 @@ export function Measure({
     const t = setTimeout(() => !example && field.current?.focus(), 250);
     return () => clearTimeout(t);
   }, [example]);
+
+  const screw = hole ? screwHint(mmOf(text)) : null;
 
   function next() {
     const v = mmOf(text, zero);
@@ -101,6 +106,7 @@ export function Measure({
         <Text style={s.unit}>мм</Text>
       </View>
       {question.est != null && <Small>{`От снимката ≈ ${mmText(question.est)} мм (само ориентир)`}</Small>}
+      {screw && <Small>{`${mmText(mmOf(text)!)} мм: ${screw}.`}</Small>}
       {example && <Small>Това е пример и мярката вече е попълнена. С ваш детайл тук пишете числото от шублера.</Small>}
       {invalid && (
         <ErrorText>

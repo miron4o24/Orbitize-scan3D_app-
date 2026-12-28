@@ -320,14 +320,30 @@
   }
 
   // Една мярка на екран: снимката на човека с оранжева линия точно там, където да се мери (или чертеж).
+  // За какъв винт е отвор с такъв диаметър (като src/lib/screws.ts): свободен отвор по ISO 273 и свредлото за резба.
+  const SCREWS = [["M2", 2.2, 2.6, 1.6], ["M2,5", 2.7, 3.1, 2.05], ["M3", 3.2, 3.6, 2.5], ["M4", 4.3, 4.8, 3.3],
+    ["M5", 5.3, 5.8, 4.2], ["M6", 6.4, 7, 5], ["M8", 8.4, 10, 6.8], ["M10", 10.5, 12, 8.5]];
+  function screwHint(mm) {
+    if (mm === undefined) return "";
+    const free = SCREWS.find(([, fine, coarse]) => mm >= fine - 0.05 && mm <= coarse + 0.05);
+    const tap = SCREWS.find(([, , , drill]) => Math.abs(mm - drill) <= 0.08);
+    const parts = [free && `винт ${free[0]} минава свободно`, tap && `подходящ е за нарязване на резба ${tap[0]}`].filter(Boolean);
+    return parts.length ? `${mmText(mm)} мм: ${parts.join("; ")}.` : "";
+  }
+
   function measureScreen({ kicker, q, hint, image, value, zero, index, count, error, onAnswer, onBack, onBuild, last }) {
     const img = el("img", { class: "q-img", alt: q.name });
     picture(image).then((u) => (img.src = u)).catch(() => {});
     const input = el("input", { class: "input mm-input", inputmode: "decimal", placeholder: "0,00", value: value != null ? mmText(value) : "", "aria-label": `${q.name} в милиметри` });
     const invalid = el("div");
+    const hole = state && state.design.features.some((f) => f.t === "hole" && !f.keep && f.d === q.id);
+    const screw = el("p", { class: "small muted" });
+    const showScrew = () => { screw.textContent = hole ? screwHint(mmOf(input.value)) : ""; };
+    input.oninput = showScrew;
+    showScrew();
     const next = el("button", { class: "btn btn-primary amber-btn btn-lg", type: "submit" }, last ? icon("cube") : null, last ? "Построй модела" : "Напред");
     const form = el("form", { class: "mm-form" }, el("div", { class: "mm-line" }, input, el("span", { class: "mono muted" }, "мм")),
-      q.est != null ? el("p", { class: "small muted" }, `От снимката ≈ ${mmText(q.est)} мм (само ориентир)`) : null,
+      q.est != null ? el("p", { class: "small muted" }, `От снимката ≈ ${mmText(q.est)} мм (само ориентир)`) : null, hole ? screw : null,
       example ? el("p", { class: "small muted" }, "Това е пример и мярката вече е попълнена. С ваш детайл тук пишете числото от шублера.") : null, invalid, errorBox(error),
       el("div", { class: "row-actions" }, next,
         q.est != null ? el("button", { class: "btn btn-secondary", type: "button", onclick: () => onAnswer(null) }, `Не мога да го измеря (остава ${mmText(q.est)} мм)`) : null,

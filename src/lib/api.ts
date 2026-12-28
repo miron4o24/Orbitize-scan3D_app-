@@ -540,7 +540,7 @@ export type CadDim = {
 };
 // split: граница между две части (капачка и тяло); layer: цялата стена е по-ниска, без издатините по нея
 export type CadFeatureType = 'hole' | 'rect' | 'slot' | 'fillet' | 'chamfer' | 'split' | 'layer';
-export type CadFeature = { id: string; t: CadFeatureType; depth?: string; face?: string; thread?: string; open?: Record<string, string>; keep?: boolean }; // open: канал до стената, keep: издатина, а не отвор
+export type CadFeature = { id: string; t: CadFeatureType; d?: string; depth?: string; face?: string; thread?: string; open?: Record<string, string>; keep?: boolean }; // open: канал до стената, keep: издатина, а не отвор
 export type CadDesign = {
   kind: 'block' | 'turned';
   dims: Record<string, CadDim>;
