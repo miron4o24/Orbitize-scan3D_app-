@@ -80,6 +80,8 @@
     const FILES = [["part.step", "STEP", "SolidWorks, Fusion, FreeCAD, Onshape"], ["part.stl", "STL", "в мм, за всеки слайсър"],
       ["drawing.pdf", "Чертеж PDF", "за печат, с всички размери"], ["drawing.dxf", "Чертеж DXF", "AutoCAD, LibreCAD: 1:1, на слоеве"],
       ["part.py", "Кодът на модела", "CadQuery (Python)"]];
+    // A plate with the same section all through (backend app/cad/cut.py) can be cut from a sheet.
+    if (cad.cut_mm) FILES.push(["cut.dxf", "За лазерно рязане", `DXF 1:1, лист ${String(cad.cut_mm).replace(".", ",")} мм`]);
     const box = el("div", { class: "formats" });
     for (const [name, label, sub] of FILES) {
       const b = el("button", { class: `btn btn-secondary format-btn ${name === "part.step" ? "rec" : ""}`, type: "button" },

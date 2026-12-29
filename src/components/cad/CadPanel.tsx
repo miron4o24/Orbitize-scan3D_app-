@@ -37,6 +37,11 @@ const FILES: { name: CadFile; title: string; sub: string; mime: string; icon: Ic
   { name: 'part.stl', title: 'STL в милиметри', sub: 'за печат, в реален размер', mime: 'model/stl', icon: 'print-outline' },
 ];
 
+// Само за пластина с едно сечение по цялата дебелина (сървър app/cad/cut.py).
+const cutFile = (mm: number): (typeof FILES)[number] => ({
+  name: 'cut.dxf', title: 'За лазерно рязане', sub: `DXF 1:1 само с линиите за рязане, лист ${mmText(mm)} мм`, mime: 'image/vnd.dxf', icon: 'cut-outline',
+});
+
 const SHEET = 420 / 297; // лист A3 (A2 и A1 са със същите пропорции)
 
 type Props = { scanId: string; jobId: string; title: string; cad: CadReport; stamp: string };
@@ -71,7 +76,7 @@ export function CadPanel({ scanId, jobId, title, cad, stamp }: Props) {
       <PhotoCheck key={stamp} jobId={jobId} stamp={stamp} />
       <Drawing key={`${stamp} ${title}`} jobId={jobId} />
       <View style={s.files}>
-        {FILES.map((f) => (
+        {(cad.cut_mm ? [...FILES, cutFile(cad.cut_mm)] : FILES).map((f) => (
           <Button
             key={f.name}
             title={f.title}

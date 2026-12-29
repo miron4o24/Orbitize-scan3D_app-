@@ -598,6 +598,7 @@ export type CadReport = {
   estimated_names: string[];
   elements: string[];
   adjusted?: string[]; // радиусите, свити, за да се съберат дъгите (по-старите отчети нямат)
+  cut_mm?: number | null; // пластина: дебелината на листа, от който може да се изреже (файлът cut.dxf)
   relief?: { name: string; relief: boolean; height_mm?: number }[]; // горното и долното лице (празно: няма снимки или е изключен)
 };
 // Проверката на построения детайл по една от снимките му (сървър app/cad/check.py).
@@ -611,7 +612,7 @@ export type CadChecked = {
   shown: number; // дял от очертанието, на който снимката е ясна
 };
 export type CadCheck = { photos: CadChecked[]; stamp: string };
-export type CadFile = 'part.step' | 'part.py' | 'part.stl' | 'part.glb' | 'drawing.pdf' | 'drawing.dxf' | 'drawing.png';
+export type CadFile = 'part.step' | 'part.py' | 'part.stl' | 'part.glb' | 'drawing.pdf' | 'drawing.dxf' | 'drawing.png' | 'cut.dxf';
 
 // Четенето на снимките след престой на сървъра е дълга заявка (моделите се зареждат наново): прекъсната връзка или
 // временно недостъпен сървър (502-504, докато се рестартира) не бива да проваля детайла, а заявката се повтаря. Всички

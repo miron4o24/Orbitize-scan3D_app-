@@ -41,7 +41,7 @@ from . import upright as UP
 VIEWS = P.NAMES + tuple(P.LEGACY)  # имената на снимките (и от първия вариант: side, end)
 FILES = {"part.step": "model/step", "part.py": "text/x-python; charset=utf-8", "part.stl": "model/stl",
          "part.glb": "model/gltf-binary", "drawing.pdf": "application/pdf", "drawing.dxf": "image/vnd.dxf",
-         "drawing.png": "image/png"}  # fmt: skip
+         "drawing.png": "image/png", "cut.dxf": "image/vnd.dxf"}  # fmt: skip
 _session = None
 _session_lock = threading.Lock()
 _busy = threading.BoundedSemaphore(2)  # най-много две четения на снимки наведнъж (процесорът е общ със сканиранията)

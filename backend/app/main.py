@@ -713,7 +713,8 @@ def shelf_build(job_id: str, body: ShelfParams, p: Principal = Depends(A.heavy))
 @app.get("/jobs/{job_id}/cad/file/{name}")
 def cad_file(job_id: str, name: str, p: Principal = Depends(principal)):
     """Файловете на построения детайл: part.step (за CAD програмите), part.py (кодът), part.stl (в мм), part.glb
-    (прегледът) и техническият чертеж: drawing.pdf (за печат), drawing.dxf (за CAD програмите), drawing.png (за екрана)."""
+    (прегледът) и техническият чертеж: drawing.pdf (за печат), drawing.dxf (за CAD програмите), drawing.png (за екрана).
+    cut.dxf (контурът за лазерно рязане) има само пластина (cut_mm в отчета)."""
     job = cad_job(job_id, p)
     if name not in CAD.FILES:
         raise HTTPException(404, "Няма такъв файл.")

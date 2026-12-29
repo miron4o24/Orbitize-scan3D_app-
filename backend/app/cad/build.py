@@ -12,6 +12,7 @@ import math
 import re
 from pathlib import Path
 
+from . import cut as CUT
 from . import design as D
 from . import ports as PT
 
@@ -967,6 +968,10 @@ def build(raw: dict, out: Path, adjusted: list[str] | None = None) -> dict:
               "elements": [x["text"] for x in D.describe(d) if present_item(d, x["id"])],
               "triangles": int(len(mesh.faces)),
               "adjusted": adjusted}  # fmt: skip
+    try:
+        report["cut_mm"] = CUT.write(shape, volume, out / "cut.dxf")  # дебелината на листа, None: не е за рязане
+    except Exception as e:  # noqa: BLE001 (без него детайлът пак е готов)
+        log.warning("контурът за рязане не стана: %r", e)
     (out / "report.json").write_text(json.dumps(report, ensure_ascii=False), encoding="utf-8")
     return report
 
