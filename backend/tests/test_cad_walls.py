@@ -6,9 +6,10 @@ import math
 import numpy as np
 import pytest
 from PIL import Image, ImageDraw, ImageFilter
-from shapely.geometry import MultiPoint, Point, Polygon, box
+from shapely.geometry import LineString, MultiPoint, Point, Polygon, box
 from shapely.ops import unary_union
 
+from app.cad import assemble as AS
 from app.cad import levels as LV
 from app.cad import planes as PL
 from app.cad import proof
@@ -232,3 +233,18 @@ def test_a_pocket_that_leaked_through_a_thin_wall_gets_it_back():
     assert got["u"] - got["w"] / 2 == pytest.approx(1.6, abs=0.15) and got["u"] + got["w"] / 2 == pytest.approx(60.0)
     assert (got["v"], got["h"]) == (25.0, 50.0)
     assert reader.walled(m, {"level": 6.0, "up": True}, leaked, s) == s  # издатина до края няма стена
+
+
+@pytest.mark.parametrize("shape, square", [(box(40, 20, 56, 28), True), (LineString([(44, 24), (52, 24)]).buffer(4, 24), False)])
+def test_a_dark_opening_in_a_dark_wall(shape, square):
+    """Отворът е почти с цвета на стената и ъглите му по цвят нищо не казват: правоъгълен е, ако и четирите му страни
+    личат от край до край, а каналът със заоблени краища остава канал."""
+    e, m = drawn(faces=[([(x, y, H) for x, y in shape.exterior.coords[:-1]], FLOOR)])
+    m |= {"Z": level(H), "M": np.ones((190, 133), bool), "step": (L / 190, W / 133)}
+    r = LV.Reader(AS.assemble({k: {"outer": np.array([(0, 0), (u, 0), (u, v), (0, v)], float), "holes": [], "U": u, "V": v, "each": [], "blind": []}
+                               for k, u, v in (("top", L, W), ("side", L, H), ("end", W, H))}, L, W, H), {}, {})  # fmt: skip
+    r.photo, r.rings = lambda m: e, lambda m: []
+    got = r.square(m, {}, LineString([(44.7, 24), (51.3, 24)]).buffer(3.3, 24), {"t": "slot", "touch": []}, shrunk=True)
+    assert (got is not None) == square
+    if square:
+        assert (got["w"], got["h"], got["r"]) == pytest.approx((16, 8, 0), abs=0.4)

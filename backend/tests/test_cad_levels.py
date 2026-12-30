@@ -494,3 +494,98 @@ def test_different_pockets_on_both_sides_stay_different():
     d = plate_maps(steps((box(0, 0, L, W), H), (box(8, 20, 26, 50), 12.0), (box(60, 25, 82, 45), 12.0)), L, W, H, [])
     cuts = [f for f in d["features"] if f["t"] == "rect"]
     assert len(cuts) == 2 and len({f["w"] for f in cuts}) == 2 and len({f["h"] for f in cuts}) == 2
+
+
+def test_the_body_under_a_lip_is_round_like_the_box(tmp_path):
+    """Кутия с устна: тялото под нея е прибрано от всички страни и ъглите му са заоблени, а не остри от двете очертания."""
+    L, W, H, lip, r = 100.0, 80.0, 50.0, 30.0, 14.0
+    whole, body = box(0, 0, L, W).buffer(-r).buffer(r, 32), box(4, 4, L - 4, W - 4).buffer(-10).buffer(10, 32)
+    sides = [[(4, 0), (U - 4, 0), (U - 4, lip), (U, lip), (U, H), (0, H), (0, lip), (4, lip)] for U in (L, W)]
+    views = {"top": rect_view(L, W, np.asarray(whole.exterior.coords)[:-1].tolist()), "side": rect_view(L, H, sides[0]), "end": rect_view(W, H, sides[1])}
+    maps = {"top": top_map(steps((whole, H)), L, W, H)}
+    disp, crop, shot = photo(steps((whole, H - lip), (body, H)), L, W, H)
+    o = {"view": "top", "eu": np.array([1.0, 0.0]), "ev": np.array([0.0, -1.0])}
+    maps["bottom"] = LV.placed(LV.ortho(disp, crop, shot, o["eu"], o["ev"], L, W, H), o, shot, disp, crop) | {"name": "bottom"}
+    d = LV.apply(AS.assemble(views, L, W, H), maps, views)
+    f = next(f for f in d["features"] if f.get("keep") and f["face"] == "bottom")
+    assert D.value(d, f["w"]) == pytest.approx(92, abs=0.8) and D.value(d, f["r"]) == pytest.approx(10, abs=2.5)
+    assert volume(d, tmp_path) == pytest.approx(whole.area * (H - lip) + body.area * lip, rel=0.01)
+
+
+@pytest.mark.parametrize("v, count", [(7.0, 0), (3.0, 1)])
+def test_a_side_hole_needs_a_wall_around_it(v, count):
+    """Плоча 6 мм с втулка: отвор откъм предната стена на ръба на плочата е наполовина във въздуха, а в нея е истински."""
+    d = plate_with_boss()
+    r = LV.Reader(d, {}, {})
+    r.model.cut("z", 1, ~r.model.raster("z", [Point(40, 30).buffer(12, 32).exterior.coords]), 14.0)
+    m = {"face": "front", "view": "side", "axis": "y", "sign": -1, "U": 80.0, "V": 20.0}
+    f = r.add(m, {"t": "hole", "u": 20.0, "v": v, "d": 3.0, "touch": []}, 25.0)
+    r.model.cut("y", -1, r.model.raster("y", [Point(20, v).buffer(1.5, 24).exterior.coords]), 25.0, f)
+    r.adrift()
+    assert len(r.new) == count and (f in d["features"]) == bool(count)
+
+
+def test_posts_of_different_heights_are_not_twins():
+    """Огледални издатини с еднакво очертание, но едната е ниска: височината ѝ не става като на другата."""
+    from app.cad import mirror
+
+    d = AS.assemble({"top": rect_view(80, 60), "side": rect_view(80, 30), "end": rect_view(60, 30)}, 80.0, 60.0, 30.0)
+    r = LV.Reader(d, {}, {})
+    m = {"face": "top", "view": "top", "axis": "z", "sign": 1, "U": 80.0, "V": 60.0}
+    fs = [r.add(m, {"t": "rect", "u": u, "v": 30.0, "w": 10.0, "h": 8.0, "touch": []}, deep, keep=True) for u, deep in ((15, 2.0), (65, 14.0))]
+    mirror.equal(r)
+    assert [D.value(d, f["depth"]) for f in fs] == [2.0, 14.0]
+
+
+def test_an_outline_that_crosses_itself_does_not_lose_the_pockets():
+    """Стъпалото отстрани се чертае, после общ размер се уточнява и го пресича: само очертанието става по снимката."""
+    d = AS.assemble({"top": rect_view(80, 60), "side": rect_view(80, 30), "end": rect_view(60, 30)}, 80.0, 60.0, 30.0)
+    r = LV.Reader(d, {}, {})
+    cs = [(0, 0, 0.0, ""), (80, 0, 0.0, ""), (80, 30, 0.0, ""), (50, 30, 0.0, ""), (50, 12, 0.0, ""), (30, 12, 0.0, ""), (30, 30, 0.0, ""), (0, 30, 0.0, "")]
+    r.drawn("side", cs, 80.0, 30.0)
+    lvl = next(p[0] for p in d["views"]["side"]["pts"] if D.coord(d, p[0]) == pytest.approx(30, abs=1) and p[0] in d["levels"])
+    d["dims"][d["levels"][lvl]["dim"]]["v"] = 70.0
+    f = r.add({"face": "top", "view": "top", "axis": "z", "sign": 1, "U": 80.0, "V": 60.0},
+              {"t": "hole", "u": 15.0, "v": 20.0, "d": 8.0, "touch": []}, 5.0)  # fmt: skip
+    with pytest.raises(D.DesignError):
+        D.check(d)
+    r.sound()
+    D.check(d)
+    assert f in d["features"] and len(d["views"]["side"]["pts"]) == 8
+
+
+@pytest.mark.parametrize("deep, count", [(1.5, 1), (0.0, 0)])
+def test_a_very_shallow_pocket_is_not_lost(deep, count):
+    """Плоча, която мрежата вижда леко наклонена, с плитък канал в по-високия край: дъното му е почти на средната ѝ
+    височина, но пада по целия си ръб."""
+    hole = steps((box(37, 5, 67, 13), deep))
+    m = top_map(lambda u, v: np.where((u >= 0) & (u <= 100) & (v >= 0) & (v <= 70), 20 - 1.8 * v / 70, 0.0) - hole(u, v), 100, 70, 20)
+    kids = [k for k in LV.tree(m, *LV.regions(m))["kids"] if k.get("dent")]
+    assert len(kids) == count
+    if count:
+        r = LV.Reader(AS.assemble({"top": rect_view(100, 70), "side": rect_view(100, 20), "end": rect_view(70, 20)}, 100.0, 70.0, 20.0), {}, {})
+        r.where = "top"
+        assert r.dented(m, kids[0]) and kids[0]["dent"] == pytest.approx(deep, abs=0.4)
+        s = r.shapes(m, kids[0])[0]
+        assert s["t"] == "rect" and s["w"] == pytest.approx(30, abs=1) and s["h"] == pytest.approx(8, abs=1)
+
+
+def test_pits_stay_inside_the_round_body():
+    """Джоб, чиято стена е отишла точно на края на прибраното тяло, и отвор, който заобленият ъгъл отрязва: и двата
+    остават затворени."""
+    d = AS.assemble({"top": rect_view(100, 80), "side": rect_view(100, 50), "end": rect_view(80, 50)}, 100.0, 80.0, 50.0)
+    r = LV.Reader(d, {}, {})
+    m = {"face": "bottom", "view": "top", "axis": "z", "sign": -1, "U": 100.0, "V": 80.0}
+    layer = r.add(m, None, 30.0)
+    host = r.add(m, {"t": "rect", "u": 50.0, "v": 40.0, "w": 96.0, "h": 76.0, "r": 16.0, "touch": []}, None, keep=True)
+    layer["islands"] = [host["id"]]
+    r.hosts.append(host)
+    pit = r.add(m, {"t": "rect", "u": 50.0, "v": 9.0, "w": 14.0, "h": 14.0, "r": 0.0, "touch": []}, 10.0)
+    hole = r.add(m, {"t": "hole", "u": 9.0, "v": 71.0, "d": 6.0, "touch": []}, 10.0)
+    near = r.add(m, {"t": "hole", "u": 91.8, "v": 71.8, "d": 10.4, "touch": []}, 10.0)  # на 1 мм от страните
+    r.walled_in()
+    body = LV.feature_polygon(d, host)
+    assert D.value(d, host["r"]) < 16
+    for f in (pit, hole):
+        assert body.buffer(-0.9).contains(LV.feature_polygon(d, f))
+    assert body.buffer(-0.7).contains(LV.feature_polygon(d, near))

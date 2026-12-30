@@ -605,6 +605,13 @@ def spiked(m: dict, lab: np.ndarray, info: dict, seen: dict[int, float]) -> floa
     return 1.0 if above.sum() > 0.2 * least_cells(m) else T / at
 
 
+def lowest(found: list[tuple[float, float]], tol: float) -> float:
+    """Височината на ниво от [(колко е неравно там, височината)] по двете очертания. Зад или пред него може да се вижда само
+    нещо по-високо, затова при разлика е вярно по-ниското (рамката около клавишите на ключ)."""
+    low = min(z for _, z in found)
+    return min(q for q in found if q[1] <= low + tol)[1]
+
+
 def anchor(m: dict, lab: np.ndarray, info: dict, views: dict, axis: str, sign: int) -> tuple:
     """Нивата, които се виждат и отстрани, взимат височината си от очертанието там (тя е от мярката), а тези между
     тях се разтягат според съседните: дъното на джоб мрежата дава с до 20% по-плитко. Връща поправката (от, към)."""
@@ -653,7 +660,8 @@ def anchor(m: dict, lab: np.ndarray, info: dict, views: dict, axis: str, sign: i
                 del found[k]
             else:
                 info[k]["flat"], info[k]["level"] = True, info[k]["mid"]
-    known = sorted((info[k]["level"], min(v)[1]) for k, v in found.items())
+    seen = {k: lowest(v, STEP * T) for k, v in found.items()}
+    known = sorted((info[k]["level"], z) for k, z in seen.items())
     xs, zs = [0.0], [0.0]
     for x, z in known:
         if x > xs[-1] + 1e-3 and z >= zs[-1] - 0.02 * T and x < T:
@@ -664,10 +672,83 @@ def anchor(m: dict, lab: np.ndarray, info: dict, views: dict, axis: str, sign: i
         zs.append(T)
     for k, r in info.items():
         r["ai"] = r["level"]
-        r["level"] = min(found[k])[1] if k in found else float(np.interp(r["level"], xs, zs))
+        r["level"] = seen[k] if k in seen else float(np.interp(r["level"], xs, zs))
         r["seen"] = k in found
         r["mid"], r["low"] = (float(np.interp(r[q], xs, zs)) for q in ("mid", "low"))
     return xs, zs
+
+
+# --- Наклонените лица -------------------------------------------------------------------------------------------------------
+
+
+SLANT = (0.02, 0.1, 0.8)  # лице: от край до край се вдига поне толкова от височината; широко е поне толкова; заедно - толкова
+SLANT_LINE = (0.2, 0.012, 0.5)  # правата му отстрани: дял от дължината, който се вижда; грешка (от височината); наклон
+#                                 поне толкова от видения отгоре (мрежата го показва по-полегат, не по-стръмен)
+
+
+def tilted(m: dict, mask: np.ndarray, box: list, along: int) -> list[tuple] | None:
+    """Съседните лица в правоъгълника box, наклонени на различни страни по оста along: [(откъде, докъде по другата ос, колко
+    се вдига)]. По непоправените височини: поправката по очертанията отстрани изравнява двете лица, защото там се вижда
+    само по-високото."""
+    Z = np.where(m["M"] & mask, m["over"], np.nan)
+    Z = Z if along == 0 else Z.T
+    (x0, x1), (y0, y1) = box[along], box[1 - along]
+    dx, dy = m["step"][along], m["step"][1 - along]
+    gap = SLIVER * max(m["U"], m["V"])
+    i0, i1, j0, j1 = int((x0 + gap) / dx), int((x1 - gap) / dx), max(int(y0 / dy), 0), min(int(y1 / dy), Z.shape[1])
+    if i1 - i0 < 12 or j1 - j0 < 12:
+        return None
+    part = Z[i0:i1, j0:j1]
+    x = (np.arange(i0, i1) + 0.5) * dx
+    rise = np.full(part.shape[1], np.nan)
+    for j in range(part.shape[1]):
+        on = np.isfinite(part[:, j])
+        if on.mean() > 0.7:
+            rise[j] = np.polyfit(x[on], part[on, j], 1)[0] * (x1 - x0)
+    rise = ndimage.median_filter(np.nan_to_num(rise), 5)
+    way = np.where(np.abs(rise) > SLANT[0] * m["T"], np.sign(rise), 0).astype(int)
+    runs, j = [], 0
+    while j < len(way):
+        e = j
+        while e < len(way) and way[e] == way[j]:
+            e += 1
+        if way[j] and (e - j) * dy > SLANT[1] * (y1 - y0):
+            if runs and runs[-1][2] == way[j]:
+                runs[-1][1] = e
+            else:
+                runs.append([j, e, way[j]])
+        j = e
+    if len(runs) < 2 or sum(e - j for j, e, _ in runs) < SLANT[2] * len(way):
+        return None
+    cuts = [y0, *(y0 + (a[1] + b[0]) / 2 * dy for a, b in zip(runs, runs[1:])), y1]
+    even = np.linspace(y0, y1, len(runs) + 1)
+    if np.abs(np.array(cuts) - even).max() < SLANT[1] * (y1 - y0):  # еднакви клавиши
+        cuts = even.tolist()
+    return [(float(a), float(b), float(np.median(rise[j:e]))) for a, b, (j, e, _) in zip(cuts, cuts[1:], runs)]
+
+
+def slants(m: dict, faces: list[tuple], v: dict, up: int, sign: int, span: tuple, along: int) -> list[tuple] | None:
+    """Височините на двата края на всяко от лицата faces (tilted) според очертанието отстрани v."""
+    T, (x0, x1), n = m["T"], span, 240
+    size = m["U"] if along == 0 else m["V"]
+    x = (np.arange(n) + 0.5) / n * size
+    env = envelope(v["outer"], up, sign, size, T, n)
+    t = (x - x0) / (x1 - x0)
+    guess = [r * (t - 0.5) for _, _, r in faces]
+    out = []
+    for i, (_, _, r) in enumerate(faces):
+        others = [g for k, g in enumerate(guess) if np.sign(faces[k][2]) != np.sign(r)]
+        on = (t > 0.04) & (t < 0.96) & np.isfinite(env) & (guess[i] > np.max(others, 0) + 0.1 * abs(r))
+        if on.sum() < SLANT_LINE[0] * (x1 - x0) / size * n:
+            return None
+        for _ in range(3):  # без края и фаската
+            k, c = np.polyfit(x[on], env[on], 1)
+            off = np.abs(env - k * x - c)
+            on = on & (off < max(3 * float(np.median(off[on])), 0.004 * T))
+        if on.sum() < 0.7 * SLANT_LINE[0] * (x1 - x0) / size * n or off[on].max() > SLANT_LINE[1] * T or k * (x1 - x0) / r < SLANT_LINE[2]:
+            return None
+        out.append(tuple(float(np.clip(k * q + c, 0, T)) for q in (x0, x1)))
+    return out
 
 
 # --- Дървото на нивата ------------------------------------------------------------------------------------------------------
@@ -716,18 +797,40 @@ def tree(m: dict, lab: np.ndarray, info: dict) -> dict | None:
             C = np.isin(parts, np.flatnonzero(size > 0.05 * size.max()))
         return C if C.sum() > 0.5 * whole.sum() else whole
 
+    def dent(j: int, same: list, R: np.ndarray) -> float:
+        """Плитък джоб насред стената: мрежата го вижда по-плитък от най-малкото стъпало, но пада по целия си ръб. С колко е
+        по-нисък там, 0: не е такъв."""
+        C = (lab == j) & R
+        if C.sum() < least:
+            return 0.0
+        ring = ndimage.binary_dilation(C, iterations=5) & ~ndimage.binary_dilation(C, iterations=2)
+        if not (ring <= R).all() or np.isin(lab[ring], [i for i in same if i != j]).mean() < 0.95:
+            return 0.0
+        inside = ndimage.binary_erosion(C, iterations=2)
+        if inside.sum() < 0.4 * C.sum():
+            return 0.0
+        at = ndimage.distance_transform_edt(~inside, return_distances=False, return_indices=True)
+        fall = Z[ring] - Z[at[0][ring], at[1][ring]]
+        step = float(np.median(fall))
+        return step if step > DENT[0] * T and (fall > DENT[1] * step).mean() > 0.9 else 0.0
+
     def grow(R: np.ndarray, k: int, depth: int, above: float | None = None) -> dict:
         level, flat = info[k]["level"], info[k]["flat"]
         if not flat and above is not None and info[k]["mid"] < above - tol and info[k]["sag"] <= BOW * T:  # отвор: мрежата го вижда като купа
             level, flat = info[k]["low"], True
         same = [j for j in info if j == k or (info[j]["flat"] == info[k]["flat"] and abs(info[j]["level"] - level) <= tol)]
+        dents = {j: step for j in same if j != k and flat and (step := dent(j, same, R))}
+        same = [j for j in same if j not in dents]
         B = R & np.isin(lab, same)
         node = {"mask": R, "level": level, "flat": flat, "base": B, "kids": [], "seen": info[k].get("seen")}
         if depth > 6:
             return node
+        for j, step in dents.items():
+            C = lab == j
+            node["kids"].append({"mask": C, "level": level - step, "flat": True, "base": C, "kids": [], "seen": False, "up": False, "dent": step})
         width = 2 * float(ndimage.distance_transform_edt(np.pad(R, 1)).max()) * max(m["step"])
         pit = above is not None and level < above and width < NARROW * (above - level)
-        rest = ndimage.binary_opening(R & ~B, iterations=1) & (lab > 0)
+        rest = ndimage.binary_opening(R & ~B, iterations=1) & (lab > 0) & ~np.isin(lab, list(dents))
         found = []
         for up in (True, False):
             comps, n = ndimage.label(rest & ((levels[lab] > level) == up))
@@ -762,7 +865,9 @@ def tree(m: dict, lab: np.ndarray, info: dict) -> dict | None:
 
 
 WALL = 0.3  # ръбът на стъпало е там, където височината е паднала с толкова от него
+DENT = (0.02, 0.5)  # плитък джоб: пада с поне толкова от височината и по целия ръб с поне толкова от това
 NARROW = 1.6  # отвор, по-тесен от толкова дълбочини: дъното му не се вижда цяло
+REPEAT_SIZE = 0.1  # дъната на еднакви гнезда се различават по диаметър с до толкова
 SLIVER = 0.04  # ивица, по-тясна от толкова (дял от размера), залепена за стената, е преходът на мрежата, а не стъпало
 
 
@@ -1054,6 +1159,19 @@ class Model:
         v = self.view(axis)
         v[..., part] &= ~mask[..., None]
 
+    def slope(self, axis: str, sign: int, mask: np.ndarray, along: int, ends: tuple[float, float], lo: float, hi: float, f: dict | None = None) -> None:
+        """Наклонена повърхност в mask: по оста along на стената от lo мм под нея (при ends[0]) до hi (при ends[1])."""
+        if self.steps is not None:
+            self.steps.append(("slope", (axis, sign, mask.copy(), along, ends, lo, hi)))
+            self.whose.append(f and f["id"])
+        n, v = self.n[axis], self.view(axis)
+        a = D.plane_axes(axis)[along]
+        at = (np.arange(self.n[a]) + 0.5) / self.n[a] * self.size[a]
+        k = np.clip(np.round((lo + (at - ends[0]) / (ends[1] - ends[0]) * (hi - lo)) / self.size[axis] * n), 0, n).astype(int)
+        under = np.arange(n)[::-1] if sign > 0 else np.arange(n)
+        gone = under[None] < k[:, None]  # [място по along, височина]
+        v &= ~(mask[..., None] & (gone[:, None] if along == 0 else gone[None]))
+
     def near(self, axis: str, sign: int) -> np.ndarray:
         """Височината на най-близкото до телефона при снимка на стената (над обратната ѝ стена)."""
         v = self.view(axis)
@@ -1275,6 +1393,7 @@ def facing(maps: dict, m: dict) -> dict | None:
 
 SQUARE = (0.6, 0.6, 0.45)  # толкова от всяка страна и от очертанието личи; толкова от ъглите не са стената (и до сигурен)
 SQUARE_ROUND = (0.0, 0.15, 0.3, 0.5)  # заоблянията, които се пробват (дял от половината страна)
+SQUARE_SIDES = (0.9, 0.1)  # черен отвор в черна стена: толкова от всяка страна личи, а кръглият край - с толкова по-малко
 SQUARE_RING = 0.9  # толкова от обиколката на кръга
 SQUARE_LEAST = 0.05  # по-малък от толкова (дял от размера): кръг и квадрат не се различават
 RING_LIKE = 0.5  # кръг от снимката и област от картата са едно, ако си приличат поне толкова
@@ -1294,6 +1413,10 @@ BLIND_DEEP = (2.5, 0.6)  # предложената му дълбочина (м�
 RING_TOP = 0.03  # кръг до толкова (дял от височината) от най-високото: мястото му не зависи от картата
 IDLE = 0.002  # елементът маха поне толкова (дял от най-голямата стена, с дебелина едно кубче)
 WEAK = 0.72  # формата обяснява толкова от областта: иначе е грешка на картата
+ADRIFT = (0.12, 0.6)  # около отвор отстрани стената е на една дълбочина (до толкова от размера) поне по толкова
+SKIRT = (0.02, 0.1)  # заоблянето (дял от размера) и височината (дял от нея) на прибраното тяло са поне толкова
+LIES = 0.5  # неравна област с клеми по нея: поне толкова от нея е на едно ниво
+WALL_LEFT = 0.012  # стената между джоб и края на тялото е поне толкова (дял от размера)
 TABLE = 0.1  # област до ръба, по-ниска от толкова (дял от височината): масата до детайла
 SIDE_STEP = 0.06  # отвор насред страничната стена е дълбок поне толкова от размера натам
 DEEP = 0.22  # дъно под толкова от височината: може да е проходен (решава другата снимка)
@@ -1314,6 +1437,8 @@ class Reader:
         self.new: list[dict] = []
         self.through: dict[str, list] = {"x": [], "y": [], "z": []}
         self.deep: list[tuple] = []
+        self.hosts: list[dict] = []  # заоблените тела под или над устна (skirts)
+        self.corners: dict[str, tuple] = {}  # очертание -> (ъглите му от снимката, размерите му)
         self.round: list[tuple] = []
         self.where = "z"
         self.spots: dict[tuple, tuple] = {}
@@ -1420,6 +1545,7 @@ class Reader:
         self.root = root
         self.near = resized(self.model.near(m["axis"], m["sign"]), m["Z"].shape)
         self.twins(m, root)
+        self.repeats(m, root)
         self.alike(m, root)
         self.as_long(m, root)
         self.visit(m, root, None)
@@ -1472,6 +1598,95 @@ class Reader:
                 k.update(mask=far < wide, base=(far < wide) & (far >= small), level=like["level"], flat=True, score=like["score"],
                          shapes=[dict(like["shapes"][0], u=u, v=v)])  # fmt: skip
                 k["shape"] = k["shapes"][0]
+
+    def repeats(self, m: dict, root: dict) -> None:
+        """Еднаквите кръгли гнезда на една стена (фасунгите на цокъл), които картата е разделила на различни области: щом
+        височините им от средата навън са същите, всички са с кръговете и дълбочините, които най-добре отговарят на тях."""
+        Z, M, cell = m["Z"], m["M"], max(m["step"])
+        X, Y = np.meshgrid((np.arange(Z.shape[0]) + 0.5) * m["step"][0], (np.arange(Z.shape[1]) + 0.5) * m["step"][1], indexing="ij")
+
+        def circle(n: dict) -> dict | None:
+            got = self.shapes(m, n)
+            return got[0] if len(got) == 1 and got[0]["t"] == "hole" and not got[0]["touch"] else None
+
+        def heart(k: dict) -> dict | None:
+            """Дъното: най-големият кръг на най-ниското ниво, който наистина е равен."""
+            fit = [n for n in walk(k) if not n.get("up") and n["flat"] and circle(n) and n["score"] > 0.85
+                   and n["base"].sum() > 0.7 * n["mask"].sum() and n["mask"].sum() > 0.2 * k["mask"].sum()]  # fmt: skip
+            low = min((n["level"] for n in fit), default=0.0)
+            return max((n for n in fit if n["level"] <= low + self.tol), key=lambda n: n["mask"].sum(), default=None)
+
+        def rings(k: dict, above: float) -> list[tuple] | None:
+            """[(диаметър, ниво)] отвън навътре; None: навътре някъде се качва."""
+            got: list[tuple] = []
+            for n in walk(k):
+                if (s := circle(n)) is None or n["score"] <= 0.85:
+                    continue
+                got = [q for q in got if q[0] > 1.05 * s["d"]] + [(s["d"], n["level"])]
+            for (_, a), (_, b) in zip([(0.0, above), *got], got):
+                if b > a - self.tol:
+                    return None
+            return got
+
+        def heights(u: float, v: float, wide: float) -> np.ndarray:
+            """Средната височина на всяко разстояние от средата, през една клетка."""
+            far = np.hypot(X - u, Y - v)
+            on = M & (far < wide)
+            at, z = (far[on] / cell).astype(int), Z[on]
+            return np.array([np.median(z[at == i]) if (at == i).any() else np.nan for i in range(int(wide / cell))])
+
+        def same(a: np.ndarray, b: np.ndarray) -> bool:
+            n, by = min(len(a), len(b)), 3  # ръбът може да е изместен с клетка-две
+            wide = np.pad(b[:n], by, mode="edge")
+            off = np.nanmin([np.abs(a[:n] - wide[i : i + n]) for i in range(2 * by + 1)], 0)
+            off = off[~np.isnan(off)]
+            return len(off) > 6 and float(np.median(off)) < 0.4 * self.tol and float(np.percentile(off, 90)) < self.tol
+
+        def fits(chain: list[tuple], z: np.ndarray, above: float) -> float:
+            r = (np.arange(len(z)) + 0.5) * cell
+            g = np.full(len(z), above)
+            for d, level in chain:
+                g[r < d / 2] = level
+            on = ~np.isnan(z)
+            return float(np.average(np.abs(g - z)[on], weights=r[on]))
+
+        for parent in list(walk(root)):
+            spots = [(k, h, circle(h)) for k in parent["kids"] if not k.get("up") and (h := heart(k)) is not None]
+            if len(spots) < 2:
+                continue
+            most = max(2 * math.sqrt(k["mask"].sum() * m["step"][0] * m["step"][1] / math.pi) for k, _, _ in spots)
+            seen = []
+            for i, (k, h, s) in enumerate(spots):
+                near = min(math.hypot(s["u"] - q["u"], s["v"] - q["v"]) for j, (_, _, q) in enumerate(spots) if j != i)
+                seen.append(heights(s["u"], s["v"], max(0.6 * s["d"], min(0.6 * most, near / 2))))
+            left = list(range(len(spots)))
+            while left:
+                i = left[0]
+                a = spots[i]
+                group = [j for j in left if j == i or (abs(spots[j][2]["d"] / a[2]["d"] - 1) < REPEAT_SIZE
+                         and abs(spots[j][1]["level"] - a[1]["level"]) < self.tol and same(seen[i], seen[j]))]  # fmt: skip
+                left = [j for j in left if j not in group]
+                chains = {j: rings(spots[j][0], parent["level"]) for j in group}
+                known = [c for c in chains.values() if c]
+                if len(group) < 2 or not known or all(c is not None and len(c) == len(known[0]) for c in chains.values()):
+                    continue
+                n = min(len(seen[j]) for j in group)
+                z = np.nanmedian([seen[j][:n] for j in group], 0)
+                best = min(known, key=lambda c: fits(c, z, parent["level"]))
+                like = [[q for c in known for q in c if abs(q[0] / d - 1) < REPEAT_SIZE and abs(q[1] - level) < self.tol] for d, level in best]
+                best = [tuple(float(x) for x in np.median(q, 0)) for q in like]
+                for j in group:
+                    k, h, s = spots[j]
+                    far = np.hypot(X - s["u"], Y - s["v"]) * 2
+                    inner = [q for q in h["kids"] if self.shapes(m, q) and not q["shape"].get("free") and q["score"] > 0.8]
+                    for at in reversed(range(len(best))):
+                        d, level = best[at]
+                        shape = {"t": "hole", "u": s["u"], "v": s["v"], "d": d, "touch": [], "score": 1.0}
+                        deeper = far < (best[at + 1][0] if at + 1 < len(best) else 0.0)
+                        node = {"mask": far < d, "base": (far < d) & ~deeper, "level": level, "flat": True, "seen": False, "up": False,
+                                "score": 1.0, "shapes": [shape], "shape": shape, "kids": inner}  # fmt: skip
+                        inner = [node]
+                    k.update(inner[0])
 
     def needed(self, m: dict, node: dict, parent: dict | None) -> bool:
         """Материал, който още е във формата, а на снимката го няма. Отгоре се вярва на дълбочината; отстрани
@@ -1562,9 +1777,10 @@ class Reader:
                 k["in"] = out[0]
         return out
 
-    def square(self, m: dict, node: dict, poly: Polygon, s: dict, loose: bool = False) -> dict | None:
+    def square(self, m: dict, node: dict, poly: Polygon, s: dict, loose: bool = False, shrunk: bool = False) -> dict | None:
         """Правоъгълният джоб, който размазаната карта показва като кръгъл отвор или петно: на снимката личат и
-        четирите му страни, а в ъглите му не е стената. loose: на същата стена има сигурен, почти същият."""
+        четирите му страни, а в ъглите му не е стената. loose: на същата стена има сигурен, почти същият. shrunk: poly
+        е само най-ниската част от него."""
         from . import rounds as RO
 
         e = None if node.get("up") or node.get("in") or s["touch"] or s["t"] == "rect" and not s.get("shape") else self.photo(m)
@@ -1574,7 +1790,8 @@ class Reader:
             return None
         place = lambda q: to_photo(m, q, high)  # noqa: E731
         (u0, v0, u1, v1), sides = WA.straight(e, place, poly.bounds, max(1.5, 0.15 * small))
-        if min(u1 - u0, v1 - v0) < 0.6 * small or sides.min() < SQUARE[0] or iou(shp_box(u0, v0, u1, v1), poly) < 0.6:
+        if min(u1 - u0, v1 - v0) < 0.6 * small or sides.min() < SQUARE[0] \
+                or iou(shp_box(u0, v0, u1, v1), poly) < (0.5 if shrunk and sides.min() >= SQUARE_SIDES[0] else 0.6):
             return None
         if any(r["full"] >= SQUARE_RING and overlap(r["hole"], poly) > 0.5
                and 0.92 * min(u1 - u0, v1 - v0) < 2 * math.sqrt(r["hole"].area / math.pi) < 1.4 * small for r in self.rings(m)):
@@ -1583,9 +1800,11 @@ class Reader:
         ways = [rounded(u0, v0, u1, v1, k * half) for k in (*SQUARE_ROUND, 1.0)]
         lines = [place(np.asarray(q.exterior.coords)[:-1]) for q in ways]
         yes, same = RO.corners(e, lines[0], lines)
-        if same > 0.5:  # дъното е като стената: ъглите нищо не казват
-            return None
         shown = [float(on.mean()) if len(on) else 0.0 for on in (RO.shows(e, q, 1.2) for q in lines)]
+        if same > 0.5:  # дъното е като стената и ъглите по цвят нищо не казват: четирите страни личат от край до край
+            if sides.min() < SQUARE_SIDES[0] or shown[0] < SQUARE_SIDES[0] or shown[0] - shown[-1] < SQUARE_SIDES[1]:
+                return None
+            return {"t": "rect", "u": (u0 + u1) / 2, "v": (v0 + v1) / 2, "w": u1 - u0, "h": v1 - v0, "r": 0.0, "touch": [], "score": 0.95, "sure": True}
         k = max(range(len(SQUARE_ROUND)), key=lambda i: shown[i] + yes[i])
         if yes[k] < SQUARE[2 if loose else 1] or yes[k] - yes[-1] < (0.0 if loose else 0.2) or shown[k] < SQUARE[0]:
             return None
@@ -1939,10 +2158,18 @@ class Reader:
     def visit(self, m: dict, node: dict, parent: dict | None) -> None:
         T = m["T"]
         lower = node["level"] < (T * (1 - FLUSH) if parent is None else parent["level"])
-        if lower and node["flat"] and self.needed(m, node, parent):
+        if lower and node["flat"] and (self.dented(m, node) if node.get("dent") else self.needed(m, node, parent)):
             self.cut(m, node, parent is None)
         for k in node["kids"]:
             self.visit(m, k, node)
+
+    def dented(self, m: dict, node: dict) -> bool:
+        """Плиткият джоб е истински, ако е отгоре или отдолу, има ясна форма и ръбът му личи на снимката."""
+        s = self.shapes(m, node) if m["axis"] == "z" else []
+        if len(s) != 1 or s[0].get("free") or s[0]["touch"] or node["score"] < LIKE:
+            return False
+        shown = self.shown(m, polygon_of(s[0]))
+        return shown is None or shown >= RIM_SEEN
 
     def islands(self, node: dict, level: float) -> list[dict]:
         """Всичко в node, което е по-високо от level (и върху него: втулката върху реброто)."""
@@ -1962,6 +2189,9 @@ class Reader:
         k["ids"] = []
         if self.shapes(m, k) and k["flat"] and k["score"] < WEAK and k["kids"]:
             return k["ids"]  # преход без своя форма; по-високото в него се пази отделно
+        if (tilts := self.tilts(m, k)) is not None:
+            k["ids"] += tilts
+            return k["ids"]
         flush = not k["flat"] or k["level"] >= T * (1 - FLUSH)
         above = [] if flush else [q for h in self.islands(k, k["level"]) for q in self.keep(m, h)]
         for ks in self.shapes(m, k):
@@ -1978,6 +2208,51 @@ class Reader:
                     g["islands"] = [i for i, _ in above]
                 self.model.cut(axis, sign, mask, T - k["level"], g)
         return k["ids"]
+
+    def tilts(self, m: dict, k: dict) -> list[tuple] | None:
+        """Издатина от няколко съседни лица с различен наклон (клавишите на двоен ключ): всяко е отделна наклонена
+        повърхност. Отстрани всяко се вижда само там, където е по-високо от другото, но правата му личи и от това."""
+        s = self.shapes(m, k)
+        if len(s) != 1 or s[0]["t"] != "rect" or s[0].get("free") or k["score"] < LIKE - 0.1:
+            return None
+        s, T, axis, sign = s[0], m["T"], m["axis"], m["sign"]
+        box = [(s["u"] - s["w"] / 2, s["u"] + s["w"] / 2), (s["v"] - s["h"] / 2, s["v"] + s["h"] / 2)]
+        best = None
+        for along in (0, 1):
+            got = tilted(m, k["mask"], box, along)
+            if got is None or (best is not None and got[0][2] <= best[1][0][2]):
+                continue
+            view = OTHER[axis][along]
+            lines = self.views.get(view[0]) and slants(m, got, self.views[view[0]], view[1], sign, box[along], along)
+            if lines:
+                best = (along, got, lines)
+        if best is None:
+            return None
+        along, got, lines = best
+        d, (x0, x1), out, dims = self.d, box[along], [], []
+
+        def end(f: dict, under: float) -> str | None:
+            if under < max(0.01 * T, 0.3):
+                return None
+            for value, dim in dims:  # еднаквите краища се мерят веднъж
+                if abs(value - under) < self.tol:
+                    return dim
+            dim = D.add_dim(d, "t", under, "Краят на наклонената повърхност е по-ниско с",
+                            f"Измерете колко по-ниско е този край на наклонената повърхност от най-високото място откъм {D.face_name(d, m['face'])}",
+                            "С дълбокомера на шублера, до самия край.", show={"feature": f["id"]})  # fmt: skip
+            dims.append((under, dim))
+            return dim
+
+        for (a, b, _), (lo, hi) in zip(got, lines):
+            q = dict(s, r=0.0)
+            q["v" if along == 0 else "u"], q["h" if along == 0 else "w"] = (a + b) / 2, b - a
+            f = self.add(m, q, None, keep=True)
+            f["tilt"] = {"along": "uv"[along], "lo": end(f, T - lo), "hi": end(f, T - hi)}
+            mask = self.model.raster(axis, [polygon_of(q).exterior.coords])
+            low, high = D.tilt_of(d, f)
+            self.model.slope(axis, sign, mask, along, (x0, x1), low, high, f)
+            out.append((f["id"], mask))
+        return out
 
     def cut(self, m: dict, node: dict, whole: bool) -> None:
         if not whole and self.shapes(m, node) and node["shape"]["touch"]:
@@ -2300,6 +2575,7 @@ class Reader:
         if mirror.equal(self):
             self.exact()
             self.bottoms()
+        self.skirts()
         for view, axis in (("side", "y"), ("end", "x")):
             if axis in kept:  # самото очертание е рязало: излишно е само ако и без него формата е същата
                 model.replay(kept[axis])
@@ -2321,13 +2597,164 @@ class Reader:
         if mirror.equal(self):  # стъпалата вече са на височината си: близнак на ниска стена досега изглеждаше изместен
             self.exact()
             self.bottoms()
+        for name in flat:
+            self.spare(self.maps[name])
+        self.walled_in()
         self.idle(set(kept.values()))
+        self.adrift()
         self.complete()
         self.beside()
         share(d, self.new)
         grouped(d)
+        self.sound()
         D.unused_cleanup(d)
         return d
+
+    def sound(self) -> None:
+        """Общ размер, уточнен след очертанието, може да го пресече само в себе си. Тогава само то става по ъглите си от
+        снимката, без размери: заради него не бива да се губят всички джобове и издатини."""
+        from . import assemble as AS
+
+        d = self.d
+        for view in list(d["views"]):
+            if d["views"][view] is None or not D.view_problem(d, view):
+                continue
+            a, b = D.VIEW_AXES[view]
+            cs, U, V = self.corners.get(view) or ([], 0.0, 0.0)
+            for share in (1.0, 0.0) if cs else ():  # със заоблените ъгли, а ако и те пречат - без тях
+                d["views"][view] = AS.fine_levels(d, [(*c[:2], share * c[2], c[3]) for c in cs], a, b, U, V, view, [], (), 0)
+                if not D.view_problem(d, view):
+                    break
+            else:
+                d["views"][view] = {"pts": D.box(a, b)}
+
+    def skirts(self) -> None:
+        """Тялото под устната на кутия (и капакът над нея) е прибрано от всички страни. Двете очертания отстрани го правят
+        правоъгълно с остри ъгли, а то е заоблено като самата кутия: това е стъпало около заоблен правоъгълник."""
+        d, model, spec = self.d, self.model, self.d["views"].get("top")
+        if not spec or spec.get("curve") or spec.get("round") or len(spec["pts"]) != 4 or not all(p[2] for p in spec["pts"]) \
+                or not {"side", "end"} <= set(self.views):  # fmt: skip
+            return
+        most, T, h = float(np.median([D.value(d, p[2]) for p in spec["pts"]])), model.size["z"], model.h
+        for face, sign in (("bottom", -1), ("top", 1)):
+            m = next((m for m in self.maps.values() if m["face"] == face), None)
+            if m is None or most < SKIRT[0] * max(m["U"], m["V"]):
+                continue
+            occ = model.occ if sign < 0 else model.occ[..., ::-1]
+            deep = 0
+            while deep < occ.shape[2]:  # докъде е прибрано
+                on = [occ[..., deep].any(1 - i) for i in (0, 1)]
+                if on[0].any() and any(min(np.argmax(q), np.argmax(q[::-1])) < 2 for q in on):
+                    break
+                deep += 1
+            depth = deep * T / occ.shape[2]
+            if not SKIRT[1] * T < depth < 0.9 * T:
+                continue
+            z = (0.15 * depth, 0.85 * depth) if sign < 0 else (T - 0.85 * depth, T - 0.15 * depth)
+            b = np.zeros(4)
+            for i, view in enumerate(("side", "end")):
+                v = self.views[view]
+                part = Polygon(v["outer"]).buffer(0).intersection(shp_box(-1, z[0], v["U"] + 1, z[1]))
+                b[i], b[i + 2] = (part.bounds[0], part.bounds[2]) if not part.is_empty else (0, 0)
+            size, less = b[2:] - b[:2], min(b[0], b[1], m["U"] - b[2], m["V"] - b[3])
+            if less < 0.5 * h or size.min() < 0.3 * max(m["U"], m["V"]):
+                continue
+            r = self.bend(m, b, T, max(most - less, 0.0))
+            if r < SKIRT[0] * max(m["U"], m["V"]):
+                continue
+            layer = next((f for f in self.new if f["t"] == "layer" and f["face"] == face), None)
+            if layer is None:
+                s = {"t": "rect", "u": (b[0] + b[2]) / 2, "v": (b[1] + b[3]) / 2, "w": size[0], "h": size[1], "r": r, "touch": [], "score": 1.0}
+                layer, f = self.add(m, None, depth), self.add(m, s, None, keep=True)
+                layer["islands"] = [f["id"]]
+                self.hosts.append(f)
+            else:
+                by = {f["id"]: f for f in self.new}
+                f = next((by[i] for i in layer.get("islands") or [] if i in by and by[i]["t"] == "rect" and not by[i].get("tilt")
+                          and iou(feature_polygon(d, by[i]), shp_box(*b)) > 0.9), None)  # fmt: skip
+                if f is None or f.get("shape") or f.get("r"):
+                    continue
+                f["r"] = D.add_dim(d, "r", r, "Радиус в ъглите", "Радиус в ъглите на издатината", "Ако не можете да го измерите, оставете оценката.",
+                                   "radius", optional=True, show={"feature": f["id"]})  # fmt: skip
+                if f.get("over") and f["w"] not in D.OVERALL and f["h"] not in D.OVERALL:  # от всички страни е навътре
+                    f.pop("over")
+                    self.sized(f, b, {})
+                self.hosts.append(f)
+            steps = [k for k, who in enumerate(model.whose) if who == layer["id"]]
+            mask = model.raster("z", [polygon_of({"t": "rect", "u": (b[0] + b[2]) / 2, "v": (b[1] + b[3]) / 2, "w": size[0], "h": size[1], "r": r}).exterior.coords])
+            if steps:
+                what, a = model.steps[steps[0]]
+                model.steps[steps[0]] = (what, (*a[:2], a[2] | ~mask, *a[3:]))
+                model.rebuilt(model.without)
+            else:
+                model.cut("z", sign, ~mask, depth, layer)
+
+    def bend(self, m: dict, b: np.ndarray, high: float, usual: float) -> float:
+        """Радиусът в ъглите на правоъгълника b на височина high според снимката m: по самото очертание, ако то е неговият
+        край, иначе по ръба, който личи вътре. usual: колкото е, ако е успореден на външния."""
+        from . import rounds as RO
+
+        box, out = shp_box(*b), P.largest(at_height(m, m["shot"]["outer"], high))
+        half = 0.4999 * float(min(b[2:] - b[:2]))
+        if iou(box, out) > 0.95:
+            x0, y0, x1, y1 = out.bounds
+            r = math.sqrt(max((x1 - x0) * (y1 - y0) - out.area, 0.0) / (4 - math.pi))
+            return min(r, half) if abs(r - usual) < 0.7 * max(usual, 1e-6) else usual
+        e = self.photo(m)
+        if e is None or usual <= 0:
+            return usual
+        tries = [q for q in (0.0, 0.5 * usual, 0.75 * usual, usual, 1.25 * usual, 1.5 * usual) if q <= half]
+        seen = [RO.shows(e, to_photo(m, np.asarray(rounded(*b, q).exterior.coords)[:-1], high), 1.5) for q in tries]
+        share = [float(on.mean()) if len(on) >= 24 else 0.0 for on in seen]
+        k = int(np.argmax(share))
+        return tries[k] if share[k] > max(share[tries.index(usual)] + 0.03, 0.5) else usual
+
+    def spare(self, m: dict) -> None:
+        """Очертанието отстрани се изтегля по цялата дължина и няколко клеми до тялото стават една греда. Където отгоре или
+        отдолу се вижда, че между тях няма нищо, материалът се маха; никога не се добавя."""
+        for node in [n for n in walk(m["root"]) if not n["flat"]] if m.get("root") else ():  # неравна заради клемите по нея
+            on = node["base"] & m["M"]
+            if not on.any():
+                continue
+            mid, tol = float(np.median(m["Z"][on])), max(STEP * m["T"], STEP_MM)
+            low = on & (np.abs(m["Z"] - mid) < tol)
+            if low.sum() < LIES * on.sum():
+                continue
+            near = resized(self.model.near(m["axis"], m["sign"]), m["Z"].shape)
+            parts, n = ndimage.label(ndimage.binary_opening(low & (near > mid + 2 * tol), iterations=3))
+            for i in range(1, n + 1):
+                C = parts == i
+                if C.sum() < 4 * least_cells(m):
+                    continue
+                for s in self.shapes(m, {"mask": C, "base": C, "level": mid, "flat": True, "kids": [], "seen": True}):
+                    f = self.add(m, s, m["T"] - mid)
+                    self.model.cut(m["axis"], m["sign"], self.model.raster(m["axis"], [polygon_of(s).exterior.coords]), m["T"] - mid, f)
+
+    def walled_in(self) -> None:
+        """Отворите в заобленото тяло под устната остават в него: ръбът на тялото до тях личи силно и стената им лесно отива
+        на него. Първо по-малък радиус в ъгъла, ако пречи той; после по-къс джоб."""
+        d, moved, done = self.d, False, {}
+        for host in [f for f in self.hosts if f in self.new and f.get("r")]:
+            poly = feature_polygon(d, host)
+            b, gap = np.array(poly.bounds), WALL_LEFT * max(self.model.size["x"], self.model.size["y"])
+            into = shp_box(*b)
+            pits = [(f, q) for f in self.new if f["axis"] == "z" and f["t"] in ("hole", "rect", "slot") and not f.get("keep") and not f.get("over")
+                    and not f.get("shape") for q in [feature_polygon(d, f)] if q is not None and q.intersection(into).area > 0.8 * q.area]  # fmt: skip
+            free = [(q, min(gap, 0.9 * q.distance(into.exterior))) for _, q in pits if into.contains(q)]  # до страната може да е и по-тънко
+            r = high = D.value(d, host["r"])
+            while r > 0.05 * high and not all(rounded(*b, r).buffer(-g).contains(q) for q, g in free):
+                r -= 0.05 * high
+            if r < high:
+                d["dims"][host["r"]]["v"] = d["dims"][host["r"]]["est"] = round(max(r, 0.1), 2)
+                moved = True
+            for f, q in pits:
+                c = np.array(q.bounds)
+                to = np.r_[np.maximum(c[:2], b[:2] + gap), np.minimum(c[2:], b[2:] - gap)]
+                if f["t"] == "rect" and np.abs(to - c).max() > 1e-6 and (to[2:] - to[:2]).min() > 0.5 * (c[2:] - c[:2]).min():
+                    self.sized(f, to, done)
+                    moved = True
+        if moved:
+            self.redraw()
 
     def idle(self, views: set[int]) -> None:
         """Елемент, без който формата е същата (джоб там, където другите вече са махнали материала), само пита излишно.
@@ -2349,6 +2776,26 @@ class Reader:
             else:
                 model.rebuilt(without)
         model.rebuilt(kept)
+
+    def adrift(self) -> None:
+        """Малък отвор отстрани, който е наполовина във въздуха: на ръба на плоча, над който се вижда нещо далечно. Около
+        истинския стената е на една дълбочина."""
+        model = self.model
+        for f in [f for f in self.new if f["t"] == "hole" and f["axis"] != "z" and not f.get("keep") and f.get("face") in D.FACES]:
+            poly = feature_polygon(self.d, f)
+            own = {k for k, who in enumerate(model.whose) if who == f["id"]} - model.without
+            if poly is None or not own:
+                continue
+            kept, sign = set(model.without), 1 if D.FACES[f["face"]][1] == "+" else -1
+            model.rebuilt(kept | own)
+            near = model.near(f["axis"], sign)
+            around = model.raster(f["axis"], [poly.buffer(max(2 * model.h, 0.25 * math.sqrt(poly.area))).exterior.coords])
+            z = near[around]
+            if len(z) and np.mean(np.abs(z - z.max()) < ADRIFT[0] * model.size[f["axis"]]) < ADRIFT[1]:
+                self.new.remove(f)  # формата вече е без него
+                self.d["features"].remove(f)
+            else:
+                model.rebuilt(kept)
 
     def complete(self) -> None:
         """Група еднакви отвори, повечето със зенкер: и останалите го имат (на един от шест мрежата го пропусна)."""
@@ -2438,6 +2885,8 @@ class Reader:
                 continue
             ring = self.ring(m, poly)
             s = primitive(poly, m["U"], m["V"], None, max(m["step"])) if ring is None else round_shape(ring)
+            if ring is None:
+                s = self.square(m, {}, poly, s, shrunk=True) or s
             if s.get("free") or self.invented(m, polygon_of(s)) or any(overlap(polygon_of(s), t) > 0.1 for t in self.through[axis]):
                 continue
             mask = self.model.raster(axis, [polygon_of(s).exterior.coords])
@@ -2700,7 +3149,7 @@ class Reader:
             return cells[f["id"]]
 
         for k, (what, a) in enumerate(model.steps):
-            f = by.get(model.whose[k]) if what == "cut" else None
+            f = by.get(model.whose[k]) if what in ("cut", "slope") else None
             now = None if f is None or a[0] != f["axis"] else np.ones(a[2].shape, bool) if f["t"] == "layer" else own(f)
             if now is None:
                 continue
@@ -2708,7 +3157,7 @@ class Reader:
                 isle = own(by[i]) if i in by else None
                 now = now if isle is None else now & ~isle
             if (now & a[2]).sum() > REDRAWN * (now | a[2]).sum():
-                model.steps[k] = (what, (*a[:2], now, a[3]))
+                model.steps[k] = (what, (*a[:2], now, *a[3:]))
         model.rebuilt(model.without)
 
     def lined(self, kept: dict[str, int]) -> bool:
@@ -2761,7 +3210,7 @@ class Reader:
                     ask(f["depth"], -1 if side == "+" else 1, 0.4 if f["depth"] in self.known else DEPTH_OFF[0], axis, value, across, coord, lo, hi)
         frames = {}
         for f in self.new:
-            poly = feature_polygon(d, f) if f["t"] == "rect" and f.get("face") in D.FACES and not f.get("shape") and not f.get("polar") else None
+            poly = feature_polygon(d, f) if f["t"] == "rect" and f.get("face") in D.FACES and not any(f.get(k) for k in ("shape", "polar", "tilt")) else None
             if poly is None:
                 continue
             (axis, side), b = D.FACES[f["face"]], poly.bounds
@@ -2924,6 +3373,7 @@ class Reader:
         from . import assemble as AS
 
         d = self.d
+        self.corners[view] = (cs, U, V)
         levels, planes = self.planes(view)
         d["views"][view] = AS.fine_view(d, cs, *D.VIEW_AXES[view], U, V, view, [], planes)
         for i in levels:

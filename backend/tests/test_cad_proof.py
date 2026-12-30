@@ -235,6 +235,65 @@ def test_a_plain_hole_stays_plain():
     assert sorted(len(k["kids"]) for k in root["kids"]) == [0, 1, 1, 1]
 
 
+def sockets(wide):
+    """Цокъл с три големи гнезда Ø20 до 6 мм; около тях стъпало Ø28 до 16 мм, но само на тези от wide."""
+    spots = [(22, 35), (60, 35), (98, 35)]
+    field = steps((box(0, 0, 120, 70), 24.0), *((Point(spots[k]).buffer(14, 32), 16.0) for k in wide),
+                  *((Point(p).buffer(10, 32), 6.0) for p in spots))  # fmt: skip
+    m = top_map(field, 120.0, 70.0, 24.0)
+    views = {"top": rect_view(120.0, 70.0), "side": rect_view(120.0, 24.0), "end": rect_view(70.0, 24.0)}
+    from app.cad import assemble as AS
+
+    r = LV.Reader(AS.assemble(views, 120.0, 70.0, 24.0), {"top": m}, views)
+    root = r.trees(m)
+    r.tol = 1.08
+    return r, m, root, sorted(root["kids"], key=lambda k: r.shapes(m, k)[0]["u"])
+
+
+def test_equal_sockets_are_read_the_same():
+    """Стъпалото на средното гнездо е пропуснато от областите, но височините му са като на другите две."""
+    r, m, root, kids = sockets((0, 1, 2))
+    X, Y = np.meshgrid(*((np.arange(n) + 0.5) * q for n, q in zip(m["Z"].shape, m["step"])), indexing="ij")
+    small = np.hypot(X - 60, Y - 35) < 10
+    kids[1].clear()
+    kids[1].update(mask=small, base=small, level=6.0, flat=True, seen=False, up=False, kids=[])
+    r.repeats(m, root)
+    for k, u in zip(kids, (22, 60, 98)):
+        wide, (small,) = k["shapes"][0], k["kids"]
+        assert wide["d"] == pytest.approx(28, abs=0.8) and small["shapes"][0]["d"] == pytest.approx(20, abs=0.8)
+        assert (wide["u"], wide["v"]) == pytest.approx((u, 35), abs=0.6)
+        assert k["level"] == pytest.approx(16, abs=1) and small["level"] == pytest.approx(6, abs=1)
+
+
+def test_a_different_socket_stays_different():
+    r, m, root, kids = sockets((0, 2))
+    r.repeats(m, root)
+    assert kids[1]["shapes"][0]["d"] == pytest.approx(20, abs=0.8) and not kids[1]["kids"]
+    assert all(k["shapes"][0]["d"] == pytest.approx(28, abs=0.8) for k in (kids[0], kids[2]))
+
+
+def test_clips_beside_the_body_stay_separate():
+    """Три клеми на ниска ивица до тялото: отстрани са един силует, а отгоре се вижда, че между тях няма нищо. Ивицата е
+    прочетена като неравна заради тях."""
+    clips = [box(a, 5, a + 14, 17) for a in (12, 53, 94)]
+    field = steps((box(0, 0, 120, 60), 8.0), (box(0, 20, 120, 60), 40.0), *((c, 24.0) for c in clips))
+    m = top_map(field, 120.0, 60.0, 40.0)
+    side = [(0, 0), (120, 0), (120, 40), (0, 40)]
+    end = [(0, 0), (60, 0), (60, 40), (20, 40), (20, 24), (5, 24), (5, 8), (0, 8)]
+    views = {"top": rect_view(120.0, 60.0), "side": rect_view(120.0, 40.0, side), "end": rect_view(60.0, 40.0, end)}
+    from app.cad import assemble as AS
+
+    r = LV.Reader(AS.assemble(views, 120.0, 60.0, 40.0), {"top": m}, views)
+    m["root"] = root = r.trees(m)
+    low = min(LV.walk(root), key=lambda n: n["level"])
+    assert low["level"] == pytest.approx(8, abs=1) and low["flat"]
+    low.update(flat=False, level=15.0)
+    r.run()
+    x = [int(q / 120 * r.model.n["x"]) for q in (6, 19, 39, 60, 80, 101, 113)]
+    y, z = int(11 / 60 * r.model.n["y"]), int(16 / 40 * r.model.n["z"])
+    assert [bool(r.model.occ[i, y, z]) for i in x] == [False, True, False, True, False, True, False]
+
+
 def test_a_spike_in_the_side_view_does_not_lower_the_ribs():
     """Радиатор: на едно ребро перспективата е оставила шип, а другите изглеждат с 8% по-ниски от мярката."""
     base, high, n = 6.0, 22.0, 5
