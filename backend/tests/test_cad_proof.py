@@ -294,6 +294,27 @@ def test_clips_beside_the_body_stay_separate():
     assert [bool(r.model.occ[i, y, z]) for i in x] == [False, True, False, True, False, True, False]
 
 
+@pytest.mark.parametrize("high, stays", [(14.0, True), (26.0, False)])
+def test_a_shaft_the_map_sees_a_little_low_is_not_cut(high, stays):
+    """Ос до тялото (вилката): мрежата вижда гърба ѝ с 4 мм по-ниско, отколкото е отстрани. Това е нейна грешка, а не
+    празно място; маха се само материал, който е много над видяното."""
+    from app.cad import assemble as AS
+
+    m = top_map(steps((box(0, 0, 120, 60), 8.0), (box(0, 20, 120, 60), 40.0)), 120.0, 60.0, 40.0)
+    end = [(0, 0), (60, 0), (60, 40), (20, 40), (20, high), (0, high)]
+    side = [(0, 0), (120, 0), (120, 40), (0, 40)]
+    views = {"top": rect_view(120.0, 60.0), "side": rect_view(120.0, 40.0, side), "end": rect_view(60.0, 40.0, end)}
+    r = LV.Reader(AS.assemble(views, 120.0, 60.0, 40.0), {"top": m}, views)
+    m["root"] = r.trees(m)
+    low = min(LV.walk(m["root"]), key=lambda n: n["level"])
+    low["flat"] = False
+    m["Z"] = np.where(low["base"], 8.0, m["Z"])
+    r.model.keep("x", r.model.raster("x", [end]))  # както в run(): формата вече е изрязана по очертанието
+    r.spare(m)
+    n = r.model.n
+    assert bool(r.model.occ[n["x"] // 2, int(10 / 60 * n["y"]), int((high - 2) / 40 * n["z"])]) == stays
+
+
 def test_a_spike_in_the_side_view_does_not_lower_the_ribs():
     """Радиатор: на едно ребро перспективата е оставила шип, а другите изглеждат с 8% по-ниски от мярката."""
     base, high, n = 6.0, 22.0, 5
