@@ -507,15 +507,23 @@ def lower(body, axis, side, size, depth, area, islands):
         area = (0, 0, lambda wp: wp.rect(span, span))
     out = cut(body, cut_tool(axis, side, area[0], area[1], size, depth, area[2]))
     root = min(0.5, (size - depth) / 2)  # издатината влиза малко в основата
-    for u, v, sketch, top in islands:
+    lost = []
+    for k, (u, v, sketch, top) in enumerate(islands):
         if top >= depth:
             continue
         lo, hi = (size - depth - root, size - top) if side == "+" else (top, depth + root)
         at = hi if axis == "y" else lo
         post = sketch(cq.Workplane(plane(axis, at)).center(u, v)).extrude(hi - lo)
-        post = common(body, post, 0.02)
-        if volume(post) > 0:
-            out = joined(out, post)
+        if volume(body) - volume(body.cut(post, clean=False)) < 0.02 * volume(post):
+            continue  # там вече няма материал: изрязан е откъм другата стена и няма какво да се връща
+        try:
+            out = joined(out, common(body, post, 0.02))
+        except ValueError:
+            lost.append(k)
+    if lost:
+        error = ValueError("boolean operation failed")
+        error.islands = lost
+        raise error
     return out
 
 
@@ -1005,9 +1013,17 @@ def failing(d: dict) -> set[str]:
             body = ns.get("body")
             if owner and body is not None and body is not before and not (ns["volume"](body) > 0 and ns["whole"](body)):
                 raise ValueError("invalid")
-        except Exception:  # noqa: BLE001 (OpenCascade)
+        except Exception as e:  # noqa: BLE001 (OpenCascade)
             if owner is None:
                 return bad
+            lost = getattr(e, "islands", None)
+            if lost:  # без тези издатини, а не без целия джоб: иначе кух детайл става плътен
+                ids = {f["id"] for f in d["features"]}
+                posts = next(([i for i in f["islands"] if i in ids] for f in d["features"] if f["id"] == owner and f.get("islands")), [])
+                if len(posts) > max(lost):
+                    bad |= {posts[k] for k in lost}
+                    ns["body"] = before
+                    continue
             bad.add(owner)
             if owner.startswith("view:"):
                 return bad

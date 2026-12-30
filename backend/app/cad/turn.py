@@ -130,8 +130,11 @@ def along(views: dict, maps: dict, axis: str, size: dict) -> tuple[float, dict] 
         return None
     for i, j in runs(~good):  # фаска, резба, самият край: иначе там остава цял тънък лист
         if j - i <= GAP * ROWS and not any(yes is False and p < j and q > i for p, q, yes in parts):
-            near = np.interp(np.arange(i, j), np.flatnonzero(good), r[good])
-            r[i:j] = np.where(s1[i:j] & s2[i:j], np.minimum(r[i:j], near), near)
+            at, seen = np.arange(i, j), s1[i:j] & s2[i:j]
+            near = np.interp(at, np.flatnonzero(good), r[good])
+            r[i:j] = np.where(seen, np.minimum(r[i:j], near), near)
+            good[at[seen]] = True
+            r[i:j] = np.interp(at, np.flatnonzero(good), r[good])  # самият край без силует: като до него, а не цял лист отгоре
             good[i:j] = True
     gain = float((r[good] ** 2).sum()) * (4 - math.pi) / (ROWS * size[a] * size[b])
     if gain < LEAST:

@@ -50,6 +50,12 @@ def test_a_solid_with_another_volume_than_the_reading_is_not_trusted():
     assert min(got["new"]["fit"].values()) > 0.99 and not got["keep"]
 
 
+def test_a_hollow_part_with_a_lost_pocket_does_not_become_solid():
+    """Прочетена е тънка черупка, а ядрото е изпуснало един джоб: тялото пак е много по-близо до нея от плътното."""
+    got = TR.verdict(pocketed(16.0, 52.0, 32.0), block(), OUTERS, 0.2)
+    assert got["why"] and got["new"]["volume"] > 0.2 + TR.VOLUME and got["keep"]
+
+
 def test_a_reading_that_cannot_be_built_gives_way_only_to_one_that_can(monkeypatch):
     good, real = block(), TR.measured
     monkeypatch.setattr(TR, "measured", lambda d, o, own=None: None if d.get("bad") else real(d, o, own))

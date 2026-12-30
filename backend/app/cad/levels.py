@@ -31,7 +31,7 @@ from types import SimpleNamespace
 import numpy as np
 from PIL import Image, ImageDraw
 from scipy import ndimage
-from shapely import affinity, contains_xy
+from shapely import affinity, contains_xy, minimum_bounding_circle
 from shapely.geometry import LineString, Point, Polygon, box as shp_box
 from shapely.ops import unary_union
 
@@ -1451,6 +1451,13 @@ WEAK = 0.72  # формата обяснява толкова от област�
 ADRIFT = (0.12, 0.6)  # около отвор отстрани стената е на една дълбочина (до толкова от размера) поне по толкова
 SKIRT = (0.02, 0.1)  # заоблянето (дял от размера) и височината (дял от нея) на прибраното тяло са поне толкова
 LIES = 0.5  # неравна област с клеми по нея: поне толкова от нея е на едно ниво
+LIES_STRIP = 4.0  # ивица, дълга поне толкова пъти ширината си, е стената на самото тяло, видяна под ъгъл, а не празно до нея
+SUNK = 0.15  # отвор, широк поне толкова (дял от размера): дъното на по-тесните е работа на blind и bottoms
+SUNK_ROUND = (0.9, 0.85)  # парче от кръгъл отвор: обвивката му е кръг поне толкова, а то самото я пълни най-много толкова
+SUNK_RING = (0.5, 0.75)  # дъга около нещо в средата: пълни обвивката си най-много толкова, а тя - описания си кръг поне толкова
+SUNK_PART = 0.6  # вътре прилича на стената най-много толкова: дъното не личи и картата не го е измерила
+SUNK_DEEP = 2.0  # толкова пъти по-дълбок от ръба си е такъв отвор, отколкото го показва картата
+SUNK_LEFT = (0.06, 2.0)  # под него остават поне толкова (дял от размера, мм)
 LIES_DEEP = 0.2  # и е по-ниско от очертанието поне с толкова (от височината): с по-малко картата греши и сама (кръгла ос)
 WALL_LEFT = 0.012  # стената между джоб и края на тялото е поне толкова (дял от размера)
 TABLE = 0.1  # област до ръба, по-ниска от толкова (дял от височината): масата до детайла
@@ -1486,6 +1493,7 @@ class Reader:
         self.sure: set[str] = set()  # снимките, за които вече се знае как са обърнати
         self.known: set[str] = set()  # дълбочините, измерени по снимка, а не само познати от мрежата
         self.guessed: dict[str, float] = {}  # дълбочините, както ги позна мрежата
+        self.unsure: set[str] = set()  # отворите, чието дъно не личи на снимките: дълбочината им се мери
         self.told: list[tuple] = []  # (дълбочината, според мрежата, според перспективата)
         self.moved: dict[str, tuple] = {}  # (с колко се промени размер по ръбовете на снимките, на колко места)
         self.leaned: dict[str, tuple] = {}  # (с колко се мести окото според отвесните стени, колко точки го показват)
@@ -2682,12 +2690,15 @@ class Reader:
             self.exact()
             self.bottoms()
         for name in flat:
+            self.sunken(self.maps[name])
             self.spare(self.maps[name])
         self.walled_in()
         self.idle(set(kept.values()))
         self.adrift()
         self.complete()
         self.beside()
+        for f in (f for f in self.new if f["id"] in self.unsure and f.get("depth")):
+            d["dims"][f["depth"]]["ask"] += ". На снимките дъното не се вижда: числото е само предположение"
         share(d, self.new)
         grouped(d)
         self.sound()
@@ -2822,9 +2833,65 @@ class Reader:
                 C = parts == i
                 if C.sum() < 4 * least_cells(m) or np.median(near[C]) - mid < LIES_DEEP * m["T"]:
                     continue
+                wide = 2 * float(ndimage.distance_transform_edt(np.pad(C, 1)).max())
+                if C.sum() > LIES_STRIP * wide**2:
+                    continue
                 for s in self.shapes(m, {"mask": C, "base": C, "level": mid, "flat": True, "kids": [], "seen": True}):
                     f = self.add(m, s, m["T"] - mid)
                     self.model.cut(m["axis"], m["sign"], self.model.raster(m["axis"], [polygon_of(s).exterior.coords]), m["T"] - mid, f)
+
+    def sunken(self, m: dict) -> None:
+        """Широк отвор с нещо вътре (контактите на фасунга): картата вижда само парче от него и дъното ѝ излиза много по-плитко.
+        Парчето става целият кръг, а където дъното не личи на снимката, дълбочината е предположение и се пита за нея."""
+        from . import rounds as RO
+
+        d, model, axis, sign, T = self.d, self.model, m["axis"], m["sign"], m["T"]
+        size, e = max(m["U"], m["V"]), self.photo(m)
+        seen = self.known | {dim for dim, _, now in self.told if now is not None}
+        pits = [(f, q) for f in self.new if f.get("face") == m["face"] and f["t"] in ("hole", "rect", "slot") and f.get("depth")
+                and not any(f.get(k) for k in ("keep", "over", "islands")) for q in [feature_polygon(d, f)] if q is not None]  # fmt: skip
+        for f, q in pits:
+            if f["t"] == "rect" and f.get("shape"):
+                hull = q.convex_hull
+                disc = hull.centroid.buffer(math.sqrt(hull.area / math.pi), 64)
+                piece = iou(hull, disc) >= SUNK_ROUND[0] and q.area < SUNK_ROUND[1] * hull.area
+                around = minimum_bounding_circle(hull)
+                if not piece and q.area < SUNK_RING[0] * hull.area and hull.area > SUNK_RING[1] * around.area:
+                    piece, disc = True, around
+                if piece and 2 * math.sqrt(hull.area / math.pi) >= SUNK * size:
+                    s = round_shape(disc)
+                    self.where = "z"
+                    self.centre({}, s)
+                    g = self.add(m, s, D.value(d, f["depth"]))
+                    g["depth"] = f["depth"]
+                    model.without |= {i for i, who in enumerate(model.whose) if who == f["id"]}
+                    self.new.remove(f)
+                    d["features"].remove(f)
+                    model.cut(axis, sign, model.raster(axis, [polygon_of(s).exterior.coords]), D.value(d, f["depth"]), g)
+                    f, q = g, polygon_of(s)
+            deep = D.value(d, f["depth"])
+            if e is None or f["depth"] in seen or 2 * math.sqrt(q.area / math.pi) < SUNK * size:
+                continue
+            if any(g is not f and p.area > 0.25 * q.area and overlap(p, q) > 0.8 and D.value(d, g["depth"]) > deep for g, p in pits if g in self.new):
+                continue  # дъното е на отвора в него
+            around = depth_at(m, q)[1]
+            if around <= 0 or RO.within(e, to_photo(m, np.asarray(q.exterior.coords)[:-1], around))["part"] > SUNK_PART:
+                continue
+            mask = model.raster(axis, [q.exterior.coords])
+            ring = model.raster(axis, [q.buffer(0.06 * size).exterior.coords]) & ~model.raster(axis, [q.buffer(0.01 * size).exterior.coords])
+            beside = model.near(axis, sign)[ring]
+            rim = T - float(np.median(beside[beside > 0])) if (beside > 0).any() else deep
+            if rim >= deep:
+                continue  # около него е по-ниско: дъно на издатина, а не отвор
+            under = model.near(axis, -sign)[mask]
+            left = float(np.median(under[under > 0])) if (under > 0).any() else 0.0
+            now = min(rim + SUNK_DEEP * (deep - rim), left - max(SUNK_LEFT[0] * T, SUNK_LEFT[1]))
+            if now <= deep:
+                continue
+            f["depth"] = D.add_dim(d, "t", deep, **{k: d["dims"][f["depth"]][k] for k in ("name", "ask", "hint")}, show={"feature": f["id"]})
+            self.deeper(f["depth"], axis, "+" if sign > 0 else "-", deep, now)
+            self.unsure.add(f["id"])
+        model.rebuilt(model.without)
 
     def walled_in(self) -> None:
         """Отворите в заобленото тяло под устната остават в него: ръбът на тялото до тях личи силно и стената им лесно отива

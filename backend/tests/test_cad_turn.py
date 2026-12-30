@@ -94,6 +94,15 @@ def test_an_unclear_edge_does_not_leave_a_thin_plate(tmp_path):
     assert got["profile"][0][0][0] == 0.0 and got["profile"][-1][-1][0] == 1.0
 
 
+def test_a_rounded_end_has_no_sheet_on_top():
+    """Заоблен връх: силуетът свършва малко под мярката. Последните редове са като до тях, а не с по-големия радиус отдолу."""
+    dome = lambda z: np.where(z < 45, 20.0, 20.0 * np.sqrt(np.clip(1 - ((z - 45) / 14.7) ** 2, 0.0, 1)))  # noqa: E731
+    line = [q for q in outline(dome) if q[1] <= 59.4]
+    got = TN.find(views_of(dome, ROUND) | {v: rect_view(W, H, line) for v in ("side", "end")}, maps_of("round", dome), W, W, H)
+    q = np.array(got["profile"][-1])
+    assert q[-1, 0] == 1.0 and q[-1, 1] <= q[q[:, 0] < 0.985][-1, 1]
+
+
 @pytest.mark.parametrize("shape, top", [("square", SQUARE), ("soft", SOFT)])
 def test_a_square_post_stays_square(shape, top):
     """Същите очертания отпред и отстрани, но стените са равни (или само ъглите са заоблени)."""

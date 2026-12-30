@@ -102,7 +102,9 @@ def verdict(new: dict, plain: dict, outers: dict, share: float | None, own: dict
     old = measured(plain, outers)
     if old is None or not old["whole"] or old["volume"] <= 0:
         return {"keep": True, "why": why, "new": got, "plain": old}
-    broken = got is None or not got["whole"] or got["volume"] <= 0 or (share is not None and abs(got["volume"] - share) > VOLUME)
+    # грешен обем: само ако без нивата е по-близо до прочетения. Кухо тяло с изпуснат джоб е по-вярно от плътно
+    off = lambda q: abs(q["volume"] - share)  # noqa: E731
+    broken = got is None or not got["whole"] or got["volume"] <= 0 or (share is not None and off(got) > VOLUME and off(old) <= off(got))
     if not broken:
         lost = max(old["fit"][v] - got["fit"][v] for v in old["fit"])
         broken = lost > LOST or (lost > WORSE and min(got["own"].values(), default=0.0) < OWN)
