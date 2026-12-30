@@ -589,3 +589,26 @@ def test_pits_stay_inside_the_round_body():
     for f in (pit, hole):
         assert body.buffer(-0.9).contains(LV.feature_polygon(d, f))
     assert body.buffer(-0.7).contains(LV.feature_polygon(d, near))
+
+
+@pytest.mark.parametrize("found, leaning, right", [
+    ([(0.26, 51.7), (0.19, 60.0)], True, 51.7),  # рамката на ключ: пред нея в едното очертание стърчи клавиш
+    ([(0.26, 51.7), (0.19, 60.0)], False, 60.0),  # нищо наклонено: по-равното
+    ([(0.26, 59.2), (0.19, 60.0)], True, 60.0),  # почти еднакви: по-равното
+])
+def test_a_tilted_key_hides_the_frame_behind_it(found, leaning, right):
+    assert LV.lowest(found, 2.7, leaning) == right
+
+
+@pytest.mark.parametrize("ways, leaning", [((1, -1), True), ((0, 0), False)])
+def test_only_faces_tilted_apart_count_as_leaning(ways, leaning):
+    """Рамка на 10 мм и върху нея две съседни лица: наклонени на различни страни или равни."""
+    n, T = 100, 20.0
+    x = (np.arange(n) + 0.5) / n
+    img = np.full((n, n), 10.0)
+    img[20:80, 20:80] = 17.0
+    over = img.copy()
+    for way, part in zip(ways, (slice(20, 50), slice(50, 80))):
+        over[20:80, part] += way * 6.0 * (x[20:80, None] - 0.5)
+    m = {"M": np.ones((n, n), bool), "over": over, "T": T, "U": 100.0, "V": 100.0, "step": (1.0, 1.0), "Z": over}
+    assert LV.leans(m, img, 10.0) is leaning

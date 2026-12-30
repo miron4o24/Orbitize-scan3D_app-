@@ -448,9 +448,13 @@ def cut(body, tool):
 
 
 def common(body, tool, least=0.0):
-    """Общото на двете; least: поне толкова от tool се очаква да е в body."""
+    """Общото на двете; least: поне толкова от tool се очаква да е в body. Двете са в една кутия и това, което не се
+    събира в нея, е общо: ядрото понякога връща здраво тяло само от няколко парчета."""
     a, b = volume(body), volume(tool)
-    good = lambda v: least * b < v <= min(a, b) * (1 + 1e-4)  # noqa: E731
+    ends = [s.BoundingBox() for s in (*body.vals(), *tool.vals())]
+    room = math.prod(max(getattr(e, k + "max") for e in ends) - min(getattr(e, k + "min") for e in ends) for k in "xyz")
+    low = max(least * b, a + b - room * (1 + 1e-3))
+    good = lambda v: low < v <= min(a, b) * (1 + 1e-4)  # noqa: E731
     return sure([lambda: body.intersect(tool), lambda: tool.intersect(body), lambda: body.intersect(tool, clean=False),
                  lambda: body.intersect(tool, clean=False, tol=1e-3), lambda: body.intersect(tool.translate(NUDGE)),
                  lambda: body.intersect(tool.translate(NUDGE), clean=False)], good)
@@ -976,11 +980,9 @@ def mended(d: dict, bad: set[str], adjusted: list[str]) -> dict:
 MENDS = 4  # най-много толкова поправки, после грешката
 
 
-def build(raw: dict, out: Path, adjusted: list[str] | None = None) -> dict:
-    """Строи детайла в `out`: part.py, part.step, part.stl, part.glb, design.json. Връща отчета. Радиусите, които не
-    се събират, първо се свиват (D.fit_radii); adjusted: бележките за вече свитите (service.build)."""
-    import cadquery as cq
-
+def made(raw: dict, adjusted: list[str] | None = None) -> tuple:
+    """(описанието, както се построи, кодът, тялото, бележките). Радиусите, които не се събират, първо се свиват, а това,
+    което ядрото не може, се опростява или пропуска (mended)."""
     d = clean(raw)
     adjusted = list(adjusted or []) + D.fit_notes(d, D.fit_radii(d))
     D.check(d)
@@ -994,6 +996,15 @@ def build(raw: dict, out: Path, adjusted: list[str] | None = None) -> dict:
                 raise
             log.warning("не се построи: %s", ", ".join(sorted(bad)))
             d = mended(d, bad, adjusted)
+    return d, text, shape, adjusted
+
+
+def build(raw: dict, out: Path, adjusted: list[str] | None = None) -> dict:
+    """Строи детайла в `out`: part.py, part.step, part.stl, part.glb, design.json. Връща отчета. Радиусите, които не
+    се събират, първо се свиват (D.fit_radii); adjusted: бележките за вече свитите (service.build)."""
+    import cadquery as cq
+
+    d, text, shape, adjusted = made(raw, adjusted)
     out.mkdir(parents=True, exist_ok=True)
     (out / "part.py").write_text(text, encoding="utf-8")
     (out / "design.json").write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")

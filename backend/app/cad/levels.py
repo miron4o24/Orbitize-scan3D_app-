@@ -605,11 +605,25 @@ def spiked(m: dict, lab: np.ndarray, info: dict, seen: dict[int, float]) -> floa
     return 1.0 if above.sum() > 0.2 * least_cells(m) else T / at
 
 
-def lowest(found: list[tuple[float, float]], tol: float) -> float:
-    """Височината на ниво от [(колко е неравно там, височината)] по двете очертания. Зад или пред него може да се вижда само
-    нещо по-високо, затова при разлика е вярно по-ниското (рамката около клавишите на ключ)."""
+def lowest(found: list[tuple[float, float]], tol: float, leaning: bool) -> float:
+    """Височината на ниво от [(колко е неравно там, височината)] по двете очертания: по-равното. leaning: над нивото стърчат
+    наклонени лица (клавишите на ключ). Краят на такова скрива рамката зад себе си и също личи като равно, затова при
+    разлика там е вярно по-ниското."""
     low = min(z for _, z in found)
-    return min(q for q in found if q[1] <= low + tol)[1]
+    return min(q for q in found if not leaning or q[1] <= low + tol)[1]
+
+
+def leans(m: dict, img: np.ndarray, level: float) -> bool:
+    """Стърчат ли над нивото level съседни лица, наклонени на различни страни. img: нивото на всяка клетка."""
+    parts, n = ndimage.label(m["M"] & (img > level + 0.5 * STEP * m["T"]))
+    for k, at in enumerate(ndimage.find_objects(parts, n), 1):
+        mask = parts == k
+        if mask.sum() < least_cells(m):
+            continue
+        box = [(s.start * d, s.stop * d) for s, d in zip(at, m["step"])]
+        if any(tilted(m, mask, box, along) for along in (0, 1)):
+            return True
+    return False
 
 
 def anchor(m: dict, lab: np.ndarray, info: dict, views: dict, axis: str, sign: int) -> tuple:
@@ -660,7 +674,10 @@ def anchor(m: dict, lab: np.ndarray, info: dict, views: dict, axis: str, sign: i
                 del found[k]
             else:
                 info[k]["flat"], info[k]["level"] = True, info[k]["mid"]
-    seen = {k: lowest(v, STEP * T) for k, v in found.items()}
+    seen = {}
+    for k, v in found.items():
+        apart = np.ptp([z for _, z in v]) > STEP * T
+        seen[k] = lowest(v, STEP * T, bool(apart) and leans(m, img, info[k]["level"]))
     known = sorted((info[k]["level"], z) for k, z in seen.items())
     xs, zs = [0.0], [0.0]
     for x, z in known:

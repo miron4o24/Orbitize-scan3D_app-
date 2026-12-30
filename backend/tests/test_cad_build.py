@@ -840,3 +840,25 @@ def test_helper_names_cannot_be_dimensions():
 
     names = set(re.findall(r"^def (\w+)", B.HELPERS, re.M)) | set(re.findall(r"^([A-Z]\w*) = ", B.HELPERS, re.M))
     assert {n for n in names if D.DIM_ID.match(n)} <= B.RESERVED
+
+
+def test_the_common_part_of_two_outlines_is_not_a_few_pieces():
+    """Очертанията отпред и отстрани на детайл с пружини: всяко е над 90% от кутията, а ядрото връщаше здраво тяло от три
+    парчета (4%). Общото се смята и независимо: на всяка височина е широчината на едното по широчината на другото."""
+    from shapely.geometry import LineString, Polygon
+
+    L, W, H = 186.079, 105.334, 60.015
+    side = [(122.773, H), (111.806, 49.035), (71.449, 49.035), (65.723, H), (18.76, H), (26.131, 51.933), (0, 43.835), (0, 0),
+            (L, 0), (L, 49.035), (166.779, 49.035), (163.029, 54.815), (167.804, H)]  # fmt: skip
+    end = [(W, 0), (W, 29.396), (103.298, 40.868), (W, 52.17), (W, 52.628), (W, 53.069), (W, H), (77.159, H), (57.004, 58.574),
+           (57.004, 5.472), (55.036, 5.17), (54.036, 5.053), (53.033, 5.125), (52.06, 5.383), (51.153, 5.818), (50.343, 6.416),
+           (49.66, 7.153), (49.125, 8.006), (48.759, 8.943), (51.38, 9.932), (51.38, 57.385), (26.563, 59.199), (3.077, 59.298),
+           (0, 54.77), (0, 0)]  # fmt: skip
+    g = {}
+    exec("import math\nimport cadquery as cq\n" + B.HELPERS, g)
+    a = g["outline"](g["plane"]("y", W), [(*p, 0.0) for p in side]).extrude(W)
+    b = g["curve"](g["plane"]("x", 0), end, [0, 1, 5, 6, 7, 8, 9, 19, 20, 22, 23, 24], [9, 20]).extrude(L)
+    wide = lambda pts, z: Polygon(pts).intersection(LineString([(-1, z), (L + 1, z)])).length  # noqa: E731
+    n = 400
+    true = sum(wide(side, (k + 0.5) / n * H) * wide(end, (k + 0.5) / n * H) for k in range(n)) * H / n
+    assert g["volume"](g["common"](a, b)) == pytest.approx(true, rel=0.01)

@@ -512,14 +512,49 @@ def level_maps(job: Path, sh: dict, lay: dict, L: float, W: float, H: float) -> 
         return None
 
 
+NOT_TRUSTED = ("Стъпалата, джобовете и издатините от снимките не се построиха добре, затова детайлът е само по очертанията "
+               "си. Добавете ги ръчно или снимайте отново.")  # fmt: skip
+TRUST_WAIT_S = 20
+
+
+def trusted(job: Path, new: dict, plain: dict, views: dict, read: LV.Model) -> bool:
+    """Дали построеният с нивата детайл прилича на снимките (trust.py, в отделен процес). Ако проверката не стане, важи
+    прочетеното, както без нея. read: формата, прочетена от картите."""
+    req = job / "cad" / "trust.json"
+    outers = {v: np.asarray(q["outer"], float).tolist() for v, q in views.items() if v in ("top", "side", "end")}
+    own = {v: read.shadow(a).astype(int).tolist() for v, a in (("top", "z"), ("side", "y"), ("end", "x"))}
+    task = {"new": new, "plain": plain, "outers": outers, "share": float(read.occ.mean()), "own": own}
+    req.write_text(json.dumps(task, ensure_ascii=False), encoding="utf-8")
+    if not _builds.acquire(timeout=TRUST_WAIT_S):
+        return True
+    try:
+        from .. import jobs as J
+
+        r = subprocess.run([sys.executable, "-m", "app.cad.trust", str(req)], cwd=Path(__file__).parents[2], capture_output=True,
+                           text=True, errors="replace", timeout=BUILD_TIMEOUT_S, **J.low_priority(True))  # fmt: skip
+        said = json.loads(r.stdout.strip().splitlines()[-1])
+        log.warning("проверка на нивата: %s", said)
+        return bool(said["keep"])
+    except Exception:  # noqa: BLE001
+        log.exception("нивата не се провериха")
+        return True
+    finally:
+        _builds.release()
+        req.unlink(missing_ok=True)
+
+
 def with_levels(job: Path, d: dict, maps: dict, views: dict) -> dict:
     """Описанието с джобовете, стъпалата и издатините от картите, ако с тях още може да се построи."""
     import copy
 
     plain = copy.deepcopy(d)
     try:
-        got = LV.apply(d, maps, views)
+        reader = LV.Reader(d, maps, views)
+        got = reader.run()
         D.check(got)
+        if not trusted(job, got, plain, views, reader.model):
+            plain["notes"].append(NOT_TRUSTED)
+            return plain
         (job / "cad" / "cameras.json").write_text(json.dumps(LV.cameras(maps)), encoding="utf-8")
         return got
     except Exception:  # noqa: BLE001
