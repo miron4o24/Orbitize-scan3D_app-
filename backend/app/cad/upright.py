@@ -22,6 +22,7 @@ ENDS = (4.0, 1.5)  # точки за единица съвпадение на к
 LINE = (6.0, 0.35, -2.0, 3.0)  # точки за ръб, който личи по част s от дължината си: 6 (s - 0,35), от -2 до 3
 LINES = 3.0  # колкото и ръбове да се чакат на една снимка, тя тежи най-много колкото толкова: слаба светлина ги скрива всички
 OUT = (0.04, 1.5, 20.0)  # излизане от очертанието: до толкова е шум (дял от размера); % за една точка; най-много %
+EDGE = 0.025  # до края на детайла (дял от размера) мрежата го смесва с масата
 ALONG = 60  # точки по ръба
 PLACES = 400  # места по оста, на които се мери докъде стига детайлът
 LEVELS = 300
@@ -139,7 +140,7 @@ def points(m: dict, outers: dict, size: dict, ends: tuple | None, note: list | N
     axis, plane = m["axis"], D.plane_axes(m["axis"])
     cam, T, seen, weight = camera(m, ends), m["T"], [], []
     limit = np.full(m["Z"].shape, T)
-    reach = {}
+    reach, lack = {}, 0.0
     for view, outer in outers.items():
         axes = D.plane_axes(AXIS[view])
         if axis not in axes:
@@ -151,6 +152,7 @@ def points(m: dict, outers: dict, size: dict, ends: tuple | None, note: list | N
         n = m["Z"].shape[i]
         most = ndimage.maximum_filter1d(np.interp((np.arange(n) + 0.5) / n * t[-1], t, h), 5)
         limit = np.minimum(limit, most[:, None] if i == 0 else most[None, :])
+        lack = max(lack, unseen(m, i, np.interp((np.arange(n) + 0.5) / n * t[-1], t, h)))
         for at, high in steps(t, h, T):
             span = (0.0, size[plane[1 - i]])
             if 1 - i in reach:
@@ -167,9 +169,22 @@ def points(m: dict, outers: dict, size: dict, ends: tuple | None, note: list | N
                     note.append(f"{plane[i]}{at:.0f}@{high:.0f}:{got:.2f}")
     out = np.maximum(np.nan_to_num(m["Z"]) - limit - OUT[0] * T, 0)[m["M"]].sum() / max(m["M"].sum(), 1) / T * 100
     if note is not None:
-        note.append(f"out {out:.1f}")
+        note.append(f"out {out:.1f} lack {lack:.1f}")
     lines = float(np.average(seen, weights=weight)) * min(sum(weight), LINES) if sum(weight) > 0 else 0.0
-    return lines - min(out, OUT[2]) / OUT[1]
+    return lines - (min(out, OUT[2]) + min(lack, OUT[2])) / OUT[1]
+
+
+def unseen(m: dict, i: int, h: np.ndarray) -> float:
+    """Колко (% от височината) по оста i очертанието h е над най-високото, което снимката вижда там: материал, който се
+    вижда отстрани, се вижда и отгоре. По самия край мрежата показва по-ниско, той не се брои."""
+    Z, n = np.where(m["M"], m["Z"], np.nan), len(h)
+    Z, by = Z if i == 0 else Z.T, max(2, round(EDGE * n))
+    some = np.isfinite(Z).sum(1) > 0.1 * Z.shape[1]
+    top = np.zeros(n)
+    top[some] = np.nanpercentile(Z[some], 97, axis=1)
+    on = some & (np.arange(n) >= by) & (np.arange(n) < n - by)
+    less = np.maximum(ndimage.minimum_filter1d(h, 5) - ndimage.maximum_filter1d(top, 5) - OUT[0] * m["T"], 0)
+    return float(less[on].mean() / m["T"] * 100) if on.any() else 0.0
 
 
 AXIS = {"top": "z", "side": "y", "end": "x"}

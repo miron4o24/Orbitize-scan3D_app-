@@ -99,3 +99,10 @@ def test_a_turned_map_is_the_same_photo(maps):
     assert np.allclose(LV.to_photo(t, np.array([[L - 20.0, W - 15.0]]), 25.0), here)
     assert t["sign"] == 1 and UP.faced(m, True, False)["sign"] == -1
     assert np.array_equal(t["Z"][::-1, ::-1], m["Z"])
+
+
+def test_a_height_the_photo_from_above_does_not_see(maps):
+    """Обърнатото очертание казва, че над ниската част има материал до горе, а отгоре се вижда, че го няма."""
+    m, x = maps["top"], (np.arange(190) + 0.5) / 190 * L
+    assert UP.unseen(m, 0, np.where(x < STEP, H, SHELF)) == 0
+    assert UP.unseen(m, 0, np.full(x.shape, H)) > 5
