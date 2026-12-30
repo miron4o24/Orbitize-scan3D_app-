@@ -20,11 +20,11 @@ log = logging.getLogger(__name__)
 
 RESERVED = {"cq", "math", "plane", "outline", "cut_tool", "rounded_rect", "std_port", "round_view", "body", "result",
             "top", "side", "end", "profile", "top_solid", "side_solid", "end_solid", "lambda", "None", "True", "False",
-            "narrow_end", "inside", "curve", "shaped", "tidy", "round_body", "round_profile", "boss", "lower", "cut", "common",
-            "joined", "sure", "volume", "whole", "traced", "NUDGE", "slope"}
+            "turn_profile", "narrow_end", "inside", "curve", "shaped", "tidy", "round_body", "round_profile", "boss", "lower", "cut", "common",
+            "joined", "sure", "volume", "whole", "traced", "NUDGE", "slope", "turned"}
 OPEN = 1.0  # мм: с толкова изрязването на канал до стената излиза извън нея от двете страни (без допиращи се стени)
 FEATURE_KEYS = {"hole": ("d", "depth"), "rect": ("w", "h", "depth", "r"), "slot": ("len", "w", "depth"),
-                "fillet": ("r",), "chamfer": ("c",), "split": (), "round": ("fin",), "layer": ("depth",)}  # fmt: skip
+                "fillet": ("r",), "chamfer": ("c",), "split": (), "round": ("fin",), "layer": ("depth",), "turn": ()}  # fmt: skip
 
 
 # --- Проверка на описанието от приложението ------------------------------------------------------------------------
@@ -50,6 +50,31 @@ def number(v) -> float | None:
     if not math.isfinite(x) or abs(x) > MAX_MM:
         raise D.DesignError(f"Размерите трябва да са до {MAX_MM:g} мм.")
     return x
+
+
+def clean_turn(f: dict) -> dict:
+    """Кръглото тяло от приложението: {"axis", "c", "profile"}, само числа от 0 до 1 и растящи височини."""
+
+    def share(x) -> float:
+        if isinstance(x, bool) or not isinstance(x, (int, float)) or not 0 <= x <= 1:
+            raise D.DesignError("Непознато кръгло тяло.")
+        return float(x)
+
+    c, parts, last = f.get("c"), f.get("profile"), -1.0
+    if f.get("axis") not in ("x", "y", "z") or not (isinstance(c, list) and len(c) == 2) or not (isinstance(parts, list) and 1 <= len(parts) <= 20):
+        raise D.DesignError("Непознато кръгло тяло.")
+    rows = []
+    for part in parts:
+        if not (isinstance(part, list) and 2 <= len(part) <= 400 and all(isinstance(q, list) and len(q) == 2 for q in part)):
+            raise D.DesignError("Непознато кръгло тяло.")
+        rows.append([[share(x), share(r)] for x, r in part])
+        for x, r in rows[-1]:
+            if x < last or r <= 0:
+                raise D.DesignError("Непознато кръгло тяло.")
+            last = x
+        if rows[-1][-1][0] <= rows[-1][0][0]:
+            raise D.DesignError("Непознато кръгло тяло.")
+    return {"axis": f["axis"], "c": [share(x) for x in c], "profile": rows}
 
 
 def clean(raw: dict) -> dict:
@@ -166,6 +191,10 @@ def clean(raw: dict) -> dict:
             fx = f.get("fin_x")
             if isinstance(fx, list) and len(fx) == 2 and all(isinstance(x, (int, float)) for x in fx):
                 g["fin_x"] = sorted(min(max(float(x), 0.0), 1.0) for x in fx)
+            d["features"].append(g)
+            continue
+        if t == "turn":  # кръгло тяло по височината (turn.py)
+            g |= clean_turn(f)
             d["features"].append(g)
             continue
         if t in ("fillet", "chamfer"):
@@ -557,6 +586,30 @@ def round_body(top_solid, L, W, H, yc, profile, fin, fin_x=(0.0, 1.0)):
     return solid
 
 
+def turned(body, axis, u, v, parts, size):
+    """Кръгло тяло около оста `axis` през (u, v): между височините на всяко парче [(височина, радиус)] тялото е
+    завъртеният профил, а извън тях остава каквото е. Не се пресича с очертанията: те само го допират."""
+    span = 4 * size + 2 * max(r for part in parts for _, r in part) + 10
+    rest, solids = body, []
+    for part in parts:
+        lo, hi = part[0][0], part[-1][0]
+        at = hi if axis == "y" else lo
+        rest = None if hi - lo > size - 1e-6 else cut(rest, cq.Workplane(plane(axis, at)).center(u, v).rect(span, span).extrude(hi - lo))
+        pts = [(0.0, lo), *((r, h) for h, r in part), (0.0, hi)]
+        solid = cq.Workplane("XZ").polyline(pts).close().revolve(360, (0, 0, 0), (0, 1, 0))
+        if axis == "x":
+            solid = solid.rotate((0, 0, 0), (0, 1, 0), 90).translate((0, u, v))
+        elif axis == "y":
+            solid = solid.rotate((0, 0, 0), (1, 0, 0), -90).translate((u, 0, v))
+        else:
+            solid = solid.translate((u, v, 0))
+        solids.append(solid)
+    out = rest
+    for solid in solids:
+        out = solid if out is None or volume(out) <= 1e-6 else joined(out, solid)
+    return out
+
+
 def narrow_end(body, sign, x_bottom, x_top, section):
     """По-тесен край по дължината ("+" отдясно, "-" отляво): тялото свършва по наклонената равнина от x_bottom на
     долната страна до x_top на горната, а отвъд нея остава само сечението `section` (функция от равнина X)."""
@@ -713,6 +766,13 @@ def code(d: dict, owners: dict | None = None) -> str:
                           f"round_profile = [{prof}]",
                           f"body = round_body(body, L, W, H, {lv(f['y'])}, round_profile, {fin}, "
                           f"({num(fx[0])}, {num(fx[1])}))"]
+        for f in d["features"]:
+            if f["t"] == "turn":
+                a, b = (axis_total_expr(d, q) for q in D.plane_axes(f["axis"]))
+                size = axis_total_expr(d, f["axis"])
+                parts = ", ".join("[" + ", ".join(f"({size} * {num(x)}, ({a} + {b}) / 2 * {num(r)})" for x, r in part) + "]" for part in f["profile"])
+                lines += ["", "# --- Кръгло тяло: профилът (височина, радиус) е завъртян около оста ---", f"turn_profile = [{parts}]",
+                          step(f["id"], f"body = turned(body, '{f['axis']}', {a} * {num(f['c'][0])}, {b} * {num(f['c'][1])}, turn_profile, {size})")]
     feats = [f for f in d["features"] if D.present(d, f)]  # с размер 0 ги няма
     edge_feats = [f for f in feats if f["t"] in ("fillet", "chamfer")]
     byid = {f["id"]: f for f in feats}

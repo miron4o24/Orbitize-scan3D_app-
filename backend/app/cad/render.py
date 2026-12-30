@@ -92,7 +92,7 @@ def silhouette(d: dict, view: str) -> np.ndarray:
 
 def stepped(d: dict) -> bool:
     """Има нива по стените: очертанията отстрани следват и от тях (плоча с втулка е записана като блок със стъпало)."""
-    return any(f["t"] == "layer" or f.get("islands") or f.get("over") for f in d["features"])
+    return any(f["t"] in ("layer", "turn") or f.get("islands") or f.get("over") for f in d["features"])
 
 
 def stepped_outline(d: dict, view: str, pts: np.ndarray) -> np.ndarray:
@@ -102,11 +102,35 @@ def stepped_outline(d: dict, view: str, pts: np.ndarray) -> np.ndarray:
     u, v = D.VIEW_AXES[view]
     for axis in (u, v):
         shape = shape.intersection(seen_across(d, axis, view)).buffer(0)
+    for f in d["features"]:
+        if f["t"] == "turn" and f["axis"] in (u, v) and D.present(d, f):
+            shape = shape.intersection(turned_across(d, f, view)).buffer(0)
     if shape.is_empty:
         return pts
     if shape.geom_type != "Polygon":
         shape = max(shape.geoms, key=lambda g: g.area)
     return np.asarray(shape.exterior.coords)[:-1]
+
+
+def turned_across(d: dict, f: dict, view: str):
+    """Силуетът на кръглото тяло (turn.py) отстрани; на другите височини - целият изглед."""
+    axis, T = f["axis"], D.total(d, f["axis"])
+    a, b = D.plane_axes(axis)
+    other = next(q for q in D.VIEW_AXES[view] if q != axis)
+    wide, mean = D.total(d, other), (D.total(d, a) + D.total(d, b)) / 2
+    c = f["c"][(a, b).index(other)] * wide
+
+    def flat(pts):  # (напряко, по оста) -> осите на изгледа
+        return Polygon(pts if D.VIEW_AXES[view][1] == axis else [(y, x) for x, y in pts]).buffer(0)
+
+    out, free = [], 0.0
+    for part in sorted(f["profile"]):
+        line = [(h * T, r * mean) for h, r in part]
+        out += [flat([(-wide, free), (2 * wide, free), (2 * wide, line[0][0]), (-wide, line[0][0])])] if line[0][0] > free else []
+        out.append(flat([(c - r, h) for h, r in line] + [(c + r, h) for h, r in line[::-1]]))
+        free = line[-1][0]
+    out += [flat([(-wide, free), (2 * wide, free), (2 * wide, T), (-wide, T)])] if free < T else []
+    return unary_union([q.buffer(1e-6) for q in out])
 
 
 def removed(d: dict, axis: str) -> tuple:

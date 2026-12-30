@@ -1164,6 +1164,21 @@ class Model:
             self.whose.append(None)
         self.view(axis)[~mask] = False
 
+    def turn(self, axis: str, c: list, profile: list) -> None:
+        """Кръгло тяло (turn.py): на тези височини само кръгът около оста."""
+        from . import turn as TN
+
+        if self.steps is not None:
+            self.steps.append(("turn", (axis, c, profile)))
+            self.whose.append(None)
+        a, b = D.plane_axes(axis)
+        x, y = ((np.arange(self.n[k]) + 0.5) / self.n[k] * self.size[k] - q * self.size[k] for k, q in zip((a, b), c))
+        far = np.hypot(x[:, None], y[None])
+        at = (np.arange(self.n[axis]) + 0.5) / self.n[axis]
+        for part in profile:
+            r = TN.radius(part, (self.size[a] + self.size[b]) / 2, at)
+            self.view(axis)[(far[..., None] > r) & (r > 0)] = False
+
     def cut(self, axis: str, sign: int, mask: np.ndarray, depth: float | None, f: dict | None = None) -> None:
         if self.steps is not None:
             self.steps.append(("cut", (axis, sign, mask.copy(), depth)))
@@ -1444,11 +1459,14 @@ WIDE_PIT = 0.35  # отвор, широк поне толкова от дълб�
 AI_FLOOR = 0.3  # там дъното е по-високо от толкова: не е масата
 
 
+INSIDE_OUT = (0.12, 0.4)  # картата показва нещо по-високо от възможното с толкова (дял от височината) на толкова от лицето
+
+
 class Reader:
     """Нивата от картите -> елементи на описанието `d`, стена след стена."""
 
     def __init__(self, d: dict, maps: dict, views: dict):
-        self.d, self.maps, self.views = d, maps, views
+        self.d, self.maps, self.views = d, dict(maps), views
         self.model = Model(*(D.value(d, k) for k in ("L", "W", "H")))
         self.report: list[str] = []
         self.depths: dict[tuple, list] = {}
@@ -1461,6 +1479,7 @@ class Reader:
         self.where = "z"
         self.spots: dict[tuple, tuple] = {}
         self.eyes: dict[str, tuple] = {}
+        self.false: dict[str, dict] = {}  # картите, които противоречат на кръглото тяло (believable)
         self.sure: set[str] = set()  # снимките, за които вече се знае как са обърнати
         self.known: set[str] = set()  # дълбочините, измерени по снимка, а не само познати от мрежата
         self.guessed: dict[str, float] = {}  # дълбочините, както ги позна мрежата
@@ -2544,11 +2563,19 @@ class Reader:
         self.check_through()
         if "top" in views:
             model.keep("z", model.raster("z", [views["top"]["outer"]]))
+        for f in d["features"]:
+            if f["t"] == "turn":
+                model.turn(f["axis"], f["c"], f["profile"])
         for axis, polys in self.through.items():
             for p in polys:
                 model.cut(axis, 1, model.raster(axis, [p.exterior.coords]), None)
         flat = sorted((n for n, m in self.maps.items() if m["axis"] == "z"), key=lambda n: n != "top")
-        for name in flat:
+        for name in list(flat):
+            if not self.believable(self.maps[name]):  # отдолу: вече е ясно как е обърната (turned_under)
+                flat.remove(name)
+                self.false[name] = self.maps.pop(name)
+                self.sure.discard(name)
+                continue
             self.face(self.maps[name])
             if name == "top":
                 if "bottom" in self.maps:
@@ -2570,6 +2597,9 @@ class Reader:
         sides = [n for n, m in self.maps.items() if m["axis"] != "z"]
         for name in sides:
             self.maps[name] = self.best_turn(self.maps[name])
+        for name in [n for n in sides if not self.believable(self.maps[n])]:
+            sides.remove(name)
+            self.false[name] = self.maps.pop(name)
         for name in sides:
             self.where = name
             if name != sides[0]:  # отворите от предишните стени вече са във формата: по тях личи кое е горе
@@ -2627,6 +2657,18 @@ class Reader:
         self.sound()
         D.unused_cleanup(d)
         return d
+
+    def believable(self, m: dict) -> bool:
+        """Дали картата не противоречи на кръглото тяло около нейната ос: мрежата понякога вижда стърчащата дръжка като
+        дупка и слага ръба около нея на върха, а според очертанията там няма нищо."""
+        if not any(f["t"] == "turn" and f["axis"] == m["axis"] for f in self.d["features"]):
+            return True
+        near = resized(self.model.near(m["axis"], m["sign"]), m["Z"].shape)
+        on = m["M"] & (near > 0)
+        over = float(np.mean(np.nan_to_num(m["Z"])[on] > near[on] + INSIDE_OUT[0] * m["T"])) if on.any() else 0.0
+        if over > INSIDE_OUT[1]:
+            log.info("картата %s противоречи на очертанията (%.2f)", m.get("name"), over)
+        return over <= INSIDE_OUT[1]
 
     def sound(self) -> None:
         """Общ размер, уточнен след очертанието, може да го пресече само в себе си. Тогава само то става по ъглите си от

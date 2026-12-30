@@ -89,6 +89,8 @@ def resample(closed: np.ndarray, step: float) -> np.ndarray:
     return np.c_[np.interp(ts, t, closed[:, 0]), np.interp(ts, t, closed[:, 1])]
 
 
+AXIS_WEAK = (0.08, 2.5, 1.1)  # почти кръгло очертание с къси прави (фланец върху квадратно тяло): осите са по тях, ако са
+#                      толкова от обиколката, толкова пъти над обичайното за другите посоки, а правоъгълникът е почти същият
 AXIS_EDGES = 0.25  # прави в една посока (и напряко) поне толкова от обиколката: осите са по тях
 
 
@@ -121,6 +123,10 @@ def main_axes(q: np.ndarray) -> tuple[np.ndarray, np.ndarray, float]:
         edges = [(rx[i + 1] - rx[i], ry[i + 1] - ry[i]) for i in range(2)]
         e = max(edges, key=lambda v: math.hypot(*v))
         phi = math.degrees(math.atan2(e[1], e[0]))
+        t = math.radians(peak)
+        area = np.ptp(ring @ [math.cos(t), math.sin(t)]) * np.ptp(ring @ [-math.sin(t), math.cos(t)])
+        if smooth[peak] >= max(AXIS_WEAK[0] * n, AXIS_WEAK[1] * np.median(smooth)) and area < AXIS_WEAK[2] * rect.area:
+            phi = float(peak)
     a = np.array([math.cos(math.radians(phi)), math.sin(math.radians(phi))])
     b = np.array([-a[1], a[0]])
     if np.ptp(ring @ b) > np.ptp(ring @ a):

@@ -36,6 +36,7 @@ from . import levels as LV
 from . import photos as P
 from . import rank
 from . import render as R
+from . import turn as TN
 from . import upright as UP
 
 VIEWS = P.NAMES + tuple(P.LEGACY)  # имената на снимките (и от първия вариант: side, end)
@@ -547,15 +548,28 @@ def with_levels(job: Path, d: dict, maps: dict, views: dict) -> dict:
     """Описанието с джобовете, стъпалата и издатините от картите, ако с тях още може да се построи."""
     import copy
 
-    plain = copy.deepcopy(d)
+    plain, reader, got = copy.deepcopy(d), None, None
     try:
-        reader = LV.Reader(d, maps, views)
-        got = reader.run()
+        if (part := TN.find(views, maps, *(D.value(d, k) for k in ("L", "W", "H")))) is not None:
+            first = LV.Reader(copy.deepcopy(d), copy.deepcopy(maps), copy.deepcopy(views))
+            read = first.run()
+            if (part := TN.needed(part, first.model)) is None:  # и без завъртане кръглото вече е кръгло
+                reader, got = first, read
+            else:
+                TN.add(d, part)
+                TN.add(plain, part)
+    except Exception:  # noqa: BLE001 - без него тялото е по очертанията, както досега
+        log.exception("кръглото тяло не се прочете")
+    try:
+        if reader is None:
+            reader = LV.Reader(d, maps, views)
+            got = reader.run()
+        maps |= reader.false | reader.maps  # вече се знае как са обърнати снимките
         D.check(got)
         if not trusted(job, got, plain, views, reader.model):
             plain["notes"].append(NOT_TRUSTED)
             return plain
-        (job / "cad" / "cameras.json").write_text(json.dumps(LV.cameras(maps)), encoding="utf-8")
+        (job / "cad" / "cameras.json").write_text(json.dumps(LV.cameras(reader.maps)), encoding="utf-8")
         return got
     except Exception:  # noqa: BLE001
         log.exception("нивата не влязоха в описанието")
