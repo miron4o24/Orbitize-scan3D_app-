@@ -1,0 +1,3 @@
+$R=(Split-Path $PSScriptRoot)
+foreach($d in 'real2','set4'){ "== $d"; Get-ChildItem "$R\$d\tless_04" -Recurse -File -ErrorAction SilentlyContinue | % { "$($_.FullName.Substring($R.Length+$d.Length+2)) $($_.Length) $($_.LastWriteTime.ToString('MM-dd HH:mm')) $((Get-FileHash $_.FullName -Algorithm MD5).Hash.Substring(0,8))" } }
+foreach($d in 't4_base','ref_base'){ "== out $d"; Get-ChildItem "$R\out\$d" -Recurse -File -ErrorAction SilentlyContinue | ? {$_.FullName -match '04' -or $_.Extension -match 'txt|json'} | select -First 30 | % { "$($_.FullName.Substring($R.Length+5)) $($_.Length) $($_.LastWriteTime.ToString('MM-dd HH:mm'))" } }

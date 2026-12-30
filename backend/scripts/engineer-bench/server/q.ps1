@@ -1,0 +1,4 @@
+"time $(Get-Date -Format HH:mm:ss) free $([math]::Round((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory/1MB,1)) cpu $((Get-CimInstance Win32_Processor | Measure LoadPercentage -Average).Average)"
+Get-CimInstance Win32_Process -Filter "name='powershell.exe'" | ? {$_.CommandLine -match 'run.ps1'} | % { "$($_.ProcessId) $($_.CreationDate.ToString('HH:mm')) $($_.CommandLine -replace '.*run.ps1','')" }
+Get-CimInstance Win32_Process -Filter "name='python.exe'" | % { "py $($_.ProcessId) $($_.CreationDate.ToString('HH:mm')) $([math]::Round($_.WorkingSetSize/1MB))MB $(if($_.CommandLine.Length -gt 150){$_.CommandLine.Substring($_.CommandLine.Length-150)}else{$_.CommandLine})" }
+$o="$(Split-Path $PSScriptRoot)\out"; Get-ChildItem $o -Recurse -Filter *.out.txt | sort LastWriteTime -Descending | select -First 14 | % { "$($_.CreationTime.ToString('HH:mm')) $($_.LastWriteTime.ToString('HH:mm')) $($_.Directory.Name)/$($_.Name)" }
