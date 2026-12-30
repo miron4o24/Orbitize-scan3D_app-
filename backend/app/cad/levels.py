@@ -1441,8 +1441,11 @@ RIM_MORE = 0.1  # между двете: трябва да личи с толк�
 FLOOR_PART = 0.5  # толкова от вътрешността е с цвета и яркостта на стената: вижда се дъно
 NESTED = 0.75  # отвор в друг отвор: площта му е най-много толкова от площта на другия
 BLIND = (0.8, 0.1)  # глух отвор само от снимката: поне толкова от кръга е тъмно и най-много толкова - с цвета на стената
+BLIND_SMALL = 0.1  # по-широк от толкова (дял от размера): картата щеше да го покаже, ако беше отвор, а не черен бутон
 BLIND_DEEP = (2.5, 0.6)  # предложената му дълбочина (мери се): толкова диаметъра, но най-много толкова от материала под него
 RING_TOP = 0.03  # кръг до толкова (дял от височината) от най-високото: мястото му не зависи от картата
+TUNNEL = 5.0  # отвор отстрани, по-дълъг от толкова пъти ширината си, е проходен само ако през него се вижда масата
+TOPPED = 0.35  # над нивото на стената остава най-много толкова от нея: копче, щифт, а не самата стена
 IDLE = 0.002  # елементът маха поне толкова (дял от най-голямата стена, с дебелина едно кубче)
 WEAK = 0.72  # формата обяснява толкова от областта: иначе е грешка на картата
 ADRIFT = (0.12, 0.6)  # около отвор отстрани стената е на една дълбочина (до толкова от размера) поне по толкова
@@ -2171,6 +2174,8 @@ class Reader:
                 if any(q is not None and q.area < 2 * g.area and overlap(g, q) > 0.1 for q in cuts):
                     continue
                 s = round_shape(g)
+                if s["d"] > BLIND_SMALL * max(m["U"], m["V"]) and self.solid(m, g):
+                    continue
                 self.where = "z" if axis == "z" else name
                 self.centre({}, s)
                 mask = self.model.raster(axis, [polygon_of(s).exterior.coords])
@@ -2291,7 +2296,35 @@ class Reader:
             out.append((f["id"], mask))
         return out
 
+    def topped(self, m: dict, node: dict) -> bool:
+        """Нивото на цялата стена е по-ниско от измерения размер, значи нещо стига дотам. Това е най-високото, което
+        картата показва, а ако не показва нищо (копче, щифт) - тясното по двете очертания отстрани: те го изрязват точно, а
+        нивото щеше да го отреже и детайлът да стане по-къс от измереното. Връща дали нивото да се реже."""
+        T, axis = m["T"], m["axis"]
+        ups = self.islands(node, node["level"])
+        if ups:
+            high = max(k["level"] for k in ups)
+            if high < T * (1 - FLUSH):
+                for k in ups:
+                    if k["level"] > high - self.tol:
+                        k["level"] = T
+            return True
+        share = 1.0
+        for view, i in OTHER[axis]:
+            v = self.views.get(view)
+            if v is None:
+                return True
+            at = (node["level"] + T) / 2
+            line = [(-1e4, at), (1e4, at)] if i else [(at, -1e4), (at, 1e4)]
+            if m["sign"] < 0:
+                line = [tuple(T - c if k == i else c for k, c in enumerate(p)) for p in line]
+            across = Polygon(v["outer"]).buffer(0).intersection(LineString(line)).length
+            share *= across / (v["U"] if i else v["V"])
+        return not 0 < share < TOPPED
+
     def cut(self, m: dict, node: dict, whole: bool) -> None:
+        if whole and not self.topped(m, node):
+            return
         if not whole and self.shapes(m, node) and node["shape"]["touch"]:
             wide = 2 * float(ndimage.distance_transform_edt(np.pad(node["mask"], 1)).max()) * max(m["step"])
             if node["score"] < WEAK or (not node["seen"] and wide < 0.06 * max(m["U"], m["V"])):
@@ -2314,6 +2347,9 @@ class Reader:
             if axis != "z":
                 other = facing(self.maps, m) if not s["touch"] else None
                 photo = any(f["axis"] == axis and overlap(small, q) > 0.5 for f, q in self.flat)  # вижда се масата
+                a, b = small.bounds[2] - small.bounds[0], small.bounds[3] - small.bounds[1]
+                if not photo and T > TUNNEL * min(a, b):  # два джоба един срещу друг, а не тунел
+                    other = None
                 if not s["touch"] and (photo or other is not None and self.pit(other, small)) and not self.shut(m, small):
                     f = self.add(m, s, None)  # и от другата страна е отвор
                     self.model.cut(axis, sign, mask, None, f)

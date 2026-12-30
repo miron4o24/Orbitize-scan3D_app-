@@ -537,6 +537,18 @@ def test_posts_of_different_heights_are_not_twins():
     assert [D.value(d, f["depth"]) for f in fs] == [2.0, 14.0]
 
 
+def test_steps_of_one_hole_are_not_twins():
+    """Стъпаловиден отвор в средата: двата кръга са огледални сами на себе си и с близки диаметри, но дълбочините са си техни."""
+    from app.cad import mirror
+
+    d = AS.assemble({"top": rect_view(80, 60), "side": rect_view(80, 50), "end": rect_view(60, 50)}, 80.0, 60.0, 50.0)
+    r = LV.Reader(d, {}, {})
+    m = {"face": "top", "view": "top", "axis": "z", "sign": 1, "U": 80.0, "V": 60.0}
+    fs = [r.add(m, {"t": "hole", "u": 40.0, "v": 30.0, "d": wide, "touch": []}, deep) for wide, deep in ((30.0, 4.0), (26.5, 25.0))]
+    mirror.equal(r)
+    assert [(D.value(d, f["d"]), D.value(d, f["depth"])) for f in fs] == [(30.0, 4.0), (26.5, 25.0)]
+
+
 def test_an_outline_that_crosses_itself_does_not_lose_the_pockets():
     """Стъпалото отстрани се чертае, после общ размер се уточнява и го пресича: само очертанието става по снимката."""
     d = AS.assemble({"top": rect_view(80, 60), "side": rect_view(80, 30), "end": rect_view(60, 30)}, 80.0, 60.0, 30.0)

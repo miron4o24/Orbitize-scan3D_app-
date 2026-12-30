@@ -138,10 +138,12 @@ def groups(r) -> list[list[dict]]:
         poly = LV.feature_polygon(d, f) if f["t"] in SIZES and f.get("face") in D.FACES else None
         if poly is not None:
             a, b = D.plane_axes(f["axis"])
-            rest.append((f, middle(poly), (D.total(d, a), D.total(d, b))))
+            rest.append((f, middle(poly), (D.total(d, a), D.total(d, b)), poly))
 
     def like(p: tuple, q: tuple) -> bool:
-        (f, at, wall), (g, to, _) = p, q
+        (f, at, wall, one), (g, to, _, two) = p, q
+        if one.intersects(two):
+            return False  # стъпалата на един отвор са в средата, а тя е огледална сама на себе си
         if any(f.get(k) != g.get(k) for k in ("t", "face", "keep", "angle")) or bool(f.get("depth")) != bool(g.get("depth")):
             return False
         if f.get("keep") and f.get("depth") and abs(D.value(d, f["depth"]) - D.value(d, g["depth"])) > HIGH * D.total(d, f["axis"]):
