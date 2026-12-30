@@ -366,6 +366,13 @@ class Items:
             elif t != "hole" and not (d["dims"][f["depth"]].get("hidden") or d["dims"][f["depth"]].get("noask")):
                 self.put(self.depths, (v.name, number(d, f["depth"], DEPTH)), [self.dots(cu, cv, hu, hv)], f["depth"])
 
+        for k, i in zip((-1, 1), (f["tilt"]["lo"], f["tilt"]["hi"])) if f.get("tilt") else ():  # колко по-ниско е този край
+            if i and not (d["dims"][i].get("hidden") or d["dims"][i].get("noask")):
+                along, way = v.comp(D.plane_axes(f["axis"])["uv".index(f["tilt"]["along"])])
+                at = 0.8 * k * way
+                spot = (cu + at * hu, cv, 0.15 * hu, hv) if along == "u" else (cu, cv + at * hv, hu, 0.15 * hv)
+                self.put(self.depths, (v.name, number(d, i, DEPTH)), [self.dots(*spot)], i)
+
     def arc_tip(self, cu: float, cv: float, r: float, angle: float) -> list:
         """Върховете на стрелката към дъга с център (cu, cv): отвън и откъм центъра."""
         out = []

@@ -137,7 +137,8 @@ def removed(d: dict, axis: str) -> tuple:
         if f["t"] != "layer" and f["id"] not in shapes:
             continue
         deep = D.depth_of(d, f) if f.get("depth") else T + 1
-        tops = [(shapes[i][1], D.depth_of(d, shapes[i][0])) for i in f.get("islands") or [] if i in shapes]
+        tops = [(shapes[i][1], min(D.tilt_of(d, shapes[i][0]) or (D.depth_of(d, shapes[i][0]),)))
+                for i in f.get("islands") or [] if i in shapes]  # fmt: skip
         cuts.append((f.get("side", "+"), deep, area(f, shapes.get(f["id"], (None, None))[1]), tops))
     return outline, cuts
 
@@ -519,6 +520,11 @@ def annotate(sh: Sheet, d: dict, view: str, dim_id: str, text: str, color=ACCENT
                 sh.dimension((cu - size_mm / 2, cv), (cu + size_mm / 2, cv), (0, -50), text, color, width, size)
             else:
                 sh.dimension((cu, cv - size_mm / 2), (cu, cv + size_mm / 2), (50, 0), text, color, width, size)
+        elif feature.get("tilt") and dim_id in (ends := [feature["tilt"][k] for k in ("lo", "hi")]):  # до самия край
+            along, far = feature["tilt"]["along"], ends.index(dim_id) - 0.5
+            half = D.value(d, feature["w" if along == "u" else "h"]) * 0.8 * far
+            x, y = sh.px(cu + half * (along == "u"), cv + half * (along == "v"))
+            label(sh.draw, (x, y), f"по-ниско с {text}", color, size)
         else:
             what = "R" if key != "depth" else "по-ниско с" if feature.get("keep") else "дълбочина"
             x, y = sh.px(cu, cv)

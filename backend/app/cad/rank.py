@@ -47,7 +47,7 @@ def parts(d: dict, i: str) -> list[tuple[str, Polygon, float, float]]:
     if cuts:
         for view, axis in (("top", "z"), ("side", "y"), ("end", "x")):
             for f, pts in R.features_in(d | {"features": cuts}, view, channels=True):
-                thick = D.value(d, f["depth"]) if f.get("depth") else D.total(d, axis)
+                thick = sum(D.tilt_of(d, f)) / 2 if f.get("tilt") else D.value(d, f["depth"]) if f.get("depth") else D.total(d, axis)
                 out.append((f["id"], shape_of(pts), thick, HOLE if f["t"] == "hole" and not f.get("keep") else 1.0))
     return out
 

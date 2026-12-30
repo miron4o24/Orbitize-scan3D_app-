@@ -21,7 +21,7 @@ log = logging.getLogger(__name__)
 RESERVED = {"cq", "math", "plane", "outline", "cut_tool", "rounded_rect", "std_port", "round_view", "body", "result",
             "top", "side", "end", "profile", "top_solid", "side_solid", "end_solid", "lambda", "None", "True", "False",
             "narrow_end", "inside", "curve", "shaped", "tidy", "round_body", "round_profile", "boss", "lower", "cut", "common",
-            "joined", "sure", "volume", "whole", "traced", "NUDGE"}
+            "joined", "sure", "volume", "whole", "traced", "NUDGE", "slope"}
 OPEN = 1.0  # мм: с толкова изрязването на канал до стената излиза извън нея от двете страни (без допиращи се стени)
 FEATURE_KEYS = {"hole": ("d", "depth"), "rect": ("w", "h", "depth", "r"), "slot": ("len", "w", "depth"),
                 "fillet": ("r",), "chamfer": ("c",), "split": (), "round": ("fin",), "layer": ("depth",)}  # fmt: skip
@@ -208,6 +208,8 @@ def clean(raw: dict) -> dict:
                 g["boss"], g["outside"] = True, bool(f.get("outside"))
             if f.get("keep"):
                 g["keep"] = True
+            if f.get("tilt") is not None:  # наклонена повърхност (levels.py)
+                g["tilt"], g["keep"] = clean_tilt(d, t, f["tilt"]), True
             if t == "rect" and f.get("over"):  # страните му са на ръба на детайла: изрязването излиза извън него
                 if not (isinstance(f["over"], list) and set(f["over"]) <= {"u-", "u+", "v-", "v+"}):
                     raise D.DesignError("Непознат изрез.")
@@ -250,6 +252,15 @@ def surfaces(d: dict) -> None:
 
 
 MOST_POINTS = 400  # на едно очертание (trace.POINTS)
+
+
+def clean_tilt(d: dict, t: str, tilt) -> dict:
+    """Накъде е наклонът и колко под стената са двата му края: поне единият е размер."""
+    ends = [tilt.get(k) for k in ("lo", "hi")] if isinstance(tilt, dict) else []
+    known = [i for i in ends if i is not None]
+    if t != "rect" or not known or tilt.get("along") not in ("u", "v") or not all(isinstance(i, str) and i in d["dims"] for i in known):
+        raise D.DesignError("Непознат наклон.")
+    return {"along": tilt["along"], "lo": ends[0], "hi": ends[1]}
 
 
 def clean_arcs(arcs, corners) -> list[int]:
@@ -475,6 +486,26 @@ def lower(body, axis, side, size, depth, area, islands):
     return out
 
 
+def slope(body, axis, side, u, v, size, sketch, along, middle, long, lo, hi):
+    """Наклонена повърхност в сечението `sketch` около (u, v): над нея няма нищо. Тя е права по оста `along` от `lo` под
+    стената в началото на дължината `long` (около `middle`) до `hi` в края ѝ."""
+    if max(lo, hi) <= 0:
+        return body
+    tool = cut_tool(axis, side, u, v, size, max(lo, hi), sketch)
+    third = next(a for a in "xyz" if a not in (axis, along))
+    k, far = (hi - lo) / long, long / 2 + 2.0  # малко извън очертанието от двете страни
+    ends = [(middle + s * far, (lo + hi) / 2 + s * far * k) for s in (-1, 1)]
+    out = size + 2.0 if side == "+" else -2.0
+    pts = [(s, size - t if side == "+" else t) for s, t in ends] + [(s, out) for s, _ in reversed(ends)]
+    if along + axis not in ("xy", "xz", "yz"):  # осите на равнината са по азбучен ред
+        pts = [(b, a) for a, b in pts]
+    bb = tool.val().BoundingBox()
+    lo3, hi3 = {"x": (bb.xmin, bb.xmax), "y": (bb.ymin, bb.ymax), "z": (bb.zmin, bb.zmax)}[third]
+    at = hi3 + 1 if third == "y" else lo3 - 1
+    above = cq.Workplane(plane(third, at)).polyline(pts).close().extrude(hi3 - lo3 + 2)
+    return cut(body, common(tool, above))
+
+
 def round_view(pl, u, v, u0=0.0, v0=0.0):
     """Кръг или елипса, вписани в правоъгълника u x v на равнината `pl` (от u0 до u0 + u и от v0 до v0 + v)."""
     wp = cq.Workplane(pl).center(u0 + u / 2, v0 + v / 2)
@@ -696,12 +727,20 @@ def code(d: dict, owners: dict | None = None) -> str:
         for f in levels:
             if f.get("keep"):
                 continue  # строи се със стъпалото или джоба, в който е
-            keep = "[" + ", ".join(area_expr(byid[i], lv)[:-1] + f", {D.depth_expr(d, byid[i]) or '0.0'})"
+            keep = "[" + ", ".join(area_expr(byid[i], lv)[:-1] + f", {top_expr(d, byid[i])})"
                                    for i in f.get("islands") or [] if i in byid) + "]"  # fmt: skip
             area = "None" if f["t"] == "layer" else area_expr(f, lv)
             lines.append(step(f["id"], f"body = lower(body, '{f['axis']}', '{f['side']}', "
                               f"{axis_total_expr(d, f['axis'])}, {D.depth_expr(d, f) or 'None'}, {area}, {keep})"
                               f"  # {_txt(D.label(d, f), 80)}"))  # fmt: skip
+        for f in levels:
+            if f.get("tilt"):
+                t = f["tilt"]
+                axis = D.plane_axes(f["axis"])["uv".index(t["along"])]
+                lines.append(step(f["id"], f"body = slope(body, '{f['axis']}', '{f['side']}', {pos_expr(f, 'u', lv)}, {pos_expr(f, 'v', lv)}, "
+                                  f"{axis_total_expr(d, f['axis'])}, {sketch_expr(f)}, '{axis}', {pos_expr({k: v for k, v in f.items() if k != 'over'}, t['along'], lv)}, "
+                                  f"{f['w'] if t['along'] == 'u' else f['h']}, {t['lo'] or '0.0'}, {t['hi'] or '0.0'})"
+                                  f"  # {_txt(D.label(d, f), 80)}"))  # fmt: skip
     for title, group in (("Изрези, джобове и канали", cut_feats), ("Отвори", holes)):
         if not group:
             continue
@@ -775,6 +814,14 @@ def sketch_expr(f: dict) -> str:
 def marks_expr(spec: dict) -> str:
     """Ъглите на очертание по снимката и кои от тях започват дъга, като аргументи на curve и shaped."""
     return f"{spec.get('corners') or []}" + (f", {spec['arcs']}" if spec.get("arcs") else "")
+
+
+def top_expr(d: dict, f: dict) -> str:
+    """Колко под стената е върхът на издатината, като код; на наклонена - по-високият ѝ край."""
+    if f.get("tilt"):
+        ends = [f["tilt"][k] for k in ("lo", "hi")]
+        return f"min({', '.join(ends)})" if all(ends) else "0.0"
+    return D.depth_expr(d, f) or "0.0"
 
 
 def area_expr(f: dict, lv) -> str:

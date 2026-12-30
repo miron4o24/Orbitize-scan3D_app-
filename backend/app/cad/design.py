@@ -17,6 +17,8 @@
 - Дълбочината се мери от повърхността до елемента, както с дълбокомер: "on" е стъпалото или издатината, върху която е
   (без него - от стената). При "up" мярката е колко стърчи издатината над нея, а при стъпало с "thick" - колко е
   дебело останалото под него. Колко под стената е дъното, казват depth_of (мм) и depth_expr (код).
+- Наклонена повърхност (клавиш на ключ): правоъгълник с "keep" и "tilt" {"along": "u" или "v", "lo", "hi"} - колко под
+  стената е всеки от двата ѝ края по along (None: на нивото на стената). Над нея в очертанието ѝ няма нищо.
 
 Координати: X наляво-надясно на снимката отгоре (0 е левият край), Y отпред назад (0 е предният ръб, долу на
 снимката), Z отдолу нагоре (0 е масата)."""
@@ -286,6 +288,12 @@ def depth_expr(d: dict, f: dict) -> str | None:
     return f"{under} + {f['depth']}" if under else f["depth"]
 
 
+def tilt_of(d: dict, f: dict) -> tuple[float, float] | None:
+    """Колко под стената са двата края на наклонена повърхност (по "along"); None: елементът не е наклонен."""
+    t = f.get("tilt")
+    return None if not t else tuple(value(d, t[k]) if t.get(k) else 0.0 for k in ("lo", "hi"))
+
+
 def feature_place(d: dict, f: dict) -> dict:
     """Положението на елемент в мм: ос, страна, център (u, v) в равнината на стената и размерите му."""
     axis = f["axis"]
@@ -374,6 +382,26 @@ def plane_axes(axis: str) -> tuple[str, str]:
 # --- Проверка ------------------------------------------------------------------------------------------------------
 
 
+def view_problem(d: dict, view: str) -> str | None:
+    """Защо очертанието на изгледа не може да се построи (None: може)."""
+    spec = d["views"][view]
+    if spec.get("off"):
+        return None
+    pts = tidy(outline(d, view))
+    poly = Polygon([(u, v) for u, v, _ in pts]) if len(pts) >= 3 else Polygon()
+    if not poly.is_valid or poly.area <= 0:
+        names = sorted({d["dims"][d["levels"][p]["dim"]]["name"] for row in spec["pts"] for p in row[:2]
+                        if p in d["levels"]})  # fmt: skip
+        return f"Очертанието {VIEW_NAME[view]} се пресича само: проверете {', '.join(names) or 'общите размери'}."
+    a, b = VIEW_AXES[view]
+    if spec.get("round"):
+        return None
+    for u, v, _ in pts:
+        if not (-1e-6 <= u <= total(d, a) + 1e-6 and -1e-6 <= v <= total(d, b) + 1e-6):
+            return f"Ниво {VIEW_NAME[view]} е извън общите размери: проверете разстоянията до ръбовете."
+    return radius_problem(d, view)
+
+
 def check(d: dict) -> None:
     """DesignError с обяснение, ако описанието не може да се построи."""
     for i, dim in d["dims"].items():
@@ -382,24 +410,8 @@ def check(d: dict) -> None:
             raise DesignError(f"Липсва размерът „{dim['name']}“.")
         if not (0 < float(v) if i in OVERALL else 0 <= float(v)) or float(v) > LIMIT:
             raise DesignError(f"„{dim['name']}“ трябва да е между 0 и {LIMIT:g} мм.")
-    for view, spec in d["views"].items():
-        if spec.get("off"):
-            continue
-        pts = tidy(outline(d, view))
-        poly = Polygon([(u, v) for u, v, _ in pts])
-        if not poly.is_valid or poly.area <= 0:
-            names = sorted({d["dims"][d["levels"][p]["dim"]]["name"] for row in spec["pts"] for p in row[:2]
-                            if p in d["levels"]})  # fmt: skip
-            raise DesignError(f"Очертанието {VIEW_NAME[view]} се пресича само: проверете "
-                              f"{', '.join(names) or 'общите размери'}.")  # fmt: skip
-        a, b = VIEW_AXES[view]
-        if spec.get("round"):
-            continue
-        for u, v, _ in pts:
-            if not (-1e-6 <= u <= total(d, a) + 1e-6 and -1e-6 <= v <= total(d, b) + 1e-6):
-                raise DesignError(f"Ниво {VIEW_NAME[view]} е извън общите размери: проверете разстоянията до ръбовете.")
-        problem = radius_problem(d, view)
-        if problem:
+    for view in d["views"]:
+        if problem := view_problem(d, view):
             raise DesignError(problem)
     for f in d["features"]:
         if f["t"] in ("hole", "rect", "slot") and present(d, f):
@@ -663,6 +675,8 @@ def label(d: dict, f: dict) -> str:
         return DETAIL_TITLE[f["kind"]]
     if t == "layer":
         return "Стъпало: " + face_name(d, f["face"]) + " е по-ниска" + (" около издатините" if f.get("islands") else "")
+    if f.get("tilt"):
+        return "Наклонена повърхност" + (" по формата от снимката" if f.get("shape") else "")
     if f.get("keep"):
         return "Издатина" + {"hole": " (кръгла)", "slot": " (продълговата)"}.get(t, "") + (
             " по формата от снимката" if f.get("shape") else "")
@@ -751,6 +765,7 @@ def through_wall(d: dict, f: dict) -> str:
 def feature_dims(d: dict, f: dict) -> list[str]:
     """Размерите на елемента, в реда на въпросите: неговите, после мястото му."""
     out = [f[key] for key in ("d", "w", "h", "len", "depth", "r", "c", "fin") if isinstance(f.get(key), str)]
+    out += [f["tilt"][k] for k in ("lo", "hi") if f.get("tilt") and f["tilt"].get(k)]
     out += [d["levels"][p["lvl"]]["dim"] for p in (f.get("u"), f.get("v")) if p and p["lvl"] in d["levels"]]
     if f.get("polar"):
         out.append(f["polar"]["pcd"])
@@ -873,7 +888,7 @@ def drop_islands(d: dict) -> None:
             if f.get("islands"):
                 f["islands"] = [i for i in f["islands"] if i in ids]
         used = {i for f in d["features"] for i in f.get("islands") or []}
-        left = [f for f in d["features"] if not f.get("keep") or f["id"] in used]
+        left = [f for f in d["features"] if not f.get("keep") or f.get("tilt") or f["id"] in used]
         if len(left) == len(d["features"]):
             return
         d["features"] = left
