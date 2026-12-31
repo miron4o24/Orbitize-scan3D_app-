@@ -63,6 +63,29 @@ def test_an_arc_around_something_is_the_whole_opening():
     assert f["t"] == "hole" and D.value(r.d, f["d"]) == pytest.approx(32, abs=1.5) and open_at(r, 42, 30, 40)
 
 
+def test_the_groove_around_a_post_does_not_cut_the_post():
+    """Гърлото на фасунга е по-високо от дъното около него: дъгата не става отвор, който го изрязва."""
+    r, m = reader(20.0, Point(42, 30).buffer(13.5).union(box(50, 20, 60, 40)), 32.0)
+    r.add(m, LV.round_shape(Point(40, 30).buffer(13, 64)), 5.0, keep=True)
+    r.sunken(m)
+    assert sorted(f["t"] for f in r.new) == ["hole", "rect"] and not open_at(r, 42, 30, 40)
+
+
+def test_the_edge_of_a_post_is_not_a_hole_through_it():
+    r, m = reader(20.0)
+    r.add(m, LV.round_shape(Point(40, 30).buffer(13.6, 64)), 5.0, keep=True)
+    r.sunken(m)
+    assert [bool(f.get("keep")) for f in r.new] == [True] and not open_at(r, 40, 30, 40)
+
+
+def test_an_opening_in_a_wide_post_is_still_the_whole_opening():
+    """Отворът е в по-широка издатина: тя не е нещо в него."""
+    r, m = reader(20.0, box(36, 12, 44, 38))
+    r.add(m, LV.round_shape(Point(40, 30).buffer(25, 64)), 1.0, keep=True)
+    r.sunken(m)
+    assert sorted(f["t"] for f in r.new) == ["hole", "hole"] and open_at(r, 40, 25, 40)
+
+
 def test_a_pocket_that_is_not_round_keeps_its_shape():
     r, m = reader(20.0, box(20, 0, 60, 31))  # половин кръг
     r.sunken(m)

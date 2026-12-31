@@ -1001,7 +1001,17 @@ def primitive(poly: Polygon, U: float, V: float, cover=None, cell: float = 0.0, 
     more = 6 * cell  # под по-високото до нея
     a0, a1 = a0 - more * ("u-" in hidden), a1 + more * ("u+" in hidden)
     b0, b1 = b0 - more * ("v-" in hidden), b1 + more * ("v+" in hidden)
-    for a0, a1, b0, b1 in {(a0, a1, b0, b1), (min(a0, x0), max(a1, x1), min(b0, y0), max(b1, y1))}:
+    ways = {(a0, a1, b0, b1), (min(a0, x0), max(a1, x1), min(b0, y0), max(b1, y1))}
+    if cover is None and len(touch) == 3:  # стена по целия ръб: в краищата си картата я разширява, широчината ѝ е по средата
+        i, last = next(((i, k) for i, axis in enumerate("uv") for k in (0, 1) if axis + "-+"[k] not in touch))
+        size, at, lo, hi = (U, V)[i], (a0, a1, b0, b1)[2 * i + last], (y0, x0)[i], (y1, x1)[i]
+        inner = np.abs(pts[:, 1 - i] - (lo + hi) / 2) < STRIP[1] * (hi - lo)
+        near = pts[inner & (np.abs(pts[:, i] - (0.0, size)[1 - last]) > 0.5 * abs(at - (0.0, size)[1 - last]))][:, i]
+        if abs(at - (0.0, size)[1 - last]) < STRIP[0] * size and len(near) > 3 and np.abs(near - np.median(near)).max() < cell:
+            box_ = [a0, a1, b0, b1]
+            box_[2 * i + last] = float(np.median(near))
+            ways = {tuple(box_)}
+    for a0, a1, b0, b1 in ways:
         w, h = a1 - a0, b1 - b0  # и по най-крайните точки: в заобления край медианата е навътре
         if min(w, h) <= 0:
             continue
@@ -1034,6 +1044,7 @@ def primitive(poly: Polygon, U: float, V: float, cover=None, cell: float = 0.0, 
 
 MAP_NOISE = 2.0  # очертанията от картата на дълбочините са толкова пъти по-шумни от тези на снимката
 WHOLE = 0.9  # от край до край: поне толкова от размера
+STRIP = (0.15, 0.3)  # стена по целия ръб: по-тясна от толкова (дял от размера); гледа се толкова от дължината ѝ в двете посоки от средата
 THIN_WALL = 0.4  # мм: по-тънка стена до края няма; джоб, който стига до края, вече е отбелязан ("touch")
 WALL_MOST = 0.045  # стена, по-дебела от толкова (дял от размера), личи и на картата
 OPEN_END = 0.03  # канал, който спира на по-малко от толкова (дял от размера) от ръба: има ли там стена, казва картата
@@ -1451,10 +1462,12 @@ WEAK = 0.72  # формата обяснява толкова от област�
 ADRIFT = (0.12, 0.6)  # около отвор отстрани стената е на една дълбочина (до толкова от размера) поне по толкова
 SKIRT = (0.02, 0.1)  # заоблянето (дял от размера) и височината (дял от нея) на прибраното тяло са поне толкова
 LIES = 0.5  # неравна област с клеми по нея: поне толкова от нея е на едно ниво
-LIES_STRIP = 4.0  # ивица, дълга поне толкова пъти ширината си, е стената на самото тяло, видяна под ъгъл, а не празно до нея
-SUNK = 0.15  # отвор, широк поне толкова (дял от размера): дъното на по-тесните е работа на blind и bottoms
+LIES_STRIP = (4.0, 0.08)  # ивица, дълга поне толкова пъти ширината си и по-тясна от толкова (дял от размера), е стената на самото тяло, видяна под ъгъл, а не празно до нея
+SUNK = 0.18  # отвор, широк поне толкова (дял от размера): дъното на по-тесните е работа на blind и bottoms
 SUNK_ROUND = (0.9, 0.85)  # парче от кръгъл отвор: обвивката му е кръг поне толкова, а то самото я пълни най-много толкова
 SUNK_RING = (0.5, 0.75)  # дъга около нещо в средата: пълни обвивката си най-много толкова, а тя - описания си кръг поне толкова
+SUNK_RIM = 0.85  # издатина, която пълни поне толкова от отвора: двата кръга са един и същ ръб
+SUNK_POST = 0.5  # канал около издатина, която е поне толкова от кръга му, не е отвор
 SUNK_PART = 0.6  # вътре прилича на стената най-много толкова: дъното не личи и картата не го е измерила
 SUNK_DEEP = 2.0  # толкова пъти по-дълбок от ръба си е такъв отвор, отколкото го показва картата
 SUNK_LEFT = (0.06, 2.0)  # под него остават поне толкова (дял от размера, мм)
@@ -2834,7 +2847,7 @@ class Reader:
                 if C.sum() < 4 * least_cells(m) or np.median(near[C]) - mid < LIES_DEEP * m["T"]:
                     continue
                 wide = 2 * float(ndimage.distance_transform_edt(np.pad(C, 1)).max())
-                if C.sum() > LIES_STRIP * wide**2:
+                if C.sum() > LIES_STRIP[0] * wide**2 and wide * max(m["step"]) < LIES_STRIP[1] * max(m["U"], m["V"]):
                     continue
                 for s in self.shapes(m, {"mask": C, "base": C, "level": mid, "flat": True, "kids": [], "seen": True}):
                     f = self.add(m, s, m["T"] - mid)
@@ -2850,6 +2863,14 @@ class Reader:
         seen = self.known | {dim for dim, _, now in self.told if now is not None}
         pits = [(f, q) for f in self.new if f.get("face") == m["face"] and f["t"] in ("hole", "rect", "slot") and f.get("depth")
                 and not any(f.get(k) for k in ("keep", "over", "islands")) for q in [feature_polygon(d, f)] if q is not None]  # fmt: skip
+        posts = [(D.value(d, f["depth"]) if f.get("depth") else 0.0, q) for f in self.new if f.get("face") == m["face"] and f.get("keep")
+                 for q in [feature_polygon(d, f)] if q is not None]  # fmt: skip
+        for f, q in list(pits):  # кръгът на снимката е ръбът на самата издатина: "отворът" би изрязал точно нея
+            if f["t"] == "hole" and any(SUNK_RIM * q.area < p.area <= q.area and overlap(p, q) > 0.9 and high < D.value(d, f["depth"]) for high, p in posts):
+                model.without |= {i for i, who in enumerate(model.whose) if who == f["id"]}
+                self.new.remove(f)
+                d["features"].remove(f)
+                pits.remove((f, q))
         for f, q in pits:
             if f["t"] == "rect" and f.get("shape"):
                 hull = q.convex_hull
@@ -2858,6 +2879,8 @@ class Reader:
                 around = minimum_bounding_circle(hull)
                 if not piece and q.area < SUNK_RING[0] * hull.area and hull.area > SUNK_RING[1] * around.area:
                     piece, disc = True, around
+                if any(SUNK_POST * disc.area < p.area <= disc.area and overlap(p, disc) > 0.8 for _, p in posts):
+                    continue  # канал около издатина (гърлото на фасунга): тя остава
                 if piece and 2 * math.sqrt(hull.area / math.pi) >= SUNK * size:
                     s = round_shape(disc)
                     self.where = "z"
@@ -2880,9 +2903,11 @@ class Reader:
             mask = model.raster(axis, [q.exterior.coords])
             ring = model.raster(axis, [q.buffer(0.06 * size).exterior.coords]) & ~model.raster(axis, [q.buffer(0.01 * size).exterior.coords])
             beside = model.near(axis, sign)[ring]
-            rim = T - float(np.median(beside[beside > 0])) if (beside > 0).any() else deep
-            if rim >= deep:
+            low = T - float(np.median(beside[beside > 0])) if (beside > 0).any() else 0.0
+            if low > deep + max(SAME * T, 0.4):
                 continue  # около него е по-ниско: дъно на издатина, а не отвор
+            rim = max((D.value(d, g["depth"]) for g, p in pits if g in self.new and g is not f and p.area > q.area and overlap(p, q) > 0.8
+                       and D.value(d, g["depth"]) < deep), default=low if low < deep else 0.0)  # fmt: skip
             under = model.near(axis, -sign)[mask]
             left = float(np.median(under[under > 0])) if (under > 0).any() else 0.0
             now = min(rim + SUNK_DEEP * (deep - rim), left - max(SUNK_LEFT[0] * T, SUNK_LEFT[1]))

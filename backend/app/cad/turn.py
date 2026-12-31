@@ -29,6 +29,7 @@ CIRCLE = 0.97  # очертанието отгоре е кръг, ако съв�
 GAP = 0.05  # между кръгли места или до края на детайла: толкова от височината, което не личи добре, също е кръгло
 LEAST = 0.01  # завъртането маха поне толкова от кутията, иначе не си струва
 CORNER = (1.15, 0.04)  # ъгли: извън толкова радиуса има поне толкова от квадрата около кръга
+SHEET = 0.01  # на толкова от края (дял от височината) радиусът не расте
 FINE = 0.004  # дял от размера: с толкова профилът е по-прост от видяното
 VIEWS = {"z": (("side", 0), ("end", 0)), "x": (("top", 1), ("side", 1)), "y": (("top", 0), ("end", 1))}  # изгледите, на които
 #         се вижда оста, и коя тяхна ос е напряко на нея
@@ -130,11 +131,8 @@ def along(views: dict, maps: dict, axis: str, size: dict) -> tuple[float, dict] 
         return None
     for i, j in runs(~good):  # фаска, резба, самият край: иначе там остава цял тънък лист
         if j - i <= GAP * ROWS and not any(yes is False and p < j and q > i for p, q, yes in parts):
-            at, seen = np.arange(i, j), s1[i:j] & s2[i:j]
-            near = np.interp(at, np.flatnonzero(good), r[good])
-            r[i:j] = np.where(seen, np.minimum(r[i:j], near), near)
-            good[at[seen]] = True
-            r[i:j] = np.interp(at, np.flatnonzero(good), r[good])  # самият край без силует: като до него, а не цял лист отгоре
+            near = np.interp(np.arange(i, j), np.flatnonzero(good), r[good])
+            r[i:j] = np.where(s1[i:j] & s2[i:j], np.minimum(r[i:j], near), near)
             good[i:j] = True
     gain = float((r[good] ** 2).sum()) * (4 - math.pi) / (ROWS * size[a] * size[b])
     if gain < LEAST:
@@ -143,7 +141,11 @@ def along(views: dict, maps: dict, axis: str, size: dict) -> tuple[float, dict] 
     for i, j in runs(good):
         line = np.c_[(np.arange(i, j) + 0.5) / ROWS, r[i:j] / unit]
         line = np.r_[[[i / ROWS, line[0, 1]]], line, [[j / ROWS, line[-1, 1]]]]
-        profile.append([[round(float(x), 5), round(float(y), 5)] for x, y in simple(line)])
+        line = simple(line)
+        for end, by in ((-1, -2), (0, 1)):  # самият край без силует: като до него, а не цял тънък лист отгоре
+            if abs(line[end, 0] - line[by, 0]) < SHEET and line[end, 1] > line[by, 1]:
+                line[end, 1] = line[by, 1]
+        profile.append([[round(float(x), 5), round(float(y), 5)] for x, y in line])
     return gain, {"axis": axis, "c": [round(c[0] / size[a], 5), round(c[1] / size[b], 5)], "profile": profile}
 
 
@@ -151,7 +153,7 @@ def simple(line: np.ndarray) -> np.ndarray:
     """Профилът без точките по права."""
     from shapely.geometry import LineString
 
-    return np.asarray(LineString(line).simplify(FINE).coords)
+    return np.array(LineString(line).simplify(FINE).coords)
 
 
 def find(views: dict, maps: dict, L: float, W: float, H: float) -> dict | None:

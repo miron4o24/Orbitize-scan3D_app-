@@ -64,10 +64,7 @@ def test_wide_low_middle_is_still_cut(tmp_path):
     assert mesh.volume == pytest.approx(L * W * 12 + 24 * W * 18, rel=0.03)
 
 
-KNOWN = pytest.mark.xfail(strict=True, reason="стена до 8 мм излиза с около 1 мм по-дебела: поправката разваляше истински детайл")
-
-
-@pytest.mark.parametrize("wide", [pytest.param(6.0, marks=KNOWN), pytest.param(8.0, marks=KNOWN), 12.0])
+@pytest.mark.parametrize("wide", [6.0, 8.0, 12.0])
 def test_thin_wall_keeps_its_width(wide, tmp_path):
     """В краищата си по ръба картата разширява стената; широчината ѝ е тази по дължината ѝ."""
     field = steps((box(0, 0, L, W), 12.0), (box(0, 0, wide, W), H), (box(L - wide, 0, L, W), H))
