@@ -105,7 +105,7 @@ export function Measure({
         />
         <Text style={s.unit}>мм</Text>
       </View>
-      {question.est != null && <Small>{`От снимката ≈ ${mmText(question.est)} мм (само ориентир)`}</Small>}
+      {question.est != null && <Small>{`От снимката ≈ ${mmText(question.est)} мм (${question.unsure ? 'несигурно, измерете го' : 'само ориентир'})`}</Small>}
       {screw && <Small>{`${mmText(mmOf(text)!)} мм: ${screw}.`}</Small>}
       {example && <Small>Това е пример и мярката вече е попълнена. С ваш детайл тук пишете числото от шублера.</Small>}
       {invalid && (

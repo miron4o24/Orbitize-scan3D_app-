@@ -86,7 +86,7 @@ def questions(d: dict) -> list[dict]:
     known = [x for x in share.values() if math.isfinite(x)]
     least = max(LEAST[0], LEAST[1] * max(known, default=0.0))
     main = {i for i, _ in sorted(((i, x) for i, x in share.items() if x >= least), key=lambda t: -t[1])[:MOST]}
-    main |= {i for i, x in share.items() if not math.isfinite(x)}
+    main |= {i for i, x in share.items() if not math.isfinite(x)} | {q["id"] for q in open_ if q.get("unsure")}  # дъно, което не се вижда
     if len(open_) - len(main) <= FEW:
         main = set(share)
     qs = [q | {"main": q["id"] in D.OVERALL or q["id"] in main} for q in qs]

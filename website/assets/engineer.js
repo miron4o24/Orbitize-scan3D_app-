@@ -343,7 +343,7 @@
     showScrew();
     const next = el("button", { class: "btn btn-primary amber-btn btn-lg", type: "submit" }, last ? icon("cube") : null, last ? "Построй модела" : "Напред");
     const form = el("form", { class: "mm-form" }, el("div", { class: "mm-line" }, input, el("span", { class: "mono muted" }, "мм")),
-      q.est != null ? el("p", { class: "small muted" }, `От снимката ≈ ${mmText(q.est)} мм (само ориентир)`) : null, hole ? screw : null,
+      q.est != null ? el("p", { class: "small muted" }, `От снимката ≈ ${mmText(q.est)} мм (${q.unsure ? "несигурно, измерете го" : "само ориентир"})`) : null, hole ? screw : null,
       example ? el("p", { class: "small muted" }, "Това е пример и мярката вече е попълнена. С ваш детайл тук пишете числото от шублера.") : null, invalid, errorBox(error),
       el("div", { class: "row-actions" }, next,
         q.est != null ? el("button", { class: "btn btn-secondary", type: "button", onclick: () => onAnswer(null) }, `Не мога да го измеря (остава ${mmText(q.est)} мм)`) : null,

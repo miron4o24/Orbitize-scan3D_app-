@@ -1469,7 +1469,10 @@ SUNK_RING = (0.5, 0.75)  # дъга около нещо в средата: пъ�
 SUNK_RIM = 0.85  # издатина, която пълни поне толкова от отвора: двата кръга са един и същ ръб
 SUNK_POST = 0.5  # канал около издатина, която е поне толкова от кръга му, не е отвор
 SUNK_PART = 0.6  # вътре прилича на стената най-много толкова: дъното не личи и картата не го е измерила
-SUNK_DEEP = 2.0  # толкова пъти по-дълбок от ръба си е такъв отвор, отколкото го показва картата
+SUNK_DEEP = (2.0, 1.5)  # докато не го измерят: толкова пъти по-дълбок от ръба си, отколкото го показва картата, но до толкова пъти широчината си
+UNSURE = {"dark": "Дъното не се вижда на снимките, затова числото от снимката е несигурно.",
+          "inside": "Вътре има нещо и дъното не личи добре на снимките, затова числото от снимката е несигурно."}  # fmt: skip
+UNSURE_MOST = 2  # толкова такива въпроса на детайл, първо за най-широките отвори
 SUNK_LEFT = (0.06, 2.0)  # под него остават поне толкова (дял от размера, мм)
 LIES_DEEP = 0.2  # и е по-ниско от очертанието поне с толкова (от височината): с по-малко картата греши и сама (кръгла ос)
 WALL_LEFT = 0.012  # стената между джоб и края на тялото е поне толкова (дял от размера)
@@ -1506,7 +1509,7 @@ class Reader:
         self.sure: set[str] = set()  # снимките, за които вече се знае как са обърнати
         self.known: set[str] = set()  # дълбочините, измерени по снимка, а не само познати от мрежата
         self.guessed: dict[str, float] = {}  # дълбочините, както ги позна мрежата
-        self.unsure: set[str] = set()  # отворите, чието дъно не личи на снимките: дълбочината им се мери
+        self.unsure: dict[str, tuple] = {}  # отворите, чието дъно не личи: (защо, лицето им); дълбочината им се пита
         self.told: list[tuple] = []  # (дълбочината, според мрежата, според перспективата)
         self.moved: dict[str, tuple] = {}  # (с колко се промени размер по ръбовете на снимките, на колко места)
         self.leaned: dict[str, tuple] = {}  # (с колко се мести окото според отвесните стени, колко точки го показват)
@@ -2710,13 +2713,26 @@ class Reader:
         self.adrift()
         self.complete()
         self.beside()
-        for f in (f for f in self.new if f["id"] in self.unsure and f.get("depth")):
-            d["dims"][f["depth"]]["ask"] += ". На снимките дъното не се вижда: числото е само предположение"
         share(d, self.new)
         grouped(d)
         self.sound()
         D.unused_cleanup(d)
+        self.doubts()
         return d
+
+    def doubts(self) -> None:
+        """Дълбочините, които снимките не показват: питат се с главните мерки и до въпроса пише защо. Най-големите няколко."""
+        d, left = self.d, UNSURE_MOST
+        fs = [f for f in d["features"] if f["id"] in self.unsure and f.get("depth")]
+        for f in sorted(fs, key=lambda f: -self.unsure[f["id"]][1]):
+            dim = d["dims"][f["depth"]]
+            if dim.get("unsure") or dim.get("hidden") or dim.get("noask"):
+                continue  # еднаквите отвори имат общ размер
+            if left == 0:
+                break
+            left -= 1
+            dim["unsure"] = True
+            dim["hint"] = f"{UNSURE[self.unsure[f['id']][0]]} {dim['hint']}".strip()
 
     def believable(self, m: dict) -> bool:
         """Дали картата не противоречи на кръглото тяло около нейната ос: мрежата понякога вижда стърчащата дръжка като
@@ -2862,17 +2878,17 @@ class Reader:
         size, e = max(m["U"], m["V"]), self.photo(m)
         seen = self.known | {dim for dim, _, now in self.told if now is not None}
         pits = [(f, q) for f in self.new if f.get("face") == m["face"] and f["t"] in ("hole", "rect", "slot") and f.get("depth")
-                and not any(f.get(k) for k in ("keep", "over", "islands")) for q in [feature_polygon(d, f)] if q is not None]  # fmt: skip
+                and not any(f.get(k) for k in ("keep", "over")) for q in [feature_polygon(d, f)] if q is not None]  # fmt: skip
         posts = [(D.value(d, f["depth"]) if f.get("depth") else 0.0, q) for f in self.new if f.get("face") == m["face"] and f.get("keep")
                  for q in [feature_polygon(d, f)] if q is not None]  # fmt: skip
         for f, q in list(pits):  # кръгът на снимката е ръбът на самата издатина: "отворът" би изрязал точно нея
-            if f["t"] == "hole" and any(SUNK_RIM * q.area < p.area <= q.area and overlap(p, q) > 0.9 and high < D.value(d, f["depth"]) for high, p in posts):
+            if f["t"] == "hole" and not f.get("islands") and any(SUNK_RIM * q.area < p.area <= q.area and overlap(p, q) > 0.9 and high < D.value(d, f["depth"]) for high, p in posts):
                 model.without |= {i for i, who in enumerate(model.whose) if who == f["id"]}
                 self.new.remove(f)
                 d["features"].remove(f)
                 pits.remove((f, q))
         for f, q in pits:
-            if f["t"] == "rect" and f.get("shape"):
+            if f["t"] == "rect" and f.get("shape") and not f.get("islands"):
                 hull = q.convex_hull
                 disc = hull.centroid.buffer(math.sqrt(hull.area / math.pi), 64)
                 piece = iou(hull, disc) >= SUNK_ROUND[0] and q.area < SUNK_ROUND[1] * hull.area
@@ -2893,12 +2909,13 @@ class Reader:
                     model.cut(axis, sign, model.raster(axis, [polygon_of(s).exterior.coords]), D.value(d, f["depth"]), g)
                     f, q = g, polygon_of(s)
             deep = D.value(d, f["depth"])
-            if e is None or f["depth"] in seen or 2 * math.sqrt(q.area / math.pi) < SUNK * size:
+            if f["depth"] in seen or d["dims"][f["depth"]].get("hidden") or 2 * math.sqrt(q.area / math.pi) < SUNK * size:
                 continue
             if any(g is not f and p.area > 0.25 * q.area and overlap(p, q) > 0.8 and D.value(d, g["depth"]) > deep for g, p in pits if g in self.new):
                 continue  # дъното е на отвора в него
             around = depth_at(m, q)[1]
-            if around <= 0 or RO.within(e, to_photo(m, np.asarray(q.exterior.coords)[:-1], around))["part"] > SUNK_PART:
+            dark = e is not None and around > 0 and RO.within(e, to_photo(m, np.asarray(q.exterior.coords)[:-1], around))["part"] <= SUNK_PART
+            if not dark and not f.get("islands"):
                 continue
             mask = model.raster(axis, [q.exterior.coords])
             ring = model.raster(axis, [q.buffer(0.06 * size).exterior.coords]) & ~model.raster(axis, [q.buffer(0.01 * size).exterior.coords])
@@ -2906,16 +2923,19 @@ class Reader:
             low = T - float(np.median(beside[beside > 0])) if (beside > 0).any() else 0.0
             if low > deep + max(SAME * T, 0.4):
                 continue  # около него е по-ниско: дъно на издатина, а не отвор
+            self.unsure[f["id"]] = ("inside" if f.get("islands") else "dark", q.area)
+            if f.get("islands"):
+                continue
             rim = max((D.value(d, g["depth"]) for g, p in pits if g in self.new and g is not f and p.area > q.area and overlap(p, q) > 0.8
                        and D.value(d, g["depth"]) < deep), default=low if low < deep else 0.0)  # fmt: skip
             under = model.near(axis, -sign)[mask]
             left = float(np.median(under[under > 0])) if (under > 0).any() else 0.0
-            now = min(rim + SUNK_DEEP * (deep - rim), left - max(SUNK_LEFT[0] * T, SUNK_LEFT[1]))
-            if now <= deep:
+            guess = max(deep, min(rim + SUNK_DEEP[0] * (deep - rim), rim + SUNK_DEEP[1] * 2 * math.sqrt(q.area / math.pi)))
+            now = min(guess, left - max(SUNK_LEFT[0] * T, SUNK_LEFT[1]))
+            if now <= max(rim, 0.0) or abs(now - deep) < 0.01:
                 continue
             f["depth"] = D.add_dim(d, "t", deep, **{k: d["dims"][f["depth"]][k] for k in ("name", "ask", "hint")}, show={"feature": f["id"]})
             self.deeper(f["depth"], axis, "+" if sign > 0 else "-", deep, now)
-            self.unsure.add(f["id"])
         model.rebuilt(model.without)
 
     def walled_in(self) -> None:

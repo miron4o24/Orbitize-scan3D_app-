@@ -98,12 +98,13 @@ def clean(raw: dict) -> dict:
         d["dims"][i] = {"v": v, "est": est,
                         "src": dim.get("src") if dim.get("src") in ("measured", "photo", "skipped", "standard")
                         else "photo",
-                        "name": _txt(dim.get("name"), 60), "ask": _txt(dim.get("ask"), 240), "hint": _txt(dim.get("hint")),
+                        "name": _txt(dim.get("name"), 60), "ask": _txt(dim.get("ask"), 240), "hint": _txt(dim.get("hint"), 240),
                         "kind": dim.get("kind") if dim.get("kind") in ("length", "position", "diameter", "radius")
                         else "length", "optional": bool(dim.get("optional")),
                         "show": dim.get("show") if isinstance(dim.get("show"), dict) else {},
                         **({"hidden": True} if dim.get("hidden") else {}),
-                        **({"noask": True} if dim.get("noask") else {})}  # fmt: skip
+                        **({"noask": True} if dim.get("noask") else {}),
+                        **({"unsure": True} if dim.get("unsure") else {})}  # fmt: skip
     for k in ("L", "D") if raw["kind"] == "turned" else ("L", "W", "H"):
         if k not in d["dims"]:
             raise D.DesignError("Липсват общите размери.")

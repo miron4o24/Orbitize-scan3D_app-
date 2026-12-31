@@ -810,7 +810,8 @@ def questions(d: dict) -> list[dict]:
         if dim.get("hidden") or dim.get("noask"):  # noask: по стандарта (портът) или от снимката до него
             continue
         out.append({"id": i, "name": dim["name"], "ask": dim["ask"], "hint": dim["hint"], "est": dim["est"],
-                    "value": dim["v"], "src": dim["src"], "optional": dim["optional"], "kind": dim["kind"]})  # fmt: skip
+                    "value": dim["v"], "src": dim["src"], "optional": dim["optional"], "kind": dim["kind"],
+                    **({"unsure": True} if dim.get("unsure") else {})})  # fmt: skip
     return out
 
 

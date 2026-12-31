@@ -560,6 +560,7 @@ export type CadQuestion = {
   src: CadDim['src'];
   main?: boolean; // мести много от детайла: пита се първо; false: по желание (без него: по-стар сървър, всички са главни)
   optional: boolean;
+  unsure?: boolean; // дъното не се вижда на снимките: оценката може да е далеч (защо - в hint)
   kind: CadDimKind;
 };
 export type CadItem = { id: string; text: string; view?: string | null; kind: 'body' | 'view' | CadFeatureType };

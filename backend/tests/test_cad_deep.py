@@ -11,6 +11,7 @@ from app.cad import assemble as AS
 from app.cad import build as B
 from app.cad import design as D
 from app.cad import levels as LV
+from app.cad import rank
 from app.cad import rounds as RO
 from tests.test_cad_levels import rect_view, steps, top_map
 
@@ -93,21 +94,57 @@ def test_a_pocket_that_is_not_round_keeps_its_shape():
     assert [f["t"] for f in r.new] == ["rect"]
 
 
-def test_a_floor_that_is_not_seen_is_deeper_and_is_asked(monkeypatch):
+def asked(r):
+    """Въпросът за дълбочината, както стига до телефона и сайта: след връщане на описанието към сървъра."""
+    r.doubts()
+    (q,) = [q for q in rank.questions(B.clean(r.d)) if q["id"] == r.new[0]["depth"]]
+    return q
+
+
+def test_a_deep_narrow_opening_keeps_the_photo_number_and_is_asked(monkeypatch):
+    """Тесен отвор, който и по картата е дълбок: удвоен би минал през целия детайл."""
+    r, m = reader(30.0, wide=17.0)
+    looks(monkeypatch, r, 0.1)
+    r.sunken(m)
+    q = asked(r)
+    assert q["value"] == pytest.approx(30, abs=0.1) and q["unsure"]
+
+
+def test_a_floor_that_is_not_seen_is_asked(monkeypatch):
     r, m = reader(20.0)
     looks(monkeypatch, r, 0.1)
     r.sunken(m)
-    (f,) = r.new
-    assert D.value(r.d, f["depth"]) == pytest.approx(40, abs=0.5) and f["id"] in r.unsure
-    assert open_at(r, 40, 30, 15) and not open_at(r, 40, 30, 5)
+    q = asked(r)
+    assert q["value"] == pytest.approx(40, abs=0.5) and q["unsure"] and q["main"]
+    assert q["hint"].startswith(LV.UNSURE["dark"])
 
 
-def test_the_question_says_to_the_end_that_the_depth_is_a_guess():
+def test_an_opening_with_something_inside_is_asked_too(monkeypatch):
+    r, m = reader(20.0)
+    looks(monkeypatch, r, 0.9)
+    r.new[0]["islands"] = [r.add(m, LV.round_shape(Point(40, 30).buffer(4, 64)), 12.0, keep=True)["id"]]
+    r.sunken(m)
+    q = asked(r)
+    assert q["value"] == 20.0 and q["unsure"] and q["main"] and q["hint"].startswith(LV.UNSURE["inside"])
+
+
+def test_the_reason_is_never_cut_off():
+    """Подсказката е единственото, което и старите версии на приложението показват."""
     r, _ = reader(20.0)
-    ask = ("Измерете колко по-ниско е дъното на отвора от повърхността извън по-широкия изрез, в който е (откъм долната страна)"
-           ". На снимките дъното не се вижда: числото е само предположение")  # fmt: skip
-    r.d["dims"][r.new[0]["depth"]]["ask"] = ask
-    assert B.clean(r.d)["dims"][r.new[0]["depth"]]["ask"] == ask
+    longest = "С дълбокомера: рамото е върху ръба на джоба, пръчката - до издатината."
+    for why, text in LV.UNSURE.items():
+        dim = r.d["dims"][r.new[0]["depth"]] | {"hint": f"{text} {longest}"}
+        r.d["dims"][r.new[0]["depth"]] = dim
+        assert B.clean(r.d)["dims"][r.new[0]["depth"]]["hint"] == dim["hint"], why
+
+
+def test_only_the_widest_few_are_asked():
+    r, m = reader(20.0)
+    for x, deep in ((12, 5.0), (68, 9.0)):
+        r.add(m, LV.round_shape(Point(x, 10).buffer(6 + deep / 10, 64)), deep)
+    r.unsure = {f["id"]: ("dark", LV.feature_polygon(r.d, f).area) for f in r.new}
+    r.doubts()
+    assert [bool(r.d["dims"][f["depth"]].get("unsure")) for f in r.new] == [True, False, True]
 
 
 def test_a_floor_the_photo_shows_keeps_its_depth(monkeypatch):
@@ -126,7 +163,7 @@ def test_a_measured_depth_is_not_changed(monkeypatch):
 
 
 def test_a_floor_always_stays_under_the_opening(monkeypatch):
-    r, m = reader(30.0)
+    r, m = reader(49.0)
     looks(monkeypatch, r, 0.1)
     r.sunken(m)
     assert D.value(r.d, r.new[0]["depth"]) == pytest.approx(H - LV.SUNK_LEFT[0] * H, abs=0.6)
