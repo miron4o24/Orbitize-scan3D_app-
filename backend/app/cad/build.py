@@ -98,7 +98,7 @@ def clean(raw: dict) -> dict:
         d["dims"][i] = {"v": v, "est": est,
                         "src": dim.get("src") if dim.get("src") in ("measured", "photo", "skipped", "standard")
                         else "photo",
-                        "name": _txt(dim.get("name"), 60), "ask": _txt(dim.get("ask")), "hint": _txt(dim.get("hint")),
+                        "name": _txt(dim.get("name"), 60), "ask": _txt(dim.get("ask"), 240), "hint": _txt(dim.get("hint")),
                         "kind": dim.get("kind") if dim.get("kind") in ("length", "position", "diameter", "radius")
                         else "length", "optional": bool(dim.get("optional")),
                         "show": dim.get("show") if isinstance(dim.get("show"), dict) else {},

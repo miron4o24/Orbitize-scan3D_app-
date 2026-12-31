@@ -8,6 +8,7 @@ import pytest
 from shapely.geometry import Point, box
 
 from app.cad import assemble as AS
+from app.cad import build as B
 from app.cad import design as D
 from app.cad import levels as LV
 from app.cad import rounds as RO
@@ -101,6 +102,14 @@ def test_a_floor_that_is_not_seen_is_deeper_and_is_asked(monkeypatch):
     assert open_at(r, 40, 30, 15) and not open_at(r, 40, 30, 5)
 
 
+def test_the_question_says_to_the_end_that_the_depth_is_a_guess():
+    r, _ = reader(20.0)
+    ask = ("Измерете колко по-ниско е дъното на отвора от повърхността извън по-широкия изрез, в който е (откъм долната страна)"
+           ". На снимките дъното не се вижда: числото е само предположение")  # fmt: skip
+    r.d["dims"][r.new[0]["depth"]]["ask"] = ask
+    assert B.clean(r.d)["dims"][r.new[0]["depth"]]["ask"] == ask
+
+
 def test_a_floor_the_photo_shows_keeps_its_depth(monkeypatch):
     r, m = reader(20.0)
     looks(monkeypatch, r, 0.9)
@@ -140,7 +149,6 @@ def test_the_wall_seen_at_an_angle_is_not_empty_space():
 def test_a_post_already_cut_away_does_not_lose_the_pocket():
     """Двустранна черупка: издатина в долния джоб е там, където горният вече е махнал всичко. Долният пак се реже."""
     pytest.importorskip("cadquery")
-    from app.cad import build as B
 
     d = D.new("block", L, W, H)
     d = D.set_values(d, {i: q["v"] for i, q in d["dims"].items()})
@@ -161,7 +169,6 @@ def test_a_post_already_cut_away_does_not_lose_the_pocket():
 
 def test_a_post_the_kernel_cannot_join_is_dropped_and_not_the_whole_pocket(monkeypatch):
     pytest.importorskip("cadquery")
-    from app.cad import build as B
 
     r, m = reader(20.0, None, 40.0)
     pit = r.new[0]
