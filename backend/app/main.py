@@ -19,6 +19,7 @@ from PIL import Image
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
 from . import accounts as A
@@ -81,17 +82,16 @@ app.state.worker = worker
 # Уебсайтът (папката website/, на IIS на собствен адрес) вика API-то от браузъра: позволени са само неговите адреси.
 # Сесийният ключ е в заглавието Authorization (не бисквитка), затова без credentials. WEB_ORIGINS в .env: адресите,
 # разделени със запетая.
-WEB_ORIGINS = [o.strip().rstrip("/") for o in os.environ.get("WEB_ORIGINS", "https://orbitize.bg046.com").split(",") if o.strip()]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=WEB_ORIGINS,
+    allow_origins=AR.WEB_ORIGINS,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
     allow_headers=["Authorization", "Content-Type"],
     expose_headers=["Content-Length", "Content-Disposition"],
     max_age=3600,
 )
-# Заглавки за сигурност на всеки отговор. Страниците с HTML (споделен модел, AR) слагат собствена политика (CSP) с
-# еднократен nonce; за всичко останало (JSON, файлове) браузърът не изпълнява и не вгражда нищо.
+# Заглавки за сигурност на всеки отговор. Страници тук няма (те са на уебсайта): на JSON и файлове браузърът не
+# изпълнява и не вгражда нищо.
 SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
@@ -869,12 +869,15 @@ def ar_checked(job_id: str, tenths: int, expires: int, sig: str):
 @app.get("/ar/{job_id}/{tenths}/{expires}/{sig}/view")
 def ar_page(job_id: str, tenths: int, expires: int, sig: str, title: str = Query("", max_length=100)):
     ar_checked(job_id, tenths, expires, sig)
+    return RedirectResponse(AR.site_page(v=f"{job_id}/{tenths}/{expires}/{sig}", t=title), 302, {"Cache-Control": "no-store"})
+
+
+@app.get("/ar/{job_id}/{tenths}/{expires}/{sig}/info")
+def ar_info(job_id: str, tenths: int, expires: int, sig: str):
+    """За страницата за AR на уебсайта, като accounts.share_info."""
+    ar_checked(job_id, tenths, expires, sig)
     report = (jobs.read(job_id) or {}).get("report") or {}
-    nonce = A.secrets.token_urlsafe(16)
-    page = AR.page(title, "model.glb", AR.size_text(report.get("dimensions_mm"), tenths / 10), nonce)
-    return Response(page, media_type="text/html; charset=utf-8",
-                    headers={"Cache-Control": "no-store", "Content-Security-Policy": AR.CSP.format(nonce=nonce),
-                             "Permissions-Policy": AR.PERMISSIONS})  # fmt: skip
+    return {"title": "", "author": "", "size_mm": AR.size_mm(report.get("dimensions_mm"), tenths / 10)}
 
 
 @app.api_route("/ar/{job_id}/{tenths}/{expires}/{sig}/model.glb", methods=["GET", "HEAD"])
@@ -882,6 +885,13 @@ def ar_model(job_id: str, tenths: int, expires: int, sig: str):
     ar_checked(job_id, tenths, expires, sig)
     path = AR.cached(jobs.job_dir(job_id), tenths)
     return Response(path.read_bytes(), media_type=M.MEDIA_TYPES["glb"], headers={"Cache-Control": "private, max-age=3600"})
+
+
+@app.get("/ar/{job_id}/{tenths}/{expires}/{sig}/view.glb")
+def ar_view_model(job_id: str, tenths: int, expires: int, sig: str):
+    ar_checked(job_id, tenths, expires, sig)
+    path = AR.cached(jobs.job_dir(job_id), tenths)
+    return Response(AR.lit(path.read_bytes()), media_type=M.MEDIA_TYPES["glb"], headers={"Cache-Control": "private, max-age=3600"})
 
 
 # --- Помощ за печат (app/printing.py)

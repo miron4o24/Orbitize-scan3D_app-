@@ -7,7 +7,6 @@
 import hashlib
 import logging
 import hmac
-import html
 import ipaddress
 import os
 import re
@@ -20,6 +19,7 @@ from pathlib import Path
 
 import sqlalchemy as sa
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
 from . import ai as AI
@@ -853,24 +853,21 @@ def real_mm(row: sa.Row) -> float:
 
 
 @router.get("/s/{slug}")
-def share_page(slug: str, request: Request):
-    """Страницата на публичния линк и на QR кода: моделът в 3D и в AR в реалния му размер (app/ar.py), в браузъра,
-    без приложение и без профил."""
+def share_page(slug: str):
+    """Старият адрес на публичния линк: QR кодовете, направени преди страницата да мине на уебсайта, работят и занапред."""
+    from . import ar as AR
+
+    return RedirectResponse(AR.site_page(m=slug[:32]), 302, {"Cache-Control": "no-store"})
+
+
+@router.get("/s/{slug}/info")
+def share_info(slug: str):
+    """За страницата на публичния линк и на QR кода (website/ar.html): име, автор и реални размери. Без профил."""
     from . import ar as AR
 
     row = shared(slug)
     report = (jobs.read(row.job_id) or {}).get("report") or {}
-    base, title = base_url(request), row.title or "3D model"
-    meta = (f'<meta property="og:title" content="{html.escape(title)}">\n'
-            f'<meta property="og:description" content="A 3D model by {html.escape(row.owner_name)}. Open it to turn it '
-            f'around or see it in your room.">\n'
-            f'<meta property="og:image" content="{html.escape(base)}/s/{html.escape(slug)}/thumb.jpg">')  # fmt: skip
-    nonce = secrets.token_urlsafe(16)
-    page = AR.page(title, f"/s/{slug}/model.glb", AR.size_text(report.get("dimensions_mm"), real_mm(row)), nonce,
-                   byline=f"Made by {row.owner_name} with Orbitize", meta=meta)  # fmt: skip
-    return Response(page, media_type="text/html; charset=utf-8",
-                    headers={"Content-Security-Policy": AR.CSP.format(nonce=nonce),
-                             "Permissions-Policy": AR.PERMISSIONS, "Cache-Control": "no-store"})  # fmt: skip
+    return {"title": row.title or "", "author": row.owner_name or "", "size_mm": AR.size_mm(report.get("dimensions_mm"), real_mm(row))}
 
 
 @router.api_route("/s/{slug}/model.glb", methods=["GET", "HEAD"])
@@ -882,6 +879,17 @@ def share_model(slug: str):
     row = shared(slug)
     path = AR.cached(jobs.job_dir(row.job_id), AR.tenths_of(real_mm(row)))
     return Response(path.read_bytes(), media_type=M.MEDIA_TYPES["glb"], headers={"Cache-Control": "public, max-age=300"})
+
+
+@router.get("/s/{slug}/view.glb")
+def share_view_model(slug: str):
+    """Същият файл, осветен (ar.lit): за прегледа на страницата и за USDZ на iPhone."""
+    from . import ar as AR
+    from . import mesh as M
+
+    row = shared(slug)
+    path = AR.cached(jobs.job_dir(row.job_id), AR.tenths_of(real_mm(row)))
+    return Response(AR.lit(path.read_bytes()), media_type=M.MEDIA_TYPES["glb"], headers={"Cache-Control": "public, max-age=300"})
 
 
 @router.get("/s/{slug}/thumb.jpg")

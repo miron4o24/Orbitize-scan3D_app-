@@ -81,3 +81,20 @@ def test_cached_file_follows_the_size(tmp_path):
     assert a.exists() and AR.cached(tmp_path, 1000) == a
     b = AR.cached(tmp_path, 1205)
     assert b.exists() and not a.exists()  # пази се един размер
+
+
+def test_page_gets_the_same_model_with_light(tmp_path):
+    """Осветеният файл за страницата и iPhone: само без KHR_materials_unlit, формата и текстурата са същите."""
+    colored_box(tmp_path)
+    glb = AR.make(tmp_path, 250)
+    light = AR.lit(glb)
+    (doc, binary), (before, binary_before) = gltf(light), gltf(glb)
+    assert "extensionsUsed" not in doc and all("extensions" not in m for m in doc["materials"])
+    assert binary == binary_before and doc["accessors"] == before["accessors"]
+    assert struct.unpack("<I", light[8:12])[0] == len(light)
+    assert AR.lit(light) == light  # детайл от инженерния режим вече е осветен
+
+
+def test_sizes_on_the_page():
+    assert AR.size_mm([100, 50, 20], 250) == [250, 125, 50]
+    assert AR.size_mm(None, 120) == [120]

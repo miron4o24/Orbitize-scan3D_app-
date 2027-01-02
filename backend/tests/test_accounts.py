@@ -5,6 +5,7 @@ import os
 import json
 import struct
 import time
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 import trimesh
@@ -149,11 +150,15 @@ def test_share_link(client):
     slug = client.post(f"/me/scans/{job_id}/share", headers=h).json()["share"]
     assert client.post(f"/me/scans/{job_id}/share", json={"longest_mm": 250}, headers=h).json()["share"] == slug  # същият линк
 
-    page = client.get(f"/s/{slug}", headers={"host": "myserver.tail1234.ts.net"})
-    assert page.status_code == 200 and "&lt;b&gt;Drill&lt;/b&gt;" in page.text and "<b>Drill" not in page.text
-    assert f"https://myserver.tail1234.ts.net/s/{slug}/thumb.jpg" in page.text  # прегледите на линкове се нуждаят от целия адрес
-    assert f'src="/s/{slug}/model.glb"' in page.text and 'ar-scale="fixed"' in page.text and "quick-look" in page.text
-    assert "xr-spatial-tracking=(self)" in page.headers["permissions-policy"] and "camera" not in page.headers["permissions-policy"]
+    old = client.get(f"/s/{slug}", follow_redirects=False)  # QR кодовете отпреди страницата на уебсайта
+    assert old.status_code == 302 and old.headers["location"] == f"https://orbitize.bg046.com/ar.html?m={slug}"
+    info = client.get(f"/s/{slug}/info", headers={"Origin": "https://orbitize.bg046.com"})  # без ключ: публично
+    assert info.headers["access-control-allow-origin"] == "https://orbitize.bg046.com"
+    assert info.json()["title"] == "<b>Drill</b>" and max(info.json()["size_mm"]) == 250
+    assert set(info.json()) == {"title", "author", "size_mm"}  # нищо друго за профила не е публично
+    view = client.get(f"/s/{slug}/view.glb")
+    assert view.status_code == 200 and b"KHR_materials_unlit" not in view.content
+    assert abs(glb_size_m(view.content) - 0.25) < 1e-3
     glb = client.get(f"/s/{slug}/model.glb")  # без ключ: публично
     assert glb.status_code == 200 and glb.content[:4] == b"glTF"
     assert abs(glb_size_m(glb.content) - 0.25) < 1e-3  # в метри, в реалния размер от приложението
@@ -161,9 +166,9 @@ def test_share_link(client):
     assert client.get("/me", headers=h).json()["stats"]["shared"] == 1
 
     client.delete(f"/me/scans/{job_id}/share", headers=h)
-    assert client.get(f"/s/{slug}").status_code == 404
-    assert client.get(f"/s/{slug}/model.glb").status_code == 404
-    assert client.get("/s/nope").status_code == 404
+    for path in ("info", "model.glb", "view.glb", "thumb.jpg"):
+        assert client.get(f"/s/{slug}/{path}").status_code == 404
+        assert client.get(f"/s/nope/{path}").status_code == 404
 
 
 def test_ar_link(client):
@@ -177,10 +182,16 @@ def test_ar_link(client):
     glb = client.get("/" + path)  # Scene Viewer го тегли без ключа на приложението
     assert glb.status_code == 200 and glb.content[:4] == b"glTF" and abs(glb_size_m(glb.content) - 0.12) < 1e-3
     assert "content-encoding" not in glb.headers
-    page = client.get("/" + links["page"].split("://", 1)[1].split("/", 1)[1])
-    assert page.status_code == 200 and 'src="model.glb"' in page.text
+    signed = path.removeprefix("ar/").removesuffix("/model.glb")
+    page = client.get("/" + links["page"].split("://", 1)[1].split("/", 1)[1] + "?title=Бормашина", follow_redirects=False)
+    to = urlsplit(page.headers["location"])
+    assert page.status_code == 302 and (to.netloc, to.path) == ("orbitize.bg046.com", "/ar.html")
+    assert parse_qs(to.query) == {"v": [signed], "t": ["Бормашина"]}
+    assert max(client.get(f"/ar/{signed}/info").json()["size_mm"]) == 120
+    assert client.get(f"/ar/{signed}/view.glb").content[:4] == b"glTF"
     forged = path.rsplit("/", 2)[0] + "/" + "0" * 32 + "/model.glb"
-    assert client.get("/" + forged).status_code == 404
+    for file in ("model.glb", "view.glb", "info", "view"):
+        assert client.get("/" + forged.replace("model.glb", file), follow_redirects=False).status_code == 404
 
 
 def test_claim_old_scans_and_delete_account(client):

@@ -994,7 +994,7 @@
   function shareCard() {
     const c = el("section", { class: "sec" });
     const draw = () => {
-      const link = scan.share ? `${C.apiUrl}/s/${scan.share}` : null;
+      const link = scan.share ? new URL(`ar.html?m=${scan.share}`, location.href).href : null;
       const toggle = el("button", { class: `btn ${link ? "btn-ghost" : "btn-primary"} btn-sm` }, link ? "Спри споделянето" : "Създай линк за споделяне");
       toggle.onclick = async () => {
         toggle.disabled = true;

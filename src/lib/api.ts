@@ -4,6 +4,7 @@ import { File, FileMode } from 'expo-file-system';
 import { clearSession, sessionToken, type Profile } from './session';
 
 export const API_URL = (process.env.EXPO_PUBLIC_API_URL ?? '').replace(/\/$/, '');
+const WEB_URL = (process.env.EXPO_PUBLIC_WEB_URL || 'https://orbitize.bg046.com').replace(/\/$/, '');
 // Заявките носят само сесийния ключ на влезлия профил. Администраторският ключ на сървъра никога не трябва да е в
 // приложението: всичко в инсталационния файл може да бъде извлечено.
 
@@ -317,7 +318,8 @@ export const savePushToken = (token: string) => call<{ ok: boolean }>('PUT', '/m
 export const forgetPushToken = (token: string) => call<{ ok: boolean }>('POST', '/me/push-token/forget', { token });
 
 export const thumbUrl = (jobId: string) => `${API_URL}/jobs/${jobId}/thumb.jpg`;
-export const shareUrl = (slug: string) => `${API_URL}/s/${slug}`;
+// Страницата с модела в 3D и AR е на уебсайта (website/ar.html), не на адреса на сървъра.
+export const shareUrl = (slug: string) => `${WEB_URL}/ar.html?m=${slug}`;
 
 // --- Профили -------------------------------------------------------------------------------------------------------
 

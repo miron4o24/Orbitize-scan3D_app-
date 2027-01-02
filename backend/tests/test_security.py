@@ -113,22 +113,12 @@ def test_avatar_is_reencoded_without_exif(client, monkeypatch):
     assert client.put("/me/avatar", content=jpeg(), headers=h).status_code == 200
 
 
-def test_share_page_scripts_need_the_nonce(client, monkeypatch):
-    import re
-
-    from tests.test_accounts import finished_scan
-
-    monkeypatch.setenv("GOOGLE_CLIENT_ID", CLIENT_ID)
-    h, _ = sign_in(client)
-    job_id = finished_scan(client, h)
-    client.patch(f"/me/scans/{job_id}", json={"title": "</title><script>alert(1)</script>"}, headers=h)
-    slug = client.post(f"/me/scans/{job_id}/share", headers=h).json()["share"]
-    r = client.get(f"/s/{slug}")
-    nonce = re.search(r"'nonce-([^']+)'", r.headers["content-security-policy"]).group(1)
-    assert "'unsafe-inline'" not in r.headers["content-security-policy"].split("style-src")[0]
-    assert r.text.count(f'nonce="{nonce}"') == 2 and r.text.count("<script") == 2
-    assert "<script>alert(1)" not in r.text and "&lt;script&gt;" in r.text
-    assert nonce not in client.get(f"/s/{slug}").text  # нов при всяко отваряне
+def test_share_redirect_stays_on_the_website(client):
+    """Номерът от адреса не може да смени сайта, към който пренасочва, или да добави параметри."""
+    for slug in ("@evil.example", "x&v=1", "%0d%0aX-Bad:1", "%3Cscript%3E"):
+        r = client.get(f"/s/{slug}", follow_redirects=False)
+        assert r.status_code == 302 and r.headers["location"].startswith("https://orbitize.bg046.com/ar.html?m=")
+        assert "&" not in r.headers["location"] and "<" not in r.headers["location"] and "x-bad" not in r.headers
 
 
 def test_server_script_sets_a_new_password_and_signs_out(client, monkeypatch):
