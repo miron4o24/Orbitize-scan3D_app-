@@ -23,7 +23,8 @@ robocopy $Site $backup /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
 if ($LASTEXITCODE -ge 8) { throw "Backing up the site failed (robocopy code $LASTEXITCODE)." }
 
 Write-Host "Copying the new site to $Site ..."
-robocopy $source $Site /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
+# APK-то и файлът за потвърждение пред Google не са в хранилището, затова остават.
+robocopy $source $Site /MIR /XF orbitize.apk google*.html /NFL /NDL /NJH /NJS /NP | Out-Null
 if ($LASTEXITCODE -ge 8) { throw "Copying the site failed (robocopy code $LASTEXITCODE)." }
 $global:LASTEXITCODE = 0
 Remove-Item $zip -Force
