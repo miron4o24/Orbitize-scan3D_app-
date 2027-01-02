@@ -15,3 +15,11 @@
 .ar-go { width: 100%; min-height: 56px; font-size: 19px; font-weight: 600; letter-spacing: .02em; }
 .ar-msg { margin: 0; font-size: 14px; color: var(--text-2); }
 .ar-msg:empty { display: none; }
+.ar-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+/* Over the camera: what to do until the model stands somewhere, then how to move it. */
+.ar-tip { display: none; position: absolute; z-index: 3; left: 50%; bottom: calc(40px + env(safe-area-inset-bottom)); transform: translateX(-50%);
+  width: max-content; max-width: calc(100% - 48px); margin: 0; padding: 10px 16px; border-radius: 8px; text-align: center; font-size: 15px;
+  color: #fff; background: rgba(8, 11, 16, .78); pointer-events: none; }
+model-viewer[ar-status="session-started"] .ar-tip.find { display: block; }
+model-viewer[ar-status="object-placed"] .ar-tip.placed { display: block; animation: arTip 7s forwards; }
+@keyframes arTip { 0%, 85% { opacity: 1; } 100% { opacity: 0; } }

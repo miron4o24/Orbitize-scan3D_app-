@@ -10,7 +10,7 @@ Scene Viewer иска най-много около 100 000 триъгълник�
 едно сканиране има до 250 000 триъгълника и текстури до 4096 px (дрелка: 189 хил. триъгълника, 10 MB). Сканиранията са
 неосветени (mesh.UNLIT: цветовете от снимките вече съдържат светлината), детайлите от инженерния режим са осветени (сив
 детайл без светлина би бил плосък силует). Изпраща се без gzip: Scene Viewer тегли файла сам. Пази се в задачата
-(ar_<хил. триъгълника>k_<десети от мм>.glb) и се прави наново, когато моделът е по-нов."""
+(ar_v2_<хил. триъгълника>k_<десети от мм>.glb) и се прави наново, когато моделът е по-нов."""
 
 import io
 import json
@@ -136,8 +136,12 @@ def make(job: Path, longest_mm: float) -> bytes:
         except Exception as e:  # цветовете на върховете тогава, вместо да няма AR
             log.warning("AR file for %s without the texture: %s", job.name, e)
             textured = None
-    if not textured and len(mesh.faces) > FACES and not cad:
+    if not textured and len(mesh.faces) > FACES:
+        if cad:  # върховете по ръбовете се сливат, за да се опрости като едно цяло; острите ръбове се връщат после
+            mesh.merge_vertices(merge_tex=True, merge_norm=True)
         mesh = M.decimate(mesh, FACES, keep_closed=False)
+        if cad:
+            mesh = trimesh.graph.smooth_shade(mesh, angle=math.radians(30), facet_minarea=None)
     if (job / "box" / "box.json").exists() or (job / "shelf" / "shelf.json").exists():  # кутия и поставка: остри ръбове
         mesh = trimesh.graph.smooth_shade(mesh, angle=math.radians(30), facet_minarea=None)
         return M.export(mesh, "glb", longest_mm / 1000)
@@ -153,7 +157,7 @@ def cached(job: Path, tenths: int) -> Path:
     """Запазеният файл за този размер (в десети от мм), създаден наново, когато моделът е по-нов (повторно обработено
     сканиране). По един наведнъж: двойно натискане не бива да записва същия файл два пъти едновременно."""
     with _making:
-        path = job / f"ar_{FACES // 1000}k_{tenths}.glb"
+        path = job / f"ar_v2_{FACES // 1000}k_{tenths}.glb"  # v2: и детайлите от инженерния режим са до FACES
         sources = [job / "model.ply", job / TX.NPZ]
         newest = max((s.stat().st_mtime for s in sources if s.exists()), default=0)
         if path.exists() and path.stat().st_mtime >= newest:
