@@ -1,23 +1,27 @@
-"""Моделът в добавена реалност, в реалния му размер. Един файл и една страница за двата пътя: (1) публичният линк и QR
-кодът (accounts.share_page, /s/<номер>): страница с model-viewer на Google, която всеки телефон отваря в браузъра, без
-приложение и без профил; бутонът ѝ поставя модела на пода или масата (WebXR в Chrome или Scene Viewer на Google под
-Android, Quick Look под iPhone, като USDZ се прави от GLB в самия браузър). (2) AR в приложението (main.ar_link):
-приложението отваря направо Scene Viewer на Google с подписан линк към същия файл, а страницата е резервният път.
+"""Моделът в добавена реалност, в реалния му размер. Един файл за двата пътя: (1) публичният линк и QR кодът: страницата
+ar.html на уебсайта (website/ar.html), която всеки телефон отваря в браузъра, без приложение и без профил. Бутонът ѝ
+отваря Scene Viewer на Google под Android и Quick Look под iPhone (USDZ се прави от GLB в самия браузър). (2) AR в
+приложението (main.ar_link): приложението отваря направо Scene Viewer с подписан линк към същия файл, а страницата е
+резервният път. Сървърът дава за страницата само данните (info) и файла; старите линкове към страница на сървъра
+(/s/<номер>, /ar/.../view) пренасочват към уебсайта.
 
 Файлът: метри, основата е на пода в началото на координатите, най-много FACES триъгълника и текстури до TEXTURE px.
 Scene Viewer иска най-много около 100 000 триъгълника (идеално 30-50 хил.), текстури до 2048 x 2048 и около 10 MB, а
 едно сканиране има до 250 000 триъгълника и текстури до 4096 px (дрелка: 189 хил. триъгълника, 10 MB). Сканиранията са
 неосветени (mesh.UNLIT: цветовете от снимките вече съдържат светлината), детайлите от инженерния режим са осветени (сив
 детайл без светлина би бил плосък силует). Изпраща се без gzip: Scene Viewer тегли файла сам. Пази се в задачата
-(ar_<хил. триъгълника>k_<десети от мм>.glb) и се прави наново, когато моделът е по-нов."""
+(ar_v2_<хил. триъгълника>k_<десети от мм>.glb) и се прави наново, когато моделът е по-нов."""
 
-import html
 import io
+import json
 import logging
 import math
+import os
+import struct
 import tempfile
 import threading
 from pathlib import Path
+from urllib.parse import urlencode
 
 import numpy as np
 import pymeshlab
@@ -29,7 +33,8 @@ from . import texture as TX
 
 FACES = 60_000
 TEXTURE = 2048
-MODEL_VIEWER = "https://cdn.jsdelivr.net/npm/@google/model-viewer@4.4.0/dist/model-viewer.min.js"
+# Адресите на уебсайта, от които браузърът може да вика API-то (main.py); първият е този на страницата за AR.
+WEB_ORIGINS = [o.strip().rstrip("/") for o in os.environ.get("WEB_ORIGINS", "https://orbitize.bg046.com").split(",") if o.strip()]
 log = logging.getLogger("uvicorn.error")
 
 
@@ -131,8 +136,12 @@ def make(job: Path, longest_mm: float) -> bytes:
         except Exception as e:  # цветовете на върховете тогава, вместо да няма AR
             log.warning("AR file for %s without the texture: %s", job.name, e)
             textured = None
-    if not textured and len(mesh.faces) > FACES and not cad:
+    if not textured and len(mesh.faces) > FACES:
+        if cad:  # върховете по ръбовете се сливат, за да се опрости като едно цяло; острите ръбове се връщат после
+            mesh.merge_vertices(merge_tex=True, merge_norm=True)
         mesh = M.decimate(mesh, FACES, keep_closed=False)
+        if cad:
+            mesh = trimesh.graph.smooth_shade(mesh, angle=math.radians(30), facet_minarea=None)
     if (job / "box" / "box.json").exists() or (job / "shelf" / "shelf.json").exists():  # кутия и поставка: остри ръбове
         mesh = trimesh.graph.smooth_shade(mesh, angle=math.radians(30), facet_minarea=None)
         return M.export(mesh, "glb", longest_mm / 1000)
@@ -148,7 +157,7 @@ def cached(job: Path, tenths: int) -> Path:
     """Запазеният файл за този размер (в десети от мм), създаден наново, когато моделът е по-нов (повторно обработено
     сканиране). По един наведнъж: двойно натискане не бива да записва същия файл два пъти едновременно."""
     with _making:
-        path = job / f"ar_{FACES // 1000}k_{tenths}.glb"
+        path = job / f"ar_v2_{FACES // 1000}k_{tenths}.glb"  # v2: и детайлите от инженерния режим са до FACES
         sources = [job / "model.ply", job / TX.NPZ]
         newest = max((s.stat().st_mtime for s in sources if s.exists()), default=0)
         if path.exists() and path.stat().st_mtime >= newest:
@@ -165,87 +174,32 @@ def tenths_of(mm: float) -> int:
     return max(1, round(mm * 10))
 
 
-PAGE = """<!doctype html>
-<html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{title} · Orbitize</title>
-{meta}
-<script type="module" nonce="{nonce}" src="{model_viewer}"></script>
-<style>
-  :root {{ color-scheme: light; --bg: #f5f7fb; --card: #fff; --text: #0f172a; --muted: #64748b; --accent: #2563eb;
-          --danger: #b91c1c; }}
-  html, body {{ margin: 0; height: 100%; background: var(--bg); color: var(--text);
-               font: 16px/1.45 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }}
-  main {{ display: flex; flex-direction: column; height: 100%; max-width: 960px; margin: 0 auto; }}
-  model-viewer {{ flex: 1; width: 100%; min-height: 0; background: linear-gradient(#ffffff, #e9edf3);
-                  --progress-bar-color: var(--accent); }}
-  .panel {{ display: grid; gap: 8px; padding: 18px 16px 22px; background: var(--card); border-radius: 22px 22px 0 0;
-           box-shadow: 0 -6px 24px rgba(15, 23, 42, .08); }}
-  h1 {{ margin: 0; font-size: 20px; }}
-  p {{ margin: 0; color: var(--muted); font-size: 14px; }}
-  p.error {{ color: var(--danger); }}
-  button {{ appearance: none; border: 0; border-radius: 14px; padding: 16px; width: 100%; background: var(--accent);
-           color: #fff; font: 600 17px system-ui, -apple-system, Roboto, sans-serif; margin-top: 6px; }}
-  button[disabled] {{ opacity: .45; }}
-</style></head>
-<body><main>
-  <model-viewer id="mv" src="{src}" alt="{title}" camera-controls touch-action="pan-y" auto-rotate
-      shadow-intensity="1" interaction-prompt="none" ar ar-modes="webxr scene-viewer quick-look" ar-placement="floor"
-      ar-scale="fixed">
-    <span slot="ar-button"></span>
-  </model-viewer>
-  <div class="panel">
-    <h1>{title}</h1>
-    <p>{byline}</p>
-    <p>{size}</p>
-    <p id="msg">Loading the model…</p>
-    <button id="ar" disabled>View in your room</button>
-  </div>
-</main>
-<script type="module" nonce="{nonce}">
-const mv = document.getElementById('mv'), button = document.getElementById('ar'), msg = document.getElementById('msg');
-const say = (text, error) => {{ msg.textContent = text; msg.className = error ? 'error' : ''; }};
-mv.addEventListener('error', () => say('The model could not be loaded. Check the connection and reload the page.', true));
-mv.addEventListener('load', () => {{
-  // canActivateAR settles a moment after loading (the browser answers whether this phone does AR).
-  setTimeout(() => {{
-    if (mv.canActivateAR) {{
-      button.disabled = false;
-      say('Drag to turn it. Tap the button, then point the phone at a floor or table and move it slowly.');
-    }} else {{
-      say('Drag to turn it, pinch to zoom. AR needs a phone: Chrome on Android with "Google Play Services for AR", ' +
-          'or Safari on iPhone.');
-    }}
-  }}, 600);
-}});
-mv.addEventListener('ar-status', (e) => {{
-  if (e.detail.status === 'object-placed') say('It stands there in its real size. Drag to move it, twist to turn it.');
-  if (e.detail.status === 'failed')
-    say('AR did not start. On Android install or update "Google Play Services for AR" from the Play Store.', true);
-}});
-button.addEventListener('click', () => mv.activateAR());
-</script></body></html>"""
+def lit(glb: bytes) -> bytes:
+    """Същият GLB, но осветен (без KHR_materials_unlit), за страницата: неосветен модел няма сенки и детайлите му не се
+    виждат, а браузърът прави USDZ за iPhone само от осветени материали (неосветен модел излизаше празен)."""
+    n = struct.unpack("<I", glb[12:16])[0]
+    doc, rest = json.loads(glb[20 : 20 + n]), glb[20 + n :]
+    for m in doc.get("materials", []):
+        if (m.get("extensions") or {}).pop("KHR_materials_unlit", None) is not None and not m["extensions"]:
+            del m["extensions"]
+    used = [e for e in doc.pop("extensionsUsed", []) if e != "KHR_materials_unlit"]
+    if used:
+        doc["extensionsUsed"] = used
+    js = json.dumps(doc, separators=(",", ":")).encode()
+    js += b" " * (-len(js) % 4)
+    return glb[:8] + struct.pack("<I", 20 + len(js) + len(rest)) + struct.pack("<I4s", len(js), b"JSON") + js + rest
 
 
-CSP = ("default-src 'none'; script-src 'nonce-{nonce}' https://cdn.jsdelivr.net 'wasm-unsafe-eval'; "
-       "style-src 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; "
-       "connect-src 'self' blob: data: https://www.gstatic.com; worker-src blob:; base-uri 'none'; form-action 'none'; "
-       "frame-ancestors 'none'")
+def site_page(**params: str) -> str:
+    """Адресът на страницата за AR на уебсайта."""
+    site = WEB_ORIGINS[0] if WEB_ORIGINS else "https://orbitize.bg046.com"
+    return f"{site}/ar.html?{urlencode({k: v for k, v in params.items() if v})}"
 
 
-# Като main.SECURITY_HEADERS, но без забраната на камерата: AR в браузъра (WebXR) я използва.
-PERMISSIONS = "microphone=(), geolocation=(), payment=(), usb=(), xr-spatial-tracking=(self)"
-
-
-def size_text(dims_mm: list[float] | None, longest_mm: float) -> str:
-    """Реалните размери с думи: от отчета (пропорциите при най-дълга страна 100) при дадената най-дълга страна."""
+def size_mm(dims_mm: list[float] | None, longest_mm: float) -> list[float]:
+    """Реалните размери: от отчета (пропорциите при най-дълга страна 100) при дадената най-дълга страна; без отчет само
+    най-дългата страна."""
     if not dims_mm:
-        return f"Real size: {longest_mm:g} mm on its longest side"
+        return [round(longest_mm, 1)]
     k = longest_mm / max(dims_mm)
-    return "Real size: " + " × ".join(f"{d * k:.0f}" if d * k >= 10 else f"{d * k:.1f}" for d in dims_mm) + " mm"
-
-
-def page(title: str, src: str, size: str, nonce: str, byline: str = "", meta: str = "") -> str:
-    """meta: готови (вече екранирани) редове за <head>, например прегледа на линка."""
-    return PAGE.format(title=html.escape(title or "3D model"), src=html.escape(src), size=html.escape(size),
-                       byline=html.escape(byline), meta=meta, nonce=nonce, model_viewer=MODEL_VIEWER)  # fmt: skip
+    return [round(d * k, 1) for d in dims_mm]

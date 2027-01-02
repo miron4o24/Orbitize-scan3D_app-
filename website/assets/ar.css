@@ -1,0 +1,25 @@
+/* The shared model's page (ar.html): the model fills the phone's screen, its name and the AR button stay below it. */
+.ar-page { height: 100vh; height: 100dvh; min-height: 0; overflow: hidden; }
+.ar-page main { display: flex; flex-direction: column; min-height: 0; }
+.ar-wait { flex: 1; display: grid; place-content: center; justify-items: center; gap: 14px; padding: 24px; text-align: center; color: var(--muted); }
+.ar-wait p { margin: 0; max-width: 360px; }
+.ar-stage { position: relative; flex: 1; min-height: 0; background: var(--stage-bg); }
+.ar-stage model-viewer { position: absolute; inset: 0; width: 100%; height: 100%; --poster-color: transparent; --progress-bar-height: 0px; }
+.ar-stage .ar-wait { position: absolute; inset: 0; }
+.ar-brand { position: absolute; z-index: 2; left: 16px; top: calc(14px + env(safe-area-inset-top)); }
+.ar-panel { background: var(--surface); border-top: 1px solid var(--line); padding: 16px 18px calc(18px + env(safe-area-inset-bottom)); }
+.ar-panel > div { max-width: 560px; margin: 0 auto; display: grid; gap: 12px; }
+.ar-panel h1 { font-size: 22px; letter-spacing: -.02em; line-height: 1.2; margin: 0; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+.ar-meta { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 4px; font-size: 14px; color: var(--muted); }
+.ar-meta .mono { color: var(--text-2); }
+.ar-go { width: 100%; min-height: 56px; font-size: 19px; font-weight: 600; letter-spacing: .02em; }
+.ar-msg { margin: 0; font-size: 14px; color: var(--text-2); }
+.ar-msg:empty { display: none; }
+.ar-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+/* Over the camera: what to do until the model stands somewhere, then how to move it. */
+.ar-tip { display: none; position: absolute; z-index: 3; left: 50%; bottom: calc(40px + env(safe-area-inset-bottom)); transform: translateX(-50%);
+  width: max-content; max-width: calc(100% - 48px); margin: 0; padding: 10px 16px; border-radius: 8px; text-align: center; font-size: 15px;
+  color: #fff; background: rgba(8, 11, 16, .78); pointer-events: none; }
+model-viewer[ar-status="session-started"] .ar-tip.find { display: block; }
+model-viewer[ar-status="object-placed"] .ar-tip.placed { display: block; animation: arTip 7s forwards; }
+@keyframes arTip { 0%, 85% { opacity: 1; } 100% { opacity: 0; } }

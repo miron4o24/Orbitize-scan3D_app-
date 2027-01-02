@@ -79,11 +79,14 @@ export default function RootLayout() {
           animation: 'slide_from_right', // страницата се отваря отстрани; камерата се вдига отдолу
         }}
       >
+        {/* Всеки нов екран се описва тук: неописаният остава достъпен без вход и приложението се отваря на него вместо
+            на екрана за вход (проверява го src/lib/routes.test.ts). */}
         <Stack.Protected guard={inside}>
           <Stack.Screen name="(tabs)" options={{ headerShown: false, animation: 'fade' }} />
           <Stack.Screen name="capture" options={{ headerShown: false, animation: 'fade_from_bottom' }} />
           <Stack.Screen name="engineer" options={{ headerShown: false, animation: 'fade_from_bottom' }} />
           <Stack.Screen name="box" options={{ headerShown: false, animation: 'fade_from_bottom' }} />
+          <Stack.Screen name="shelf" options={{ headerShown: false, animation: 'fade_from_bottom' }} />
           <Stack.Screen name="photo" options={{ headerShown: false, animation: 'fade_from_bottom' }} />
           <Stack.Screen name="processing/[id]" options={{ title: '' }} />
           <Stack.Screen name="viewer/[id]" options={{ headerShown: false }} />
