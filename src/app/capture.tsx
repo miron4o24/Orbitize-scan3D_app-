@@ -120,7 +120,7 @@ export default function Capture() {
       if (!recordingRef.current) return;
       const { alpha, beta, gamma, timestamp } = e.rotation;
       motion.current.push([Date.now(), timestamp, alpha, beta, gamma]);
-      if (t.update(view, turnRate, Date.now() / 1000)) setOrbit(t.state);
+      if (t.update(view, r ? [r.alpha, r.beta, r.gamma] : null, Date.now() / 1000)) setOrbit(t.state);
       views.current.add(view, sharp);
       now.current = { ...now.current, angle: t.angle, speed: t.orbitSpeed, views: views.current.count };
       if (t.done && !extending) stop('done'); // и двата кръга са заснети
