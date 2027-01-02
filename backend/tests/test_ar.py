@@ -75,6 +75,37 @@ def test_cad_part_keeps_light_and_sharp_edges(tmp_path):
     assert doc["accessors"][prim["attributes"]["POSITION"]]["count"] == 3 * len(box.faces)
 
 
+def test_heavy_cad_part_fits_scene_viewer(tmp_path):
+    """Детайл от инженерния режим с много триъгълници (истински беше 139 хил. и 15 MB) става до FACES и под 10 MB, с
+    точния размер, острите ръбове и обема си."""
+    part = trimesh.creation.annulus(r_min=20, r_max=50, height=20, sections=64).subdivide_to_size(0.9, max_iter=12)
+    part.apply_translation([0, 0, 10])
+    assert len(part.faces) > 1.5 * AR.FACES
+    shown = trimesh.graph.smooth_shade(part, angle=np.radians(30), facet_minarea=None)
+    grey = np.tile(np.uint8([204, 204, 204, 255]), (len(shown.vertices), 1))
+    trimesh.Trimesh(shown.vertices, shown.faces, vertex_colors=grey, process=False).export(tmp_path / "model.ply")
+    (tmp_path / "cad" / "out").mkdir(parents=True)
+    (tmp_path / "cad" / "out" / "display.ply").write_bytes(b"")
+    data = AR.make(tmp_path, 100)
+    assert len(data) < 10e6
+    doc, binary = gltf(data)
+    prim = doc["meshes"][0]["primitives"][0]
+    assert doc["accessors"][prim["indices"]]["count"] <= 3 * AR.FACES
+
+    def read(name):
+        acc = doc["accessors"][prim["attributes"][name]]
+        start = doc["bufferViews"][acc["bufferView"]]["byteOffset"]
+        return np.frombuffer(binary, np.float32, 3 * acc["count"], start).reshape(-1, 3)
+
+    pos, normal = read("POSITION"), read("NORMAL")
+    assert np.allclose(np.ptp(pos, axis=0), [0.1, 0.02, 0.1], atol=2e-4)
+    solid = trimesh.Trimesh(pos, np.arange(len(pos)).reshape(-1, 3))
+    assert abs(solid.volume / (part.volume * 1e-9) - 1) < 0.005
+    top = pos[:, 1] > 0.0199
+    up = np.abs(normal[top][:, 1])
+    assert ((up > 0.95) | (up < 0.3)).mean() > 0.99  # ръбът между горната страна и стената остава остър
+
+
 def test_cached_file_follows_the_size(tmp_path):
     colored_box(tmp_path)
     a = AR.cached(tmp_path, 1000)
