@@ -33,6 +33,8 @@ from . import cylinder as C
 from . import design as D
 from . import fit
 from . import levels as LV
+from . import sculpt as SC
+from . import strap as ST
 from . import photos as P
 from . import rank
 from . import render as R
@@ -217,6 +219,11 @@ def shots(job: Path) -> dict:
                                                 "кадъра: снимайте я отново от по-високо.") from e  # fmt: skip
                         raise D.DesignError(f"На снимката {title(job, name)} не се вижда целият предмет: снимайте я "
                                             "отново, предметът в средата, на контрастна повърхност.") from e  # fmt: skip
+        fresh = not is_cylinder(job) and any(q.get("strap_v") != ST.VERSION for q in result.values())
+        if fresh:  # каишка или кабел в очертанието: без тях, а всичко по него се чете наново
+            for name, q in ST.cleaned(result).items():
+                result[name] = {k: v for k, v in result[name].items() if k not in ("profiles", "details_v", "rounds_v")} | q
+            result = {name: q | {"strap_v": ST.VERSION} for name, q in result.items()}
         old = [n for n in result if result[n].get("profiles") != VI.PROFILES]  # от по-стара версия: без изрязване
         for name in old:
             im, outer = VI.load(photo_path(job, name)), np.asarray(result[name]["outer"])
@@ -230,7 +237,7 @@ def shots(job: Path) -> dict:
         rough = [n for n in result if result[n].get("rounds_v") != VI.ROUNDS_V]  # без кръговете по стената
         for name in rough:
             result[name] |= VI.find_rounds(VI.load(photo_path(job, name)), np.asarray(result[name]["outer"]))
-        if todo or old or plain or rough:
+        if todo or fresh or old or plain or rough:
             write_json(cache, result)
         return result
 
@@ -393,7 +400,10 @@ def read_photos(job: Path, sh: dict, size: tuple, flips: dict, flat: bool) -> tu
     turned = {}
     if maps:
         try:
-            turned = UP.turns(maps, views, lay)
+            note = {}
+            turned = UP.turns(maps, views, lay, note)
+            if UP.unsure(turned, maps, views, note):
+                turned = UP.settled(spare_maps(job, sh, lay, maps, size) | maps, views, note)
         except Exception:  # noqa: BLE001 - без проверката снимките са обърнати, както казва приложението
             log.exception("не личи как са обърнати снимките")
     if turned:
@@ -428,12 +438,14 @@ def assemble(job: Path, values: dict, flips: dict | None = None, flat: bool = Fa
         sides = [P.TITLE[n] for n in ("front", "back", "right", "left")]  # предупрежденията за тях не важат
         warnings = [w for w in warnings if not any(t in w for t in sides)]
         lay = lay | {"warnings": [w for w in lay["warnings"] if not any(t in w for t in sides)]}
-    (job / "cad" / "cameras.json").unlink(missing_ok=True)
+    for name in ("cameras.json", SC.FILE):
+        (job / "cad" / name).unlink(missing_ok=True)
     if maps:
         views = LV.better_views(views, maps)
         maps = LV.reframed(maps, views)
     d = AS.assemble(views, L, W, H, flat=flat)
     if maps and d["kind"] == "block":
+        keep_seen(job, sh, lay, maps, views, (L, W, H))  # преди нивата: те понякога обръщат снимка, за да пасне джоб
         d = with_levels(job, d, maps, views)
     elif maps is None:
         d["notes"].append(NO_LEVELS)
@@ -502,12 +514,28 @@ NO_LEVELS = ("Стъпалата, джобовете и издатините н�
              "пак след минута; иначе детайлът е само по очертанията си.")  # fmt: skip
 
 
-def level_maps(job: Path, sh: dict, lay: dict, L: float, W: float, H: float) -> dict | None:
+def spare_maps(job: Path, sh: dict, lay: dict, maps: dict, size: tuple) -> dict:
+    """Картите и на снимките, чиито пропорции не стигат за джобове и стъпала, но показват повърхността."""
+    rest = {n: q for n, q in sh.items() if n not in maps}
+    return level_maps(job, rest, lay, *size, loose=SC.LOOSE) or {} if rest else {}
+
+
+def keep_seen(job: Path, sh: dict, lay: dict, maps: dict, views: dict, size: tuple) -> None:
+    """Картите за извитата повърхност (sculpt.py)."""
+    if not SCULPT:
+        return
+    try:
+        SC.save(job / "cad" / SC.FILE, spare_maps(job, sh, lay, maps, size) | maps, views, size)
+    except Exception:  # noqa: BLE001 - без нея остава построеното от описанието
+        log.exception("картите за извитата повърхност не се запазиха")
+
+
+def level_maps(job: Path, sh: dict, lay: dict, L: float, W: float, H: float, loose: float = 0.0) -> dict | None:
     """Картите на височините от снимките (levels.py); празно без модела за дълбочина, None при грешка."""
     if not LEVELS or not LV.available():
         return {}
     try:
-        return LV.read(job, sh, lay, {n: photo_path(job, n) for n in sh}, L, W, H)
+        return LV.read(job, sh, lay, {n: photo_path(job, n) for n in sh}, L, W, H, loose)
     except Exception:  # noqa: BLE001 - без нивата детайлът е по очертанията, както преди
         log.exception("нивата не се прочетоха")
         return None
@@ -1274,7 +1302,7 @@ def build(job: Path, raw: dict) -> dict:
         work = job / "cad" / "build.tmp"
         shutil.rmtree(work, ignore_errors=True)
         report = isolated(d, work, adjusted)
-        report["relief"] = relief(job, d, work)
+        report |= surface(job, d, work, report)
         d["dims"] = json.loads((work / "design.json").read_text(encoding="utf-8"))["dims"]  # с намаленото заобляне
         out = job / "cad" / "out"
         shutil.rmtree(out, ignore_errors=True)
@@ -1386,6 +1414,60 @@ def check_photo(job: Path, name: str) -> Path:
     if name not in VIEWS or not path.exists():
         raise D.DesignError("Няма такава проверка.")
     return path
+
+
+SCULPT = True  # извитата повърхност от снимките (app/cad/sculpt.py)
+SCULPT_TIMEOUT_S = 240
+CURVED = ("Формата е извита, затова моделът за преглед и печат е направо от снимките. STEP файлът и чертежът са с прави стени "
+          "по измерените размери.")  # fmt: skip
+
+
+def surface(job: Path, d: dict, work: Path, report: dict) -> dict:
+    """Повърхността от снимките върху построеното в `work`: извитата (sculpt.py), а ако детайлът е от прави стени - релефът
+    по горното и долното лице. Връща новото за отчета."""
+    got = sculpt(job, d, work, report)
+    if not got.get("used"):
+        return {"relief": relief(job, d, work), **({"sculpt": got} if got else {})}
+    return {"relief": [], "sculpt": got, "volume_mm3": got["volume_mm3"], "triangles": got["triangles"],
+            "adjusted": [*report.get("adjusted", []), CURVED]}  # fmt: skip
+
+
+def sculpt(job: Path, d: dict, work: Path, report: dict) -> dict:
+    """Извитата повърхност вместо построеното в part.stl и прегледа, ако описанието не прилича на снимките. В отделен
+    процес; при грешка, от няколко части или с изключен релеф остава построеното."""
+    seen = job / "cad" / SC.FILE
+    if not SCULPT or d.get("relief") == "off" or d["kind"] != "block" or d.get("flat") or not seen.exists():
+        return {}
+    if report.get("solids", 1) != 1:
+        return {}
+    req, out = work.with_name(work.name + ".sculpt.json"), work / "part.sculpt.stl"
+    req.write_text(json.dumps({"seen": str(seen), "stl": str(work / "part.stl"), "out": str(out), "size": sizes(d),
+                               "cuts": SC.measured(d)}), encoding="utf-8")  # fmt: skip
+    if not _builds.acquire(timeout=BUILD_WAIT_S):
+        req.unlink(missing_ok=True)
+        return {}
+    try:
+        from .. import jobs as J
+
+        r = subprocess.run([sys.executable, "-m", "app.cad.sculpt", str(req)], cwd=Path(__file__).parents[2],
+                           capture_output=True, text=True, errors="replace", timeout=SCULPT_TIMEOUT_S,
+                           **J.low_priority(True))  # fmt: skip
+        if r.returncode:
+            raise ValueError(f"{r.returncode}: {r.stderr[-2000:]}")
+        got = json.loads(r.stdout.strip().splitlines()[-1])
+        if got["used"]:
+            from .build import glb
+
+            os.replace(out, work / "part.stl")
+            glb(work / "part.stl", work / "part.glb")
+        return got
+    except (subprocess.TimeoutExpired, ValueError, IndexError, OSError) as e:
+        log.warning("sculpt of %s: %s", job.name, e)
+        return {}
+    finally:
+        _builds.release()
+        req.unlink(missing_ok=True)
+        out.unlink(missing_ok=True)
 
 
 RELIEF = True  # релефът по горното и долното лице (app/cad/relief.py); тестовете с празни снимки го изключват
@@ -1525,7 +1607,7 @@ def refresh(job: Path) -> bool:
         return False
 
 
-PREVIEW_STYLE = 3  # видът на прегледа (build.glb): при промяна запазените прегледи се правят наново
+PREVIEW_STYLE = 4  # видът на прегледа (build.glb): при промяна запазените прегледи се правят наново
 
 
 def preview(job: Path) -> Path:
@@ -1551,8 +1633,7 @@ def preview(job: Path) -> Path:
     with lock(job):
         work = job / "cad" / "preview.tmp"
         shutil.rmtree(work, ignore_errors=True)
-        isolated(clean(p), work)
-        relief(job, clean(p), work)  # и релефът от снимките (монета), както ще е построен
+        surface(job, clean(p), work, isolated(clean(p), work))  # и извитото или релефът, както ще е построен
         (work / "stamp").write_text(stamp)
         shutil.rmtree(out, ignore_errors=True)
         os.replace(work, out)

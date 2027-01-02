@@ -1308,8 +1308,9 @@ def warm(job: Path, sh: dict, paths: dict) -> None:
         release()
 
 
-def read(job: Path, sh: dict, lay: dict, paths: dict, L: float, W: float, H: float) -> dict:
-    """{снимка: картата ѝ с "axis", "sign", "face", "view"} за снимките, които пасват на мерките."""
+def read(job: Path, sh: dict, lay: dict, paths: dict, L: float, W: float, H: float, loose: float = 0.0) -> dict:
+    """{снимка: картата ѝ с "axis", "sign", "face", "view"} за снимките, които пасват на мерките. loose: приема се и такова
+    разминаване в пропорциите (за извитата повърхност, sculpt.py: тя не реже направо по една снимка)."""
     T = {"top": H, "side": W, "end": L}
     out, raw = {}, {}
     try:
@@ -1326,7 +1327,8 @@ def read(job: Path, sh: dict, lay: dict, paths: dict, L: float, W: float, H: flo
             first, shot = trimmed(disp, crop, sh[name], o["eu"], o["ev"], U, V, T[o["view"]])
         except (ValueError, ZeroDivisionError, IndexError):
             continue
-        if not 1 / P.RATIO_WARN <= first["ratio"] <= P.RATIO_WARN:
+        most = max(loose, P.RATIO_WARN)
+        if not 1 / most <= first["ratio"] <= most:
             continue  # друга страна или част от детайла: височините от нея биха изрязали здраво място
         out[name] = placed(first, o, shot, disp, crop) | {"name": name, "photo": paths[name]}
     return out

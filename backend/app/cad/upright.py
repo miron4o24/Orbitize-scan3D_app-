@@ -18,6 +18,10 @@ from . import walls as WA
 
 ALIKE = 0.985  # очертание, което обърнато е почти същото: няма какво да се решава
 TURNED = 4.0  # с толкова повече точки трябва да е снимката, обърната не както казва приложението
+CLEAR = 3.0  # обърнатата води с под толкова: почти наравно, решава дълбочината на всички снимки заедно (settled)
+THIN = 2  # за сравнението стига всеки втори пиксел на дълбочината
+DEPTH = 16.0  # точки, ако снимките си противоречат e пъти по-малко (верни са и от 12 до 30)
+FAR = 5.0  # с толкова точки назад обръщането е изключено и без дълбочината
 ENDS = (4.0, 1.5)  # точки за единица съвпадение на краищата отгоре и отпред (photos.same_end); до толкова единици
 LINE = (6.0, 0.35, -2.0, 3.0)  # точки за ръб, който личи по част s от дължината си: 6 (s - 0,35), от -2 до 3
 LINES = 3.0  # колкото и ръбове да се чакат на една снимка, тя тежи най-много колкото толкова: слаба светлина ги скрива всички
@@ -188,6 +192,45 @@ def unseen(m: dict, i: int, h: np.ndarray) -> float:
 
 
 AXIS = {"top": "z", "side": "y", "end": "x"}
+
+
+def unsure(turned: dict, maps: dict, views: dict, note: dict) -> bool:
+    """Обръщането води почти наравно с това, което казва приложението (note: точките на turns)."""
+    sides = [v for v in ("side", "end") if v in views]
+    way = tuple(turned.get(v, (False, False)) for v in sides)
+    return bool(turned) and len(maps) >= 4 and note[way][0] - note[((False, False),) * len(sides)][0] < CLEAR
+
+
+def clash(maps: dict, views: dict, view: str, f: tuple[bool, bool]) -> float:
+    """Колко си противоречат повърхностите от всички снимки, ако изгледът view е обърнат по f. Мястото на телефона е според
+    очертанията отстрани, затова за всяка възможност се търси наново."""
+    from . import levels as LV
+    from . import sculpt as SC
+
+    size = {}
+    for m in maps.values():
+        size |= dict(zip(D.plane_axes(m["axis"]), (m["U"], m["V"]))) | {m["axis"]: m["T"]}
+    way = {n: faced(m, *f) if m["view"] == view else m for n, m in maps.items()}
+    by = LV.better_views(views | {view: views[view] | {"outer": mirrored(views[view], *f)}}, way)
+    way = {n: m | {"disp": m["disp"][::THIN, ::THIN]} for n, m in LV.reframed(way, by).items()}
+    return SC.apart(way, by, tuple(size[a] for a in "xyz"))
+
+
+def settled(maps: dict, views: dict, note: dict) -> dict:
+    """Обръщането (най-много на едната двойка снимки), когато точките (note на turns) не решават: към тях се добавя колко
+    по-малко си противоречат повърхностите от всички снимки. Обло тяло (ролетка) няма стъпала, по които да се познае, а
+    дълбочината сама бърка при почти еднакви страни."""
+    sides, no = [v for v in ("side", "end") if v in views], (False, False)
+    plain = note[(no,) * len(sides)][0]
+    ways = [(v, f) for v in sides for f in ((False, True), (True, False), (True, True))]
+    points = {(v, f): note[k][0] - plain for v, f in ways if (k := tuple(f if x == v else no for x in sides)) in note}
+    points = {w: p for w, p in points.items() if p > -FAR}
+    if not points:
+        return {}
+    now = clash(maps, views, sides[0], no)
+    total = {w: p + DEPTH * math.log(max(now, 1e-3) / max(clash(maps, views, *w), 1e-3)) for w, p in points.items()}
+    best = max(total, key=total.get)
+    return dict([best]) if total[best] > 0 else {}
 
 
 def turns(maps: dict, views: dict, lay: dict | None = None, note: dict | None = None) -> dict[str, tuple[bool, bool]]:
