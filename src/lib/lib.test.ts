@@ -73,7 +73,7 @@ function walk(o: OrbitTracker, from: number, turnDeg: number, degPerS: number, d
   const rad = (d: number) => (d * Math.PI) / 180;
   const steps = Math.round((turnDeg / degPerS) * 20);
   for (let i = 1; i <= steps; i++)
-    o.update(viewDir({ alpha: rad(from + (turnDeg * i) / steps), beta: rad(90 - downDeg), gamma: 0 }), degPerS, t0 + i / 20);
+    o.update(viewDir({ alpha: rad(from + (turnDeg * i) / steps), beta: rad(90 - downDeg), gamma: 0 }), [0, 0, degPerS], t0 + i / 20);
   return t0 + steps / 20;
 }
 
@@ -116,6 +116,54 @@ test('orbit: turning too fast covers nothing', () => {
   // Брои се само първата около 0,5 с, докато заглаждането на скоростта навакса.
   assert.ok(o.state.covered[0].filter(Boolean).length <= 4, `${o.state.covered[0].filter(Boolean).length}`);
   assert.equal(o.state.loop, 0);
+});
+
+// Ръката трепери (°) няколко пъти в секунда, докато телефонът обикаля с degPerS, гледайки downDeg надолу.
+function shaky(o: OrbitTracker, degPerS: number, downDeg: number, secs: number, gyro: boolean, t0: number, from = 0) {
+  const rad = (d: number) => (d * Math.PI) / 180;
+  const [w1, w2] = [2 * Math.PI * 3.1, 2 * Math.PI * 5.3];
+  let [fast, worst] = [0, 0];
+  for (let i = 1; i <= secs * 20; i++) {
+    const t = i / 20;
+    const pan = 0.7 * (Math.sin(w1 * t) + 0.6 * Math.sin(w2 * t + 1));
+    const rate = 0.7 * (w1 * Math.cos(w1 * t) + 0.6 * w2 * Math.cos(w2 * t + 1));
+    const view = viewDir({ alpha: rad(from + degPerS * t + pan / Math.cos(rad(downDeg))), beta: rad(90 - downDeg), gamma: 0 });
+    o.update(view, gyro ? [0, rate, degPerS] : null, t0 + t);
+    if (o.state.pace === 'fast') fast++;
+    worst = Math.max(worst, o.orbitSpeed);
+  }
+  return { fast, worst, t: t0 + secs };
+}
+
+test('orbit: a hand that shakes while looking down is not too fast, and the second circle completes', () => {
+  for (const gyro of [true, false]) {
+    for (const down of [10, 45, 60]) {
+      const { fast, worst } = shaky(new OrbitTracker(), 0, down, 20, gyro, 0);
+      assert.equal(fast, 0, `gyro ${gyro}, ${down}° down: fast ${fast} times, ${worst}°/s`);
+    }
+    const o = new OrbitTracker();
+    const t = walk(o, 0, 360, 12, 18, 0);
+    assert.equal(o.state.loop, 1);
+    const { fast } = shaky(o, 12, 60, 31, gyro, t);
+    assert.equal(fast, 0);
+    assert.equal(o.done, true);
+  }
+});
+
+test('orbit: a compass that jumps while the phone is still is not too fast', () => {
+  const o = new OrbitTracker();
+  const rad = (d: number) => (d * Math.PI) / 180;
+  for (let i = 0; i < 200; i++) {
+    o.update(viewDir({ alpha: rad(40 * Math.floor(i / 10)), beta: rad(80), gamma: 0 }), [0.5, 0.5, 0.5], i / 20);
+    assert.notEqual(o.state.pace, 'fast');
+  }
+});
+
+test('orbit: the height is still judged while moving too fast', () => {
+  const o = new OrbitTracker();
+  walk(o, 0, 360, 45, 40, 0);
+  assert.equal(o.state.pace, 'fast');
+  assert.equal(o.state.aim, 'lower');
 });
 
 test('scan screen: the numbers come from the sensors', () => {

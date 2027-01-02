@@ -39,7 +39,12 @@ export class OrbitTracker {
   private startAz: number | null = null;
   private lastAz = 0;
   private lastT = 0;
-  private speed = 0; // заглаждана промяна на азимута в °/с
+  // Скоростта на обикаляне е заглаждана със знака си: треперенето на ръката се върти напред-назад и се унищожава, а
+  // обикалянето остава. Без знака треперенето се трупаше, а при гледане надолу азимутът го усилва (1/cos на наклона):
+  // неподвижен телефон над предмета излизаше „твърде бърз“ и вторият кръг не можеше да се заснеме.
+  private azSpeed = 0; // от азимута, °/с
+  private gyroSpeed: Vec3 = [0, 0, 0]; // от жироскопа, °/с по осите на телефона
+  private speed = 0;
   private loop1Elevations: number[] = [];
   state: OrbitState = {
     loop: 0,
@@ -68,8 +73,9 @@ export class OrbitTracker {
     return Math.min(1, this.state.covered[0].filter(Boolean).length / NEEDED);
   }
 
-  /* view: накъде сочи камерата; turnRate: обща скорост на завъртане в °/с; t: секунди. Връща true при промяна. */
-  update(view: Vec3, turnRate: number, t: number): boolean {
+  /* view: накъде сочи камерата; gyro: завъртането по трите оси на телефона в °/с (null: няма жироскоп); t: секунди.
+   Връща true при промяна. */
+  update(view: Vec3, gyro: Vec3 | null, t: number): boolean {
     const az = azimuth(view);
     if (this.startAz === null) {
       this.startAz = az;
@@ -78,7 +84,14 @@ export class OrbitTracker {
     }
     const dt = Math.max(1e-3, t - this.lastT);
     const k = Math.min(1, dt / SMOOTH_S);
-    this.speed += k * (Math.abs(wrap180(az - this.lastAz)) / dt - this.speed);
+    this.azSpeed += k * (wrap180(az - this.lastAz) / dt - this.azSpeed);
+    this.speed = Math.abs(this.azSpeed);
+    if (gyro) {
+      // Компасът може да отскочи до метал или магнит, без телефонът да мърда: истинското обикаляне личи и в двете.
+      this.gyroSpeed = this.gyroSpeed.map((g, i) => g + k * (gyro[i] - g)) as Vec3;
+      this.speed = Math.min(this.speed, Math.hypot(...this.gyroSpeed));
+    }
+    const turnRate = gyro ? Math.hypot(...gyro) : 0;
     this.lastAz = az;
     this.lastT = t;
 
@@ -96,16 +109,17 @@ export class OrbitTracker {
 
     // Секторите, минати твърде бързо, остават отворени: тези кадри са размазани и потребителят минава отново през
     // тях.
-    if (!this.done && isUsableAim(view) && pace !== 'fast') {
+    // Височината се преценява и тогава, за да се вижда и тя какво да се поправи.
+    if (!this.done && isUsableAim(view)) {
       if (s.loop === 0) {
         if (el < -LOOP1_MAX_DOWN_DEG) aim = 'lower';
-        else this.loop1Elevations.push(el);
+        else if (pace !== 'fast') this.loop1Elevations.push(el);
       } else {
         const loop1 = this.loop1Elevations.reduce((a, b) => a + b, 0) / Math.max(1, this.loop1Elevations.length);
         if (el > Math.max(-80, loop1 - LOOP2_DROP_DEG)) aim = 'higher';
         else if (el < loop1 - LOOP2_MAX_DROP_DEG) aim = 'lower';
       }
-      if (aim === 'ok' && !s.covered[s.loop][sector]) {
+      if (aim === 'ok' && pace !== 'fast' && !s.covered[s.loop][sector]) {
         const covered = s.covered.map((row) => row.slice());
         covered[s.loop][sector] = true;
         const count = covered[s.loop].filter(Boolean).length;
